@@ -26,6 +26,11 @@ test -f "$(sed -n s/^Icon=//p $entry)"
 "$python" --version
 "$python" $program/collector.py --version
 "$python" $program/collector.py --status
+if ! fc-list | grep -q .; then # an image without any font, unlike a desktop: boxes would be tested, not letters
+    if command -v zypper >/dev/null; then zypper -n -q install dejavu-fonts
+    elif command -v pacman >/dev/null; then pacman -S --noconfirm ttf-dejavu; fi
+fi
+echo "Font: $(fc-match sans-serif)"
 cp -R /tmp/archive/tests $program/ && rm -rf /tmp/archive && cd $program/tests
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin NO_AT_BRIDGE=1
 "$python" -m unittest test_history test_figures test_system test_exchange test_update test_opening test_collect probe_window probe_theme probe_progress
@@ -54,7 +59,7 @@ failed=0
 for index in "${!images[@]}"; do
     echo "== ${images[index]}"
     if [[ $(<"$logs/$index.status") == 0 ]]; then
-        grep -h "^Python \|^Ran \|^OK\|REMOVED" "$logs/$index"
+        grep -h "^Python \|^Font: \|^Ran \|^OK\|REMOVED" "$logs/$index"
     else
         tail -n "${LINES_OF_A_FAILURE:-40}" "$logs/$index"
         failed=1
