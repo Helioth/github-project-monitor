@@ -1,5 +1,6 @@
 """Light, dark and the themes of the desktop, on the real window. Needs a display: see run_tests.sh."""
 
+import contextlib
 import faulthandler
 import os
 import time
@@ -7,7 +8,7 @@ import unittest
 from collections import Counter
 
 import gi
-from windows import APPLICATION, DESKTOP, Windows, pixels, settle, setUpModule  # noqa: F401
+from windows import APPLICATION, DESKTOP, Windows, pixels, settle, setUpModule, wait  # noqa: F401
 from xsettings import Manager
 
 from gpm.appearance import is_dark
@@ -79,6 +80,18 @@ class ThemesOfTheDesktop(Windows):
             accents.add("blue" if blue > red else "red")
         return ("dark" if is_dark(window) else "light", *accents)
 
+    def wait_for(self, window, choice, expected):
+        """The user comes back to the window, unless it follows the desktop: GTK may not tell the change before."""
+
+        def arrived():
+            if choice != "system":
+                window.notify("is-active")
+            return self.shown(window) == expected
+
+        with contextlib.suppress(AssertionError):
+            wait(arrived, 10)
+        settle(0.1)  # and it stays so
+
     def follow(self, choice, *steps):
         """Each step is the theme chosen, or several one after the other, then what the window must look like."""
         self.settings["theme"] = choice
@@ -92,10 +105,7 @@ class ThemesOfTheDesktop(Windows):
                 applied.clear()
                 for theme in themes.split():
                     self.desktop.choose(theme)
-                settle(0.2)
-                if choice != "system":  # GTK may not tell it before the user comes back to the window
-                    window.notify("is-active")
-                    settle(0.2)
+                self.wait_for(window, choice, tuple(expected))
                 self.assertEqual(self.shown(window), tuple(expected))
                 self.assertLessEqual(len(applied), 1)
         settle(0.5)

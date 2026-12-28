@@ -74,12 +74,21 @@ def find_button(widget, text):
 
 
 def pixels(widget, step=1):
-    """The colours of a widget as it is drawn now, line after line, or one in ``step``."""
-    surface = cairo.ImageSurface(cairo.FORMAT_RGB24, widget.get_allocated_width(), widget.get_allocated_height())
-    widget.draw(cairo.Context(surface))
-    surface.flush()
-    data = bytes(surface.get_data())
-    return list(zip(data[2 :: 4 * step], data[1 :: 4 * step], data[0 :: 4 * step]))
+    """The colours of a widget, line after line, or one in ``step``, at the end of the next frame."""
+    drawn = []
+
+    def draw(*_):  # at this moment everything has its place, without which GTK draws nothing
+        surface = cairo.ImageSurface(cairo.FORMAT_RGB24, widget.get_allocated_width(), widget.get_allocated_height())
+        widget.draw(cairo.Context(surface))
+        surface.flush()
+        drawn.append(bytes(surface.get_data()))
+
+    clock = widget.get_frame_clock()
+    handler = clock.connect("after-paint", draw)
+    clock.request_phase(Gdk.FrameClockPhase.PAINT)
+    wait(lambda: drawn)
+    clock.disconnect(handler)
+    return list(zip(*(drawn[-1][part :: 4 * step] for part in (2, 1, 0))))
 
 
 def dialogs():
