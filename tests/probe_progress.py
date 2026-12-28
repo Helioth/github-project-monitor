@@ -128,6 +128,7 @@ class Bar(Collecting):
                     widgets = window.stack, window.list, window.panel.chart, window.refresh, window.attention
                     return [(p.x, p.y, p.width, p.height) for p in (w.get_allocation() for w in widgets)]
 
+                settle()  # the end of the first collection is placed at the next image only
                 before = places()
                 line = window.panel.activity.get_child_at(0, 0)
                 line.grab_focus()
