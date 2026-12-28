@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
-from .signin import find_program
+from . import environment
+from .environment import find_program
 
 FOLDER = "{folder}"  # in the user's own commands
 OWN = "own"  # name of the user's own command in the settings
@@ -64,8 +65,7 @@ class Missing(Exception):
 
 
 def _flatpak_folders():
-    data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
-    return Path(data) / "flatpak/app", Path("/var/lib/flatpak/app")
+    return environment.folder("XDG_DATA_HOME") / "flatpak/app", Path("/var/lib/flatpak/app")
 
 
 def _editor_command(editor):

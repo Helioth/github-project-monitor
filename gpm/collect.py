@@ -32,6 +32,10 @@ OVERLAP = timedelta(minutes=10)  # read twice rather than never
 BATCH = 10  # repositories in one question
 STEPS = 8  # what is read of a repository each day, a request each if nothing much happened
 NO_SIGN_IN = "You are not signed in to GitHub. See Preferences › Account, or run “gh auth login”."
+NO_KEYRING = (
+    "You are not signed in to GitHub, or your sign-in is in the keyring of the desktop, which can only be read while"
+    " your session is open and this keyring unlocked. See Preferences › Account."
+)
 NOT_YOURS = "GitHub shows the traffic of a repository to its maintainers only."
 # The right that a fine-grained token needs for each thing. For a classic one, it is always “repo”
 RIGHTS = {
@@ -76,7 +80,7 @@ def _collect(store, settings, progress):
         return result
 
     if not sign_in:
-        return record(Result(problem=NO_SIGN_IN))
+        return record(Result(problem=NO_SIGN_IN if signin.keyring_can_be_read() else NO_KEYRING))
     collection = Collection(store, Client(sign_in.token), settings, sign_in, progress)
     try:
         collection.run()
@@ -475,6 +479,7 @@ class Account:
     organisations: list = field(default_factory=list)
     missing: str = ""  # rights that the sign-in does not have, and how to get them
     problem: str = ""
+    daily: str = ""  # what to know about the daily collection with this sign-in
 
 
 def look_at_account(settings):
@@ -493,7 +498,8 @@ def look_at_account(settings):
         if collection.unlisted and not missing:
             missing = f"Your organisations cannot be listed with this sign-in. {collection.unlisted}"
         problem = "\n".join(words.failures(collection.result.failures))
-        return Account(collection.login, sign_in.origin, organisations, missing, problem)
+        daily = signin.for_the_daily_collection(sign_in)
+        return Account(collection.login, sign_in.origin, organisations, missing, problem, daily)
     except SignInRefused:
         text = f"GitHub refused the sign-in that comes from {sign_in.origin}. {sign_in.after_refusal()}"
         return Account(origin=sign_in.origin, problem=text)

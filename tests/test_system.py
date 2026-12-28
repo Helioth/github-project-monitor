@@ -1,7 +1,5 @@
 """What surrounds the program: daily collection, local clones, editors, terminals, sign-in, notifications."""
 
-import contextlib
-import io
 import json
 import os
 import shlex
@@ -14,7 +12,7 @@ from pathlib import Path
 from helpers import TestCase
 from published import git
 
-from gpm import clones, command, config, launch, notify, schedule, signin
+from gpm import clones, config, environment, launch, notify, schedule, signin
 
 
 class Daily(TestCase):
@@ -189,7 +187,7 @@ class Opening(TestCase):
         self.programs = self.folder / "bin"
         self.programs.mkdir()
         os.environ["PATH"] = str(self.programs)
-        self.replace(signin, "PLACES", ())
+        self.replace(environment, "PLACES", ())
         self.settings = config.load()
         self.started = []
         self.replace(launch, "_start", lambda command, folder=None: self.started.append((command, folder)))
@@ -257,17 +255,6 @@ class SignIn(TestCase):
         self.assertNotIn("three", repr(signin.find()))
         del os.environ["FAKE_GH"]
         self.assertEqual(signin.find(), signin.SignIn("four", "the desktop keyring"))
-
-    def test_variable_that_the_daily_collection_does_not_see(self):
-        self.assertEqual(signin.for_the_daily_collection(), "")
-        os.environ["FAKE_GH"] = "one"
-        self.assertEqual(signin.for_the_daily_collection(), "", "a timer finds GitHub CLI")
-        for name in ("GITHUB_TOKEN", "GH_TOKEN"):  # the second one is used first
-            os.environ[name] = "two"
-            self.assertIn(f"does not see the variable {name} if", signin.for_the_daily_collection())
-            with contextlib.redirect_stdout(io.StringIO()) as said:
-                self.assertEqual(command.main(["--daily", "07:30"]), 0)
-            self.assertIn(signin.for_the_daily_collection(), said.getvalue())
 
     def test_old_github_cli(self):
         program = self.folder / "gh"

@@ -5,7 +5,7 @@ import os
 import sqlite3
 import sys
 
-from . import NAME, VERSION, config, exchange, notify, schedule, signin, words
+from . import NAME, VERSION, config, environment, exchange, notify, schedule, signin, words
 from .collect import collect
 from .github import elsewhere
 from .opening import open_history
@@ -13,6 +13,7 @@ from .store import TooRecent
 
 
 def main(arguments=None):
+    environment.prepare()
     parser = argparse.ArgumentParser(description=f"{NAME}: collection and history without the window.")
     parser.add_argument("--version", action="version", version=f"{NAME} {VERSION}")
     action = parser.add_mutually_exclusive_group()
@@ -39,7 +40,7 @@ def main(arguments=None):
         if options.daily:
             return _daily(options.daily)
         if options.renew_daily or options.remove_daily:
-            found = schedule.renew(options.replace) if options.renew_daily else schedule.remove()
+            found = schedule.renew(options.replace, keep=True) if options.renew_daily else schedule.remove()
             if found.foreign and not options.replace:
                 print(os.path.dirname(found.program))
             return 0
@@ -64,7 +65,9 @@ def _daily(time):
         print("The daily collection is off.")
     else:
         schedule.enable(time)
-        print(f"The figures are now collected every day at {time}. {signin.for_the_daily_collection()}".strip())
+        sign_in = signin.find()
+        more = signin.for_the_daily_collection(sign_in) if sign_in else ""
+        print(f"The figures are now collected every day at {time}. {more}".strip())
     return 0
 
 
@@ -126,6 +129,8 @@ def _status():
             print(f"It does not work: its program is not there any more ({daily.program or 'unknown'}).")
         elif daily.foreign:
             print(f"It is that of another copy of the program: {daily.program}")
+        elif daily.elsewhere:
+            print(daily.elsewhere)
     finally:
         store.close()
     return 0

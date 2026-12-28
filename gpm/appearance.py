@@ -1,10 +1,10 @@
 """Light or dark: the choice of the user, or that of the desktop."""
 
 import contextlib
-import os
 import re
 from pathlib import Path
 
+from . import environment
 from .gtk import Gdk, Gio, GLib, GObject, Gtk
 
 THEMES = {"system": "Follow system", "light": "Light", "dark": "Dark"}
@@ -20,8 +20,7 @@ def is_dark(widget):
 
 
 def _installed(theme):
-    base = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
-    folders = [Path.home() / ".themes", Path(base) / "themes"]
+    folders = [Path.home() / ".themes", environment.folder("XDG_DATA_HOME") / "themes"]
     folders += [Path(folder) / "themes" for folder in GLib.get_system_data_dirs()]
     return any((folder / theme / "gtk-3.0" / "gtk.css").exists() for folder in folders)
 

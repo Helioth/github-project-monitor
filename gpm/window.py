@@ -462,6 +462,8 @@ class Window(Gtk.ApplicationWindow):
         if self.scheduled and self.scheduled.broken:
             text = "The daily collection does not work: the program that it starts is not there any more."
             return text, Gtk.MessageType.WARNING, [("Repair it", self._enable_daily)]
+        if self.scheduled and self.scheduled.elsewhere:
+            return self.scheduled.elsewhere, Gtk.MessageType.WARNING, [("Repair it", self._enable_daily)]
         if self.scheduled and self.scheduled.mechanism and not self.scheduled.time and self.settings["remind_daily"]:
             actions = [("Collect every day", self._enable_daily), ("Not now", self._forget_daily)]
             return NO_DAILY, Gtk.MessageType.INFO, actions

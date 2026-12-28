@@ -1,9 +1,12 @@
 #!/bin/sh
 # A systemd of the user that only knows the folder of the tests. FAKE_SYSTEMD=no: there is none.
-units="$XDG_CONFIG_HOME/systemd/user"
+# FAKE_MANAGER holds the environment that it gives, FAKE_UNITS is where it looks for the units.
+units="${FAKE_UNITS:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
 [ "$1" = --user ] && [ "${FAKE_SYSTEMD:-yes}" = yes ] || exit 1
 echo "$*" >> "$XDG_STATE_HOME/systemctl.log"
 case "$2" in
+    show-environment) echo "$FAKE_MANAGER" ;;
+    show) echo "/run/user/systemd/user $units /etc/systemd/user" ;;
     enable) [ -f "$units/$3" ] && touch "$units/$3.enabled" ;;
     disable) rm -f "$units/$4.enabled" ;;
     is-enabled) [ -f "$units/$3.enabled" ] ;;

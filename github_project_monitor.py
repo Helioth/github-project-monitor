@@ -5,8 +5,11 @@ import os
 import sys
 from pathlib import Path
 
+from gpm import environment
+
 
 def main():
+    environment.prepare()
     try:
         from gpm.window import Application
     except (ImportError, ValueError) as error:

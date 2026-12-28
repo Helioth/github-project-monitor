@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from . import ID, NAME, config
+from . import ID, NAME, config, environment
 
 WAIT = 600  # seconds during which a click on the notification opens the window
 SHOWN = 4
@@ -64,9 +64,6 @@ def text_of(items):
 
 def send(title, body, wait=WAIT):
     """Shows the notification, then waits a while for a click. Returns whether it was shown."""
-    socket = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "bus")
-    if os.path.exists(socket):  # a task of cron does not know the desktop
-        os.environ.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={socket}")
     try:
         from gi.repository import Gio, GLib
     except ImportError:
@@ -104,7 +101,9 @@ def send(title, body, wait=WAIT):
 def open_window():
     program = config.PROGRAM / "github_project_monitor.py"
     command = [sys.executable, str(program)]
-    # Started by a timer, this process ends soon, and systemd would end the window with it
+    # Started by a timer, this process ends soon, and systemd would end the window with it. The window that systemd
+    # starts instead does not know what is written in the timer only
     if "INVOCATION_ID" in os.environ:
-        command = ["systemd-run", "--user", "--collect", "--quiet", *command]
+        kept = [f"--setenv={name}={value}" for name, value in environment.moved({}).items()]
+        command = ["systemd-run", "--user", "--collect", "--quiet", *kept, *command]
     subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True)

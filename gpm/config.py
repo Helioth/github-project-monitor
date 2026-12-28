@@ -8,6 +8,8 @@ import shlex
 import shutil
 from pathlib import Path
 
+from . import environment
+
 FOLDER = "github-project-monitor"
 PROGRAM = Path(__file__).resolve().parent.parent
 HISTORY_OF_2_0 = PROGRAM / "data" / "github_monitor.sqlite3"
@@ -49,22 +51,17 @@ def is_ours(path):
     return bool(path) and os.path.realpath(path) == str(PROGRAM / os.path.basename(path))
 
 
-def _folder(variable, default):
-    value = os.environ.get(variable, "")
-    base = Path(value) if os.path.isabs(value) else Path.home() / default
-    return base / FOLDER
-
-
-def data_folder():
-    return _folder("XDG_DATA_HOME", ".local/share")
+def data_folder(given=None):
+    """Of this program, or of one with another environment."""
+    return environment.folder("XDG_DATA_HOME", given) / FOLDER
 
 
 def state_folder():
-    return _folder("XDG_STATE_HOME", ".local/state")
+    return environment.folder("XDG_STATE_HOME") / FOLDER
 
 
 def cache_folder():
-    return _folder("XDG_CACHE_HOME", ".cache")
+    return environment.folder("XDG_CACHE_HOME") / FOLDER
 
 
 def history_file():
@@ -72,7 +69,7 @@ def history_file():
 
 
 def settings_file():
-    return _folder("XDG_CONFIG_HOME", ".config") / "settings.json"
+    return environment.folder("XDG_CONFIG_HOME") / FOLDER / "settings.json"
 
 
 def make_folder(path):

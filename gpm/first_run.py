@@ -2,8 +2,7 @@
 
 import os
 
-from . import NAME, schedule
-from .actions import home_relative
+from . import NAME, schedule, words
 from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
 from .gtk import Gtk
 from .widgets import box, button, in_background, label, say, scrolled
@@ -70,8 +69,9 @@ class FirstRun(Gtk.Box):
         if isinstance(state, schedule.State) and state.mechanism:
             text = f"With {state.mechanism}, at {state.time or schedule.DEFAULT_TIME}."
             if state.foreign:
-                folder = home_relative(os.path.dirname(state.program))
+                folder = words.path(os.path.dirname(state.program))
                 text += f" Another copy of the program already does it, in {folder}."
+            text = f"{text} {state.elsewhere}".strip()
             self.daily_note.set_text(f"{text} You can change it in the preferences.")
         else:
             self.daily.set_active(False)

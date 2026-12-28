@@ -1,6 +1,9 @@
 #!/bin/sh
 # A GitHub CLI that is signed in only if FAKE_GH holds a token: the real one could find that of the user.
-# As the real one, it gives the token of a variable before its own.
-echo "$*" >> "$XDG_STATE_HOME/gh.log"
-token="${GH_TOKEN:-${GITHUB_TOKEN:-$FAKE_GH}}"
+# As the real one, it gives the token of a variable before its own, which is in its folder or in the keyring: here a
+# file beside the address of the session bus.
+echo "$*" 2>/dev/null >> "${XDG_STATE_HOME:-$HOME}/gh.log"
+folder="${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}"
+own="${FAKE_GH:-$(cat "$folder/token" "${DBUS_SESSION_BUS_ADDRESS#unix:path=}.gh" 2>/dev/null)}"
+token="${GH_TOKEN:-${GITHUB_TOKEN:-$own}}"
 [ "$1 $2" = "auth token" ] && [ -n "$token" ] && echo "$token"

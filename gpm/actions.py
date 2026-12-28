@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from . import launch
-from .signin import find_program
+from . import launch, words
+from .environment import find_program
 from .widgets import open_page, trying
 
 PAGES = (
@@ -52,7 +52,7 @@ class Actions:
             entries.append(("Open Claude Code", self._try(launch.open_terminal, folder, settings, claude)))
         entries.append(("Open the folder", lambda: open_page(self.window, Path(folder).as_uri())))
         for other in folders[1:]:
-            entries.append((f"Use the clone in {home_relative(other)}", lambda o=other: self._choose(repository, o)))
+            entries.append((f"Use the clone in {words.path(other)}", lambda o=other: self._choose(repository, o)))
         return entries
 
     def terminal(self, repository):
@@ -83,11 +83,3 @@ class Actions:
     def _choose(self, repository, folder):
         self.settings["clones"][repository.name] = folder
         self.window.settings_changed("clones")
-
-
-def home_relative(folder):
-    """~/code/tool rather than /home/name/code/tool."""
-    try:
-        return f"~/{Path(folder).relative_to(Path.home())}"
-    except ValueError:
-        return str(folder)

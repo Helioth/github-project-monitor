@@ -1,7 +1,6 @@
 """The preferences. Each change applies at once."""
 
 from . import exchange, figures, launch, opening, running, schedule, signin, words
-from .actions import home_relative
 from .appearance import THEMES
 from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
 from .gtk import Gtk
@@ -158,7 +157,7 @@ class Preferences(Gtk.Dialog):
         clear(self.folders)
         for folder in self.settings["folders"]:
             remove = button("Remove", clicked=lambda folder=folder: self._remove_folder(folder), flat=True)
-            line = box(label(home_relative(folder), hexpand=True), remove)
+            line = box(label(words.path(folder), hexpand=True), remove)
             self.folders.add(line)
         if not self.settings["folders"]:
             self.folders.add(label("Your home folder", dim=True))
@@ -191,12 +190,12 @@ class Preferences(Gtk.Dialog):
             if len(folders) > 1:
                 choice = Gtk.ComboBoxText(tooltip_text="Several clones: this one is used")
                 for folder in folders:
-                    choice.append(folder, home_relative(folder))
+                    choice.append(folder, words.path(folder))
                 choice.set_active_id(folders[0])
                 choice.connect("changed", lambda c, name=repository.name: self._choose_clone(name, c.get_active_id()))
                 grid.attach(choice, 1, row, 1, 1)
             else:
-                text = home_relative(folders[0]) if folders else "none"
+                text = words.path(folders[0]) if folders else "none"
                 grid.attach(label(text, dim=not folders, hexpand=True, selectable=True, can_focus=False), 1, row, 1, 1)
         self.found.add(grid)
         self.found.show_all()
@@ -272,8 +271,11 @@ class Preferences(Gtk.Dialog):
             if state.broken:
                 text = f"It does not work: its program is not there any more ({state.program or 'unknown'})."
             elif state.foreign:
-                text += f"\nIt is that of another copy of the program: {home_relative(state.program)}"
-            self.take.set_visible(state.broken or state.foreign)
+                text += f"\nIt is that of another copy of the program: {words.path(state.program)}"
+            elif state.elsewhere:
+                text += f"\n{state.elsewhere}"
+            self.take.set_label("Repair it" if state.elsewhere else "Use this copy")
+            self.take.set_visible(bool(state.broken or state.foreign or state.elsewhere))
             self.mechanism.set_text(text)
         else:
             self.mechanism.set_text(str(state))
@@ -286,7 +288,7 @@ class Preferences(Gtk.Dialog):
         self._change_daily(lambda: schedule.enable(time) if active else schedule.disable())
 
     def _take_daily(self):
-        """That of a copy that is not there any more, or that you do not want to use."""
+        """That of a copy that is not there any more, that you do not want to use, or that uses other folders."""
         self._change_daily(lambda: schedule.renew(replace=True))
 
     def _change_daily(self, change):
@@ -418,14 +420,14 @@ class Preferences(Gtk.Dialog):
         made = opening.copies(self.store.path)
         copied = f"the last one on {words.day(made[0][0])}" if made else "the first one at the next collection"
         lines = [
-            f"{words.plural(days, 'day')} of traffic, in {home_relative(self.store.path)} ({size:.1f} MB).",
-            f"A copy is made every day in {home_relative(self.store.path.parent / opening.FOLDER)}, {copied}."
+            f"{words.plural(days, 'day')} of traffic, in {words.path(self.store.path)} ({size:.1f} MB).",
+            f"A copy is made every day in {words.path(self.store.path.parent / opening.FOLDER)}, {copied}."
             " It takes the place of the history if this one is ever damaged.",
         ]
         damaged = opening.damaged_files(self.store.path)
         if damaged:
             others = f" and {words.plural(len(damaged) - 1, 'other')}" if damaged[1:] else ""
-            lines.append(f"Damaged, kept until you delete it: {home_relative(damaged[-1])}{others}.")
+            lines.append(f"Damaged, kept until you delete it: {words.path(damaged[-1])}{others}.")
         self.about_data.set_text("\n".join(lines))
         self.forgotten.remove_all()
         known = "SELECT repository FROM counts UNION SELECT repository FROM traffic"
@@ -446,7 +448,7 @@ class Preferences(Gtk.Dialog):
             if problem:
                 say(self, "The history was not exported", words.reason(problem))
             else:
-                say(self, "The history was exported", home_relative(path))
+                say(self, "The history was exported", words.path(path))
 
         self._with_history("Writing the file…", lambda store: exchange.export(store, path), written)
 
@@ -495,7 +497,7 @@ class Preferences(Gtk.Dialog):
                 return
             self.choice.fill()
             self._show_data()
-            say(self, "The history was imported", f"The copy made before is {home_relative(result[1])}")
+            say(self, "The history was imported", f"The copy made before is {words.path(result[1])}")
             self.main.reload()  # last: it may close the preferences
 
         self._with_history("Reading the file…", lambda store: exchange.preview(store, path), read)

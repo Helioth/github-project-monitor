@@ -5,9 +5,8 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
 
-from . import ID, config
+from . import ID, config, environment
 from .clones import QUIET
 
 ROOT = config.PROGRAM
@@ -191,7 +190,7 @@ def install(root=None, running=None):
 
 def _entries(root):
     """The names of the menu entries that start this copy of the program, and not another one."""
-    menu = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications"
+    menu = environment.folder("XDG_DATA_HOME") / "applications"
     found = []
     for name in (DESKTOP_ENTRY, ENTRY_OF_2_0):
         try:

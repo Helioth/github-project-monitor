@@ -184,7 +184,12 @@ class FirstStart(Windows):
         self.assertNotIn("daily collection", sign_in.state.get_text())
         self.fake.failures = {}
         sign_in.again.clicked()
-        wait(lambda: "The daily collection does not see the variable GH_TOKEN if" in sign_in.state.get_text())
+        wait(
+            lambda: (
+                "The daily collection does not see the variable GH_TOKEN: it uses GitHub CLI instead."
+                in sign_in.state.get_text()
+            )
+        )
         self.picture(window, "first-variable")
 
         del os.environ["GH_TOKEN"], os.environ["FAKE_GH"]
@@ -632,6 +637,29 @@ class State(Windows):
         wait(lambda: not window.messages.get_visible())
         found = schedule.state()
         self.assertEqual((found.time, found.program), ("07:30", str(ROOT / "collector.py")))
+
+    def test_daily_collection_that_uses_other_folders(self):  # M2
+        self.history(2, 30)
+        elsewhere = {"XDG_DATA_HOME": f"{self.folder}/old", "GH_CONFIG_DIR": "/another/place"}
+        with mock.patch.dict(os.environ, elsewhere):
+            schedule.enable("07:30")
+        window = self.open(900, 600)
+        wait(window.messages.get_visible)
+        text = (
+            "The daily collection uses other folders (XDG_DATA_HOME, GH_CONFIG_DIR): its history is in"
+            " ~/old/github-project-monitor."
+        )
+        self.assertEqual(window.message.get_text(), text)
+        self.picture(window, "main-other-folders")
+        window.show_preferences("Collection")
+        preferences = window.preferences
+        wait(preferences.take.get_mapped)
+        self.assertIn(text, preferences.mechanism.get_text())
+        self.picture(preferences, "preferences-other-folders")
+        find_button(preferences, "Repair it").clicked()
+        wait(lambda: not preferences.take.get_visible() and not window.messages.get_visible())
+        preferences.destroy()
+        self.assertEqual((schedule.state().time, schedule.state().elsewhere), ("07:30", ""))
 
     def test_settings_written_by_hand(self):
         self.history(2, 30)

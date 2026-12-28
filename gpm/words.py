@@ -1,6 +1,7 @@
 """Numbers, dates and durations as they are written in the window: always in English."""
 
 from datetime import datetime, timezone
+from pathlib import Path
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 UNKNOWN = "–"
@@ -40,6 +41,14 @@ def evolution(now, before, share=1):
 
 def plural(count, singular, several=""):
     return f"{number(count)} {singular if count == 1 else several or f'{singular}s'}"
+
+
+def path(place):
+    """~/code/tool rather than /home/name/code/tool."""
+    try:
+        return f"~/{Path(place).relative_to(Path.home())}"
+    except ValueError:
+        return str(place)
 
 
 def names(several):

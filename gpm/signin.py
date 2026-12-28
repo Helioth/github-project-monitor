@@ -5,15 +5,14 @@ A token is only held in memory. This program never writes it to a file.
 
 import os
 import re
-import shutil
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
+
+from . import schedule
+from .environment import BUS, NO_BUS, find_program
 
 VARIABLES = "GH_TOKEN", "GITHUB_TOKEN"
 GITHUB_CLI = "GitHub CLI"
-# A timer does not have the PATH of a terminal
-PLACES = "~/.local/bin", "/usr/local/bin", "/usr/bin", "/bin", "/snap/bin", "/home/linuxbrew/.linuxbrew/bin"
 LABEL = "GitHub token of GitHub Project Monitor"
 NO_KEYRING = "This desktop has no keyring that the program can use. Sign in with “gh auth login” instead."
 
@@ -60,54 +59,56 @@ class SignIn:
         return "Sign in again."
 
 
-def find_program(name):
-    """The full path of a program, also where a timer would not look."""
-    places = [str(Path(place).expanduser()) for place in PLACES]
-    return shutil.which(name) or shutil.which(name, path=os.pathsep.join(places))
-
-
-def _variable():
-    return next((name for name in VARIABLES if os.environ.get(name)), "")
-
-
-def for_the_daily_collection():
-    """What to know when the sign-in is a variable: a timer does not have those of a terminal."""
-    if not _variable():
-        return ""
-    return (
-        f"The daily collection does not see the variable {_variable()} if it is only set for the terminals, in"
-        " ~/.bashrc for example. To be sure, remove it from there, then sign in with “gh auth login”."
-    )
-
-
-def find():
-    """The present sign-in, or None."""
-    name = _variable()  # GitHub CLI would give it as if it were its own
-    if name:
-        return SignIn(os.environ[name].strip(), f"the variable {name}")
-    token = _from_github_cli()
+def find(given=None):
+    """The present sign-in, or the one that a program with another environment would find. None if there is none."""
+    given = os.environ if given is None else given
+    name = next((name for name in VARIABLES if given.get(name)), "")
+    if name:  # GitHub CLI would give it as if it were its own
+        return SignIn(given[name].strip(), f"the variable {name}")
+    token = _from_github_cli(given)
     if token:
         return SignIn(token, GITHUB_CLI)
-    token = from_keyring()
+    token = from_keyring() if given.get(BUS) != NO_BUS else ""
     return SignIn(token, "the desktop keyring") if token else None
 
 
-def _from_github_cli():
+def for_the_daily_collection(sign_in):
+    """What to know if it does not find this sign-in as this program does, or not always. Asks systemd or cron."""
+    try:
+        daily = schedule.state()
+    except schedule.Impossible:
+        return ""
+    others = {name: value for name, value in os.environ.items() if name not in VARIABLES}
+    used, said = sign_in, []
+    if daily.mechanism and sign_in.variable and not daily.given.get(sign_in.variable):
+        used = find({**others, **{name: daily.given[name] for name in VARIABLES if name in daily.given}})
+        hidden = f"The daily collection does not see the variable {sign_in.variable}"
+        instead = f"{hidden}: it uses {used.origin} instead." if used else ""
+        said.append(instead or f"{hidden}. To suit both, remove it, then sign in with “gh auth login”.")
+    if daily.mechanism == schedule.CRON and used and not used.variable and not find({**others, BUS: NO_BUS}):
+        it = "It" if said else "The daily collection"
+        said.append(f"{it} can only read the keyring of the desktop while your session is open.")
+    return " ".join(said)
+
+
+def _from_github_cli(given):
     program = find_program("gh")
     if not program:
         return None
-    asked = _run(program, "auth", "token", "--hostname", "github.com")
+    asked = _run(given, program, "auth", "token", "--hostname", "github.com")
     if asked.returncode == 0:
         return asked.stdout.strip()
     # Before version 2.17, still in Ubuntu 22.04
-    shown = _run(program, "auth", "status", "--hostname", "github.com", "--show-token")
+    shown = _run(given, program, "auth", "status", "--hostname", "github.com", "--show-token")
     found = re.search(r"Token: (\w+)", shown.stdout + shown.stderr)
     return found[1] if found else None
 
 
-def _run(*command):
+def _run(given, *command):
     try:
-        return subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+        return subprocess.run(
+            command, env=dict(given), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20
+        )
     except (OSError, subprocess.SubprocessError):
         return subprocess.CompletedProcess(command, 1, "", "")
 
@@ -135,6 +136,19 @@ def from_keyring():
         return secret.password_lookup_sync(schema, attributes, None)
     except Exception:  # NoKeyring, or an error of the desktop, whose type is known only with GLib
         return None
+
+
+def keyring_can_be_read():
+    """Not if the session is closed, nor if the keyring is locked: a sign-in may be there all the same."""
+    try:
+        secret, *_ = _keyring()
+        service = secret.Service.get_sync(secret.ServiceFlags.NONE, None)
+        usual = secret.Collection.for_alias_sync(service, secret.COLLECTION_DEFAULT, secret.CollectionFlags.NONE, None)
+        return not (usual and usual.get_locked())
+    except NoKeyring:  # but GitHub CLI has its own way to it
+        return os.environ.get(BUS, NO_BUS) != NO_BUS
+    except Exception:
+        return False
 
 
 def keep_in_keyring(token):
