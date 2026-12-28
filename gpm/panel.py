@@ -18,8 +18,9 @@ class Tile(Gtk.RadioButton):
 
     def __init__(self, group, title):
         super().__init__(group=group, draw_indicator=False)
-        self.value, self.note = label(), label(dim=True)
-        self.title = label(f"<small>{title}</small>", markup=True, dim=True)
+        # The number is never cut. With the first title, it gives the width, thus how many tiles there are in a row
+        self.value, self.note = label(ellipsize=Pango.EllipsizeMode.NONE), label(dim=True, max_width_chars=1)
+        self.title = label(f"<small>{title}</small>", markup=True, dim=True, max_width_chars=len(title))
         self.add(box(self.title, self.value, self.note, vertical=True, spacing=0, margin_top=2, margin_bottom=2))
 
     def show_figure(self, figure, title=""):
@@ -59,14 +60,15 @@ class Panel(Gtk.ScrolledWindow):
         return box(box(self.name, self.buttons), self.about, self.clone, vertical=True, spacing=2)
 
     def _make_tiles(self):
-        row = Gtk.Box(spacing=4, homogeneous=True)
+        rows = Gtk.FlowBox(homogeneous=True, column_spacing=4, row_spacing=4, selection_mode=Gtk.SelectionMode.NONE)
+        rows.set_max_children_per_line(len(figures.MAIN) + 1)
         self.tiles, group = {}, None
         for key in figures.MAIN:
             tile = Tile(group, figures.METRICS[key].name)
             group = group or tile
             tile.connect("toggled", self._tile_chosen, key)
             self.tiles[key] = tile
-            row.pack_start(tile, True, True, 0)
+            rows.add(tile)
         self.others = menu(
             *((metric.name, lambda key=key: self._choose(key)) for key, metric in figures.METRICS.items()
               if key not in figures.MAIN)
@@ -74,8 +76,11 @@ class Panel(Gtk.ScrolledWindow):
         self.others.connect("deactivate", lambda _: self._mark_tile())  # maybe nothing was chosen
         self.more = Tile(group, MORE)
         self.more.connect("clicked", self._more_clicked)
-        row.pack_start(self.more, True, True, 0)
-        return row
+        rows.add(self.more)
+        for child in rows.get_children():  # what GTK puts around each tile
+            child.set_can_focus(False)
+            child.get_style_context().add_class("tile")
+        return rows
 
     def _make_chart(self):
         self.title, self.note = label(), label(dim=True, hexpand=True)

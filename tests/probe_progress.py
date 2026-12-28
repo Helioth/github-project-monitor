@@ -15,7 +15,7 @@ from windows import Windows, dialogs, every, find_button, pixels, settle, setUpM
 from gpm import clones, exchange, running, scale, update
 from gpm import window as module
 from gpm.choices import OtherRepository
-from gpm.gtk import Gtk
+from gpm.gtk import GLib, Gtk
 from gpm.opening import open_history
 
 gi.require_version("Atk", "1.0")
@@ -250,6 +250,21 @@ class Elsewhere(Collecting):
         preferences.forget.clicked()
         self.assertEqual((len(asked), window.store.value(days), len(window.repositories)), (2, 0, 1))
         preferences.destroy()
+
+    def test_nothing_is_forgotten_without_the_question(self):  # S1
+        """A collection may end between the moment when it is seen and the one when its place is taken."""
+        self.history(2, 30)
+        window = self.open()
+        window.show_preferences("Data")
+        preferences, asked = window.preferences, []
+        self.replace(preferences, "_agree", lambda *_: asked.append(True))
+        days = window.store.value("SELECT count(*) FROM traffic")
+        with mock.patch.object(running, "is_running", lambda: True):
+            GLib.idle_add(preferences._forget)
+            self.assertIn(running.BUSY, self.said())
+        self.assertEqual((window.store.value("SELECT count(*) FROM traffic"), asked), (days, []))
+        preferences._forget()
+        self.assertEqual((window.store.value("SELECT count(*) FROM traffic"), asked), (days, [True]))
 
     def test_what_is_added_meanwhile_is_read_too(self):
         """The collection that is running has already listed what it reads: another one follows it."""

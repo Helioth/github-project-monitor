@@ -211,6 +211,27 @@ class Figures(Windows):
         self.assertEqual(window.get_size(), (900, 600))
         self.picture(window, "main-long-names")
 
+    def test_large_letters_cut_no_number(self):  # S3
+        self.history(4, 400)
+        self.settings["period"] = "365"
+        desktop = Gtk.Settings.get_default()
+        self.addCleanup(desktop.set_property, "gtk-xft-dpi", desktop.props.gtk_xft_dpi)
+        for size, times, width in ((1, 1, 1100), (1.5, 1, 900), (1.5, 700, 900)):
+            with contextlib.closing(open_history()) as store, store.writing():
+                store.connection.execute("UPDATE traffic SET views = views * ?", (times,))
+            desktop.props.gtk_xft_dpi = int(96 * 1024 * size)
+            window = self.open(width, 600)
+            self.assertEqual(window.get_size(), (width, 600))
+            tiles = [*window.panel.tiles.values(), window.panel.more]
+            for tile in tiles:
+                needed = tile.value.get_layout().get_pixel_size()[0]
+                self.assertLessEqual(needed, tile.value.get_allocated_width(), tile.value.get_text())
+                self.assertFalse(any(part.get_layout().is_ellipsized() for part in (tile.title, tile.value)))
+            rows = {tile.translate_coordinates(window.panel, 0, 0)[1] for tile in tiles}
+            self.assertEqual(len(rows) == 1, size == 1, "they go below one another only if they have to")
+            self.picture(window, f"main-letters-{size}-{times}")
+            window.destroy()
+
     def test_more_figures(self):
         self.history(2, 60)
         window = self.open()

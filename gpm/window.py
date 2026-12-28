@@ -140,7 +140,7 @@ class Window(Gtk.ApplicationWindow):
         self.tools.set_visible(name in ("content", "nothing"))
 
     def _make_toolbar(self):
-        self.search = Gtk.SearchEntry(placeholder_text="Search repositories", width_chars=22)
+        self.search = Gtk.SearchEntry(placeholder_text="Search repositories", width_chars=8, max_width_chars=22)
         self.search.connect("search-changed", lambda entry: self.list.search(entry.get_text()))
         periods = box(spacing=0)
         periods.get_style_context().add_class("linked")

@@ -2,7 +2,9 @@
 
 import json
 import os
+import shlex
 import subprocess
+import sys
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -41,7 +43,10 @@ class Daily(TestCase):
         self.assertEqual(lines[:2], ["# mine", "5 4 * * * backup"])
         self.assertEqual(len(lines), 3)
         self.assertTrue(lines[2].startswith("5 18 * * * "), lines[2])
-        self.assertIn("'/opt/my tools/100\\%/collector.py' --once", lines[2])
+        for cron in (lambda line: line.replace("\\%", "%"), lambda line: line):  # that of BusyBox changes nothing
+            command = cron(lines[2]).split(" ", 5)[5].replace(shlex.quote(sys.executable), "echo")
+            shown = subprocess.run(["sh", "-c", command], capture_output=True, text=True).stdout
+            self.assertEqual(shown, "/opt/my tools/100%/collector.py --once\n")
         schedule.disable()
         self.assertEqual(table.read_text(), "# mine\n5 4 * * * backup\n")
 
@@ -327,6 +332,32 @@ class Notifications(TestCase):
 
     def test_without_a_desktop(self):
         self.assertFalse(notify.send("Title", "Body"))
+
+    def test_open_is_offered_only_if_it_can_be_done(self):
+        try:
+            from gi.repository import Gio, GLib
+        except ImportError:
+            self.skipTest("without PyGObject, there is no notification")
+        shown, started = [], []
+
+        class Bus:
+            def call_sync(self, *arguments):
+                shown.append(arguments[4].unpack()[5])
+                return GLib.Variant("(u)", (7,))
+
+            def signal_subscribe(self, _sender, _interface, signal, path, _about, _flags, told):
+                if signal == "ActionInvoked":
+                    GLib.idle_add(told, self, "", path, "", signal, GLib.Variant("(us)", (7, "default")))
+
+        self.replace(Gio, "bus_get_sync", lambda *_: Bus())
+        self.replace(notify, "open_window", lambda: started.append(True))
+        for name in ("DISPLAY", "WAYLAND_DISPLAY"):
+            os.environ.pop(name, None)
+        self.assertTrue(notify.send("Title", "Body"))  # as cron does
+        self.assertEqual((shown, started), ([[]], []))
+        os.environ["DISPLAY"] = ":0"
+        self.assertTrue(notify.send("Title", "Body"))
+        self.assertEqual((shown[1:], started), ([["default", "Open"]], [True]))
 
 
 if __name__ == "__main__":

@@ -184,7 +184,8 @@ def _crontab():
 
 def _enable_cron(time):
     hour, minute = time.split(":")
-    command = shlex.join(_command()).replace("%", "\\%")
+    # cron reads \% as %, that of BusyBox leaves it to the shell, which does the same if it is not between quotes
+    command = " ".join("\\%".join(map(shlex.quote, word.split("%"))) for word in _command())
     _write_crontab([f"{int(minute)} {int(hour)} * * * {command} {MARK}"])
 
 

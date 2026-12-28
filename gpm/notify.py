@@ -75,13 +75,16 @@ def send(title, body, wait=WAIT):
     escaped = GLib.markup_escape_text(body)
     icon = str(config.PROGRAM / "assets" / "github-project-monitor.svg")
     hints = {"desktop-entry": GLib.Variant("s", ID), "category": GLib.Variant("s", "network")}
-    arguments = GLib.Variant("(susssasa{sv}i)", (NAME, 0, icon, title, escaped, ["default", "Open"], hints, -1))
+    # Without a display, the window could not be opened: a task of cron does not know that of the desktop
+    listening = wait and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    answers = ["default", "Open"] if listening else []
+    arguments = GLib.Variant("(susssasa{sv}i)", (NAME, 0, icon, title, escaped, answers, hints, -1))
     try:
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         number = bus.call_sync(*service, "Notify", arguments, None, Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
     except GLib.Error:
         return False
-    if not wait or not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+    if not listening:
         return True
     loop = GLib.MainLoop()
 

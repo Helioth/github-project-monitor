@@ -500,16 +500,15 @@ class Preferences(Gtk.Dialog):
 
     def _forget(self):
         name, number = self.forgotten.get_active_text(), int(self.forgotten.get_active_id())
-        if not running.is_running() and not self._agree(
-            f"Forget {name}?",
-            "Its history is erased, and GitHub cannot give it back. The copies made before still hold it.",
-            "Forget",
-        ):
-            return
-        with running.collection(patience=0) as mine:  # else what it has read of this repository would come back
-            if mine:
-                self._erase(number)
-        if not mine:
+        text = "Its history is erased, and GitHub cannot give it back. The copies made before still hold it."
+        erased = False
+        if not running.is_running():
+            if not self._agree(f"Forget {name}?", text, "Forget"):
+                return
+            with running.collection(patience=0) as erased:  # one may have begun: what it has read would come back
+                if erased:
+                    self._erase(number)
+        if not erased:
             say(self, f"{name} was not forgotten", running.BUSY)
             return
         self.choice.fill()
