@@ -5,8 +5,10 @@ import io
 import itertools
 import os
 import re
+import shlex
 import socket
 import subprocess
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -133,9 +135,10 @@ class Folders(Around):
         if os.environ.get("FAKE_SYSTEMD") == "no":
             line = next(line for line in table.read_text().splitlines() if schedule.MARK in line).split(" ", 5)[5]
             read = as_cron(line), line  # that of BusyBox leaves it to the shell
+            program = shlex.quote(sys.executable)  # which is never started here: it would find the real home
             shells, *shown = [
                 set(subprocess.run(["sh", "-c", one], capture_output=True, env={}).stdout.splitlines())
-                for one in ("env", *(re.sub(r" \S*python\S* .*", "", one) for one in read))
+                for one in ("env", *(one[: one.index(program)] or "env" for one in read))
             ]
             self.assertEqual(*shown)
             return dict(os.fsdecode(one).split("=", 1) for one in shown[0] - shells)
