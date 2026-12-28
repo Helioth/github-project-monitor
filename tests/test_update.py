@@ -7,7 +7,7 @@ import unittest
 from helpers import TestCase
 from published import Published, git
 
-from gpm import VERSION, schedule, update
+from gpm import VERSION, config, schedule, update
 
 
 class Updates(TestCase):
@@ -51,11 +51,18 @@ class Updates(TestCase):
         self.running = update.fingerprint(self.copy)
         self.assertEqual(self.check().title, "No update available")
 
+    def test_notes_without_the_signs_of_markdown(self):
+        notes = "## 3.1.0 (today)\n\n### New\n- **Dark** charts, see [the\n  help](https://e.org/#x), and `--daily`"
+        self.assertEqual(
+            update.readable(notes + "\n  **now**.\n- 2 * 3 * 4\n"),
+            "3.1.0 (today)\n\nNew\n• Dark charts, see the help, and --daily now.\n• 2 * 3 * 4\n",
+        )
+
     def test_same_version_number(self):
         self.github.change(self.github.source, "gpm/schedule.py", '"""', '"""Louder. ')
         self.github.push("Louder")
         outcome = self.check()
-        self.assertEqual((outcome.action, outcome.notes), ("install", "- Louder"))
+        self.assertEqual((outcome.action, outcome.notes), ("install", "• Louder"))
         self.assertEqual(self.install().action, "restart")
 
     def test_nothing_new_in_the_program_itself(self):
@@ -67,7 +74,8 @@ class Updates(TestCase):
     def test_menu_entry_renewed(self):
         entry = self.folder / "data" / "applications" / update.DESKTOP_ENTRY
         entry.parent.mkdir(parents=True)
-        entry.write_text("old")
+        entry.write_text(f'[Desktop Entry]\nExec=/usr/bin/python3 "{self.copy}/github_project_monitor.py"\n')
+        self.replace(config, "PROGRAM", self.copy)
         schedule.enable("07:30")
         self.github.publish("9.0.0", "New.")
         self.assertEqual(self.check().action, "install")
@@ -76,6 +84,26 @@ class Updates(TestCase):
         service = self.folder / "config" / "systemd" / "user" / f"{schedule.UNIT}.service"
         self.assertIn(str(self.copy / "collector.py"), service.read_text())
         self.assertEqual(schedule.state().time, "07:30")
+
+    def test_the_menu_entry_of_another_copy_is_left(self):  # G1
+        """The names of the folders begin in the same way, to compare whole paths."""
+        other = self.copy.with_name("copy-stable")
+        shutil.copytree(self.copy, other)
+        self.replace(update, "ROOT", self.copy)
+        for name, command in ((update.DESKTOP_ENTRY, '"/usr/bin/python3" "{}"'), (update.ENTRY_OF_2_0, "python3 {}")):
+            entry = self.folder / "data" / "applications" / name
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.write_text(f"[Desktop Entry]\nExec={command.format(other / 'github_project_monitor.py')}\n")
+            before = entry.read_text()
+            self.replace(config, "PROGRAM", other)
+            schedule.enable("07:30")
+            self.replace(config, "PROGRAM", self.copy)
+            self.github.publish(f"9.0.{len(name)}", "New.")
+            self.assertEqual(self.install().title, "Update installed")
+            update.replace_entry_of_2_0()
+            self.assertEqual(entry.read_text(), before)
+            self.assertTrue(schedule.state().foreign)
+            entry.unlink()
 
     def test_modified_files_are_kept(self):
         self.github.publish("9.0.0", "New.")

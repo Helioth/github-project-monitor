@@ -1,5 +1,6 @@
 """The database of version 2.0, export, import, and files in a bad state."""
 
+import contextlib
 import csv
 import io
 import shutil
@@ -10,7 +11,7 @@ import zipfile
 import version2
 from helpers import TestCase
 
-from gpm import config, exchange, store
+from gpm import config, exchange, figures, store
 from gpm.store import Store, open_history
 
 READ = "2026-06-15T08:00:00Z"
@@ -33,8 +34,7 @@ class Histories(TestCase):
             facts = {"github_id": github_id, "node_id": f"R_{github_id}", "name": name, "created": "2026-01-01"}
             number = history.save_repository(facts)
             for day, count in views.items():
-                line = {"timestamp": f"{day}T00:00:00Z", "count": count, "uniques": 1}
-                history.save_traffic(number, "views", {"views": [line], "uniques": 1}, READ)
+                history.save_traffic(number, "views", 1, [(day, count, 1)], READ)
             for day, count in (stars or {}).items():
                 history.save_counts(number, day, {"stars": count})
         return number
@@ -109,7 +109,49 @@ class Version2(Histories):
         config.HISTORY_OF_2_0.write_bytes(b"not a database at all, but long enough to be read as one" * 20)
         history = self.open()
         self.assertEqual(history.repositories(), [])
-        self.assertIn("could not be read", history.take_notes()[0])
+        self.assertIn("could not be read: it is damaged", history.take_notes()[0])
+        self.assertTrue(config.HISTORY_OF_2_0.exists())
+
+    def test_odd_databases_of_version_2(self):  # G18
+        """Something is always taken over, the window always opens, and what is lost is said."""
+        cases = {  # {what is odd: (SQL, lines left out)}
+            "date of an event": ("UPDATE events SET created_at = 'yesterday' WHERE event_id = '1'", 1),
+            "date of a collection": ("UPDATE collection_runs SET collected_at = 'x' WHERE errors = ''", 1),
+            "last collection": ("UPDATE repositories SET last_collected = 'x'", 0),
+            "nothing said": ("UPDATE events SET title = NULL, actor = NULL, body = NULL", 0),
+            "missing column": ("ALTER TABLE repositories RENAME COLUMN visibility TO vis", 0),
+            "negative number": ("UPDATE traffic_daily SET views = -5 WHERE views = 7", 1),
+            "word": ("UPDATE snapshots SET stars = 'many' WHERE collected_on = '2026-06-12'", 1),
+            "day": ("UPDATE traffic_daily SET day = '2026-13-45' WHERE views = 7", 1),
+            "far day": ("UPDATE traffic_daily SET day = '9999-12-31' WHERE views = 7", 1),
+            "address": ("UPDATE events SET url = 'file:///etc/passwd' WHERE event_id = '1'", 1),
+            "no name": ("UPDATE repositories SET full_name = '' WHERE full_name = 'octo/old'", 1),
+        }
+        good = config.HISTORY_OF_2_0.read_bytes()
+        for number, (label, (change, lost)) in enumerate(cases.items()):
+            with self.subTest(label):
+                config.HISTORY_OF_2_0.write_bytes(good)
+                with contextlib.closing(sqlite3.connect(config.HISTORY_OF_2_0)) as old, old:
+                    old.execute(change)
+                history = self.open(self.folder / f"new-{number}.sqlite3")
+                note = history.take_notes()[0]
+                self.assertIn("was taken over", note)
+                self.assertEqual(f"except {lost} line" in note, bool(lost), note)
+                self.assertGreater(history.value("SELECT count(*) FROM traffic"), 2)
+                figures.load(history, config.load())
+
+    def test_database_of_version_1(self):  # G18
+        with contextlib.closing(sqlite3.connect(config.HISTORY_OF_2_0)) as old, old:
+            for table in ("events", "action_items", "contributors"):
+                old.execute(f"DROP TABLE {table}")
+        history = self.open()
+        self.assertEqual(history.value("SELECT sum(views) FROM traffic"), 26)
+        self.assertNotIn("except", history.take_notes()[0])
+
+    def test_half_of_a_database_of_version_2(self):
+        whole = config.HISTORY_OF_2_0.read_bytes()
+        config.HISTORY_OF_2_0.write_bytes(whole[: len(whole) // 2])
+        self.assertIn("version 2.0", self.open().take_notes()[0])
 
     def test_imported_later(self):
         shutil.move(config.HISTORY_OF_2_0, self.folder / "old.sqlite3")
@@ -165,10 +207,88 @@ class Exchange(Histories):
 
     def test_what_is_done_stays_done(self):
         here, there = self.open(), self.other()
-        there.mark("done", [{"url": "https://github.com/x", "at": "2026-06-01"}])
+        there.mark("done", [{"url": "https://github.com/x", "at": "2026-06-01T10:00:00Z"}])
         exchange.export(there, self.folder / "there.zip")
         exchange.merge(here, self.folder / "there.zip")
-        self.assertEqual(here.value("SELECT done FROM marks"), "2026-06-01")
+        self.assertEqual(here.value("SELECT done FROM marks"), "2026-06-01T10:00:00Z")
+
+    def test_an_import_that_brings_no_day(self):  # G19
+        here, there = self.open(), self.other()
+        for history in (here, there):
+            self.fill(history, 5, "octo/tool", {"2026-06-10": 12})
+        event = {"url": "https://github.com/octo/tool/issues/1", "kind": "issue", "title": "Hello", "actor": "bob",
+                 "at": READ, "text": ""}  # fmt: skip
+        with there.writing():
+            there.save_sources(1, "referrer", "2026-06-10", [("news.example", 5, 2)])
+            there.save_activity(1, "issue", [event], {}, READ)
+        exchange.export(there, self.folder / "there.zip")
+        found = exchange.preview(here, self.folder / "there.zip")
+        self.assertTrue(found)
+        self.assertIn("adds details", str(found))
+        exchange.merge(here, self.folder / "there.zip")
+        self.assertEqual([row["name"] for row in here.sources(1, "referrer")], ["news.example"])
+        self.assertEqual(here.value("SELECT count(*) FROM events"), 1)
+        self.assertFalse(exchange.preview(here, self.folder / "there.zip"))
+
+    def altered(self, *changes):
+        """An export where someone changed something, past the checks of SQLite."""
+        there = Store(self.folder / "altered.sqlite3")
+        self.fill(there, 5, "octo/tool", {"2026-06-10": 12, "2026-06-11": 4}, {"2026-06-10": 3})
+        there.connection.execute("PRAGMA ignore_check_constraints = ON")
+        for change in changes:
+            there.connection.execute(change)
+        there.close()
+        return there.path
+
+    def test_a_damaged_or_foreign_file_changes_nothing(self):  # G5
+        event = "INSERT INTO events VALUES(1, 'https://github.com/a/b/issues/1', 'issue', 't', 'a', '{}', '')"
+        cases = {
+            "day": "UPDATE traffic SET day = '2026-13-45' WHERE views = 4",
+            "today": "UPDATE traffic SET day = 'now' WHERE views = 4",
+            "far day": "UPDATE counts SET day = '9999-12-31'",
+            "old day": "UPDATE counts SET day = '0001-01-01'",
+            "word": "UPDATE counts SET stars = 'many'",
+            "bytes": "UPDATE traffic SET views = x'00ff'",
+            "negative": "UPDATE traffic SET views = -5",
+            "creation": "UPDATE repositories SET created = 'soon'",
+            "reading": "UPDATE traffic SET views_read = 'zzz'",
+            "name": "UPDATE repositories SET name = '-x --upload-pack=touch'",
+            "event": event.format("never"),
+            "address": event.format(READ).replace("https://github.com/a/b/issues/1", "file:///etc/passwd"),
+            "missing table": "DROP TABLE sources",
+            "missing column": "ALTER TABLE counts RENAME COLUMN forks TO copies",
+            "program": "CREATE VIEW x AS SELECT 1",
+        }
+        history = self.open()
+        self.fill(history, 5, "octo/tool", {"2026-06-01": 1})
+        before = self.content(history)
+        for label, change in cases.items():
+            with self.subTest(label):
+                (self.folder / "altered.sqlite3").unlink(missing_ok=True)
+                if label == "program":
+                    path = self.altered("DROP TABLE sources", change.replace(" x ", " sources "))
+                else:
+                    path = self.altered(change)
+                with self.assertRaisesRegex(exchange.Unusable, "damaged, nothing was imported"):
+                    exchange.merge(history, path)
+                self.assertEqual(self.content(history), before)
+
+    def test_foreign_columns_are_ignored(self):
+        path = self.altered("ALTER TABLE repositories ADD COLUMN 'x) VALUES(1);--' TEXT", "CREATE TABLE other(a)")
+        history = self.open()
+        exchange.merge(history, path)
+        self.assertEqual(history.value("SELECT sum(views) FROM traffic"), 16)
+
+    def test_an_archive_that_would_fill_the_disk(self):  # G5
+        self.replace(exchange, "LARGEST", 1_000_000)
+        with zipfile.ZipFile(self.folder / "bomb.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(exchange.DATABASE, bytes(3_000_000))
+        with self.assertRaisesRegex(exchange.Unusable, "too large to be a history"):
+            exchange.preview(self.open(), self.folder / "bomb.zip")
+        with open(self.folder / "large.sqlite3", "wb") as file:
+            file.truncate(3_000_000)
+        with self.assertRaisesRegex(exchange.Unusable, "too large to be a history"):
+            exchange.preview(self.open(), self.folder / "large.sqlite3")
 
     def test_files_that_are_not_histories(self):
         history = self.open()
@@ -178,7 +298,8 @@ class Exchange(Histories):
         sqlite3.connect(self.folder / "music.sqlite3").execute("CREATE TABLE songs(title)")
         later = sqlite3.connect(self.folder / "later.sqlite3")
         later.executescript("CREATE TABLE counts(a); PRAGMA user_version = 99")
-        for name in ("text.zip", "other.zip", "music.sqlite3", "later.sqlite3", "absent.zip"):
+        (self.folder / "folder").mkdir()
+        for name in ("text.zip", "other.zip", "music.sqlite3", "later.sqlite3", "absent.zip", "folder"):
             with self.subTest(name), self.assertRaises(exchange.Unusable):
                 exchange.preview(history, self.folder / name)
 
@@ -194,6 +315,17 @@ class Files(Histories):
         kept = list(config.data_folder().glob("history-damaged-*.sqlite3"))
         self.assertEqual([file.read_bytes() for file in kept], [b"damaged" * 1000])
         self.assertIn(str(kept[0]), again.take_notes()[0])
+
+    def test_one_bad_line_does_not_lose_the_others(self):  # G5
+        history = self.open()
+        self.fill(history, 5, "octo/tool", {"2026-06-10": 12, "2026-06-11": 4})
+        history.connection.execute("PRAGMA ignore_check_constraints = ON")
+        history.connection.execute("UPDATE traffic SET day = 'garbage' WHERE views = 4")
+        history.close()
+        again = self.open()
+        self.assertEqual([row["views"] for row in again.rows("SELECT views FROM traffic")], [12])
+        self.assertIn("The history was damaged", again.take_notes()[0])
+        self.assertEqual(self.open().take_notes(), [], "it is said once")
 
     def test_empty_file(self):  # F3: what version 2.0 left after a click
         config.make_folder(config.data_folder())

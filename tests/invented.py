@@ -76,7 +76,7 @@ def _repository(store, chance, now, read_at, name, github_id, length, gap):
         )
         counts = {"stars": stars, "watchers": size, "forks": stars // 9, "downloads": downloads}
         store.save_counts(number, text, {**counts, "issues": ago // 60 % 7, "pulls": ago // 90 % 3})
-    store.save_past(number, {"stars": given}, today.isoformat())
+    store.save_past(number, {"stars": given}, "stars", today.isoformat())
     store.save_counts(number, today.isoformat(), {"stars": stars, "watchers": size, "forks": stars // 9, "issues": 2,
                                                   "pulls": 1, "downloads": downloads})  # fmt: skip
     for release, ago in enumerate(range(20, length, 170)):

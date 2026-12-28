@@ -51,6 +51,13 @@ def span(first, last):
     return f"{day(first, year=first.year != last.year)} to {day(last)}"
 
 
+def reason(error):
+    """What went wrong, without the number and the quotes that Python adds for a file."""
+    if isinstance(error, OSError) and error.strerror:
+        return ": ".join(filter(None, [error.strerror, str(error.filename or "")]))
+    return str(error)
+
+
 def moment(text):
     """The date and time, in local time, of what was written in UTC."""
     local = parse(text).astimezone()

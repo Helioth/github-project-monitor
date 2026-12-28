@@ -16,31 +16,60 @@ def series(first, *values):
 
 
 class Stock(unittest.TestCase):
+    def test_dated_total(self):
+        found = history.dated_total(
+            {d("2026-01-02"): 5, d("2026-01-05"): 1}, {d("2026-01-03"): 1}, d("2026-01-01"), d("2026-01-06")
+        )
+        self.assertEqual(list(found.values()), [0, 5, 4, 4, 5, 5])
+
+    def test_what_is_dated_before_the_creation_counts_from_the_first_day(self):  # G2
+        born, until = d("2026-01-10"), d("2026-01-12")
+        self.assertEqual(list(history.dated_total({d("2026-01-09"): 208}, {}, born, until).values()), [208] * 3)
+        opened, closed = {d("2025-11-01"): 6}, {d("2026-01-11"): 4}
+        self.assertEqual(list(history.dated_total(opened, closed, born, until).values()), [6, 2, 2])
+
     def test_counts_win_and_events_fill_the_rest(self):
-        born, until = d("2026-01-01"), d("2026-01-06")
-        gained = {d("2026-01-02"): 5, d("2026-01-05"): 1}
-        lost = {d("2026-01-03"): 1}
-        counted = {d("2026-01-04"): 3}  # two stars were taken back, which no date tells
-        found = history.stock(counted, gained, lost, born, until)
-        self.assertEqual(list(found.values()), [0, 5, 4, 3, 4, 4])
+        dated = series("2026-01-01", 0, 5, 4, 4, 5, 5)
+        found = history.stock({d("2026-01-04"): 4}, dated)
+        self.assertEqual(list(found.values()), [0, 5, 4, 4, 5, 5])
+
+    def test_what_has_no_date_is_never_a_sudden_gain(self):
+        dated = series("2026-01-01", 0, 5, 5, 5, 6)
+        found = history.stock({d("2026-01-04"): 7}, dated)  # two forks of forks
+        self.assertEqual(list(found.values()), [2, 7, 7, 7, 8])
+        found = history.stock({d("2026-01-04"): 3}, dated)  # two stars were taken back
+        self.assertEqual(list(found.values()), [0, 3, 3, 3, 4])
 
     def test_days_without_count_are_unknown_when_the_past_was_not_recovered(self):
         found = history.stock({d("2026-01-01"): 7, d("2026-01-04"): 9})
         self.assertEqual(found, {d("2026-01-01"): 7, d("2026-01-04"): 9})
 
     def test_a_gap_after_the_recovered_past_is_unknown(self):
-        found = history.stock({d("2026-01-05"): 9}, {}, {}, d("2026-01-01"), d("2026-01-02"))
+        found = history.stock({d("2026-01-05"): 9}, series("2026-01-01", 0, 0))
         self.assertEqual(sorted(found), [d("2026-01-01"), d("2026-01-02"), d("2026-01-05")])
 
     def test_sum_of_repositories_keeps_the_last_value_of_the_missing_one(self):
         first, second = series("2026-01-01", 10, 11, 12), series("2026-01-01", 5, None, 6)
-        self.assertEqual(list(history.added_stocks([first, second]).values()), [15, 16, 18])
+        sums, known = history.added([(first, d("2025-01-01")), (second, d("2025-01-01"))])
+        self.assertEqual((list(sums.values()), list(known.values())), ([15, 16, 18], [2, 1, 2]))
+
+    def test_a_repository_that_arrives_late_is_not_a_gain(self):  # G3
+        old, late = series("2026-06-01", *[10] * 10), series("2026-06-08", 5000, 5000, 5000)
+        sums, known = history.added([(old, d("2025-01-01")), (late, d("2025-01-01"))])
+        self.assertEqual(set(sums.values()), {5010})
+        self.assertEqual(list(known.values()), [1] * 7 + [2] * 3)
+        new = series("2026-06-08", 3, 4, 4)  # created that day: its three stars are a gain
+        sums, known = history.added([(old, d("2025-01-01")), (new, d("2026-06-08"))])
+        self.assertEqual((list(sums.values()), set(known.values())), ([10] * 7 + [13, 14, 14], {2}))
 
     def test_change(self):
-        stars = series("2026-05-01", *range(46))  # 45 on 15 June
-        self.assertEqual(history.change(stars, d("2026-06-06"), TODAY), 10)
-        self.assertEqual(history.change(stars, d("2026-01-01"), TODAY), 45)
-        self.assertIsNone(history.change({}, d("2026-01-01"), TODAY))
+        stars, born = series("2026-05-01", *range(46)), d("2025-01-01")  # 45 on 15 June
+        self.assertEqual(history.change(stars, born, d("2026-06-06"), TODAY), 10)
+        self.assertEqual(history.change(stars, born, d("2026-01-01"), TODAY), 45)
+        self.assertIsNone(history.change({}, born, d("2026-01-01"), TODAY))
+        late = series("2026-06-14", 5000, 5001)
+        self.assertEqual(history.change(late, born, d("2026-06-01"), TODAY), 1, "the first total is not a gain")
+        self.assertEqual(history.change(late, d("2026-06-14"), d("2026-06-01"), TODAY), 5001, "except at the creation")
 
 
 class Periods(unittest.TestCase):
@@ -77,19 +106,29 @@ class Buckets(unittest.TestCase):
     def test_weeks_months_and_years_are_cut_at_the_ends_of_the_period(self):
         first, last = d("2025-12-30"), d("2026-02-02")
         weeks = history.intervals(first, last, "week")
-        self.assertEqual(weeks[0], (first, d("2026-01-04")))  # Monday to Sunday
-        self.assertEqual(weeks[-1], (d("2026-02-02"), last))
-        self.assertEqual(history.intervals(first, last, "month")[1], (d("2026-01-01"), d("2026-01-31")))
-        self.assertEqual(history.intervals(first, last, "year"), [(first, d("2025-12-31")), (d("2026-01-01"), last)])
+        self.assertEqual(weeks[0], (first, d("2026-01-04"), False))  # Monday to Sunday
+        self.assertEqual(weeks[1], (d("2026-01-05"), d("2026-01-11"), True))
+        self.assertEqual(weeks[-1], (d("2026-02-02"), last, False))
+        self.assertEqual(history.intervals(first, last, "month")[1], (d("2026-01-01"), d("2026-01-31"), True))
+        self.assertEqual(
+            history.intervals(first, last, "year"), [(first, d("2025-12-31"), False), (d("2026-01-01"), last, False)]
+        )
         for unit in history.UNITS:
-            days = [day for start, end in history.intervals(first, last, unit) for day in history.days(start, end)]
+            days = [day for start, end, _ in history.intervals(first, last, unit) for day in history.days(start, end)]
             self.assertEqual(days, history.days(first, last))
+
+    def test_a_week_cut_by_the_start_of_the_period_is_not_whole(self):  # G10
+        views = series("2026-05-01", *[10] * 51)
+        found = history.flow_buckets(views, set(), d("2026-01-01"), d("2026-06-07"), d("2026-06-20"), "week")
+        self.assertEqual([(b.value, b.complete) for b in found], [(10, False), (70, True), (60, False)])
+        found = history.flow_buckets(views, set(), d("2026-06-07"), d("2026-06-07"), d("2026-06-20"), "week")
+        self.assertEqual([b.complete for b in found], [True, True, False], "nothing was cut: it was created that day")
 
     def test_an_unknown_day_is_not_zero(self):
         views = series("2026-06-01", 0, None, 5)
         found = history.flow_buckets(views, set(), d("2026-01-01"), d("2026-06-01"), d("2026-06-03"), "day")
         self.assertEqual([bucket.value for bucket in found], [0, None, 5])
-        self.assertEqual([bucket.complete for bucket in found], [True, False, True])
+        self.assertEqual([bucket.complete for bucket in found], [True, False, False], "the last day is not over")
 
     def test_incomplete_week(self):
         views = series("2026-06-01", 1, 1, 1, 1, 1, 1, 1, 2, None, 2, 2, 2, 2, 2)
@@ -101,21 +140,24 @@ class Buckets(unittest.TestCase):
 
     def test_nothing_is_missing_before_the_creation(self):
         views = series("2026-06-03", 4)
-        found = history.flow_buckets(views, set(), d("2026-06-03"), d("2026-06-01"), d("2026-06-03"), "week")
-        self.assertEqual([(b.value, b.complete) for b in found], [(4, True)])
+        found = history.flow_buckets(views, set(), d("2026-06-03"), d("2026-05-28"), d("2026-06-08"), "week")
+        self.assertEqual([(b.value, b.complete) for b in found], [(None, True), (4, False), (None, False)])
+        views |= series("2026-06-04", 1, 1, 1, 1)
+        found = history.flow_buckets(views, set(), d("2026-06-03"), d("2026-05-28"), d("2026-06-08"), "week")
+        self.assertEqual([(b.value, b.complete) for b in found], [(None, True), (8, True), (None, False)])
 
     def test_gains(self):
         stars = series("2026-05-31", 10, 11, None, 15, 15)
         found = history.gain_buckets(stars, d("2025-01-01"), d("2026-06-01"), d("2026-06-04"), "day")
         self.assertEqual([b.value for b in found], [1, None, 4, 0])
-        self.assertEqual([b.complete for b in found], [True, False, False, True])
+        self.assertEqual([b.complete for b in found], [True, False, False, False])
         found = history.gain_buckets(stars, d("2025-01-01"), d("2026-06-01"), d("2026-06-04"), "month")
-        self.assertEqual([(b.value, b.complete) for b in found], [(5, True)])
+        self.assertEqual([(b.value, b.complete) for b in found], [(5, False)])
 
     def test_gains_since_the_creation(self):
         stars = series("2026-06-01", 2, 3)
         found = history.gain_buckets(stars, d("2026-06-01"), d("2026-05-30"), d("2026-06-02"), "day")
-        self.assertEqual([(b.value, b.complete) for b in found], [(None, True), (None, True), (2, True), (1, True)])
+        self.assertEqual([(b.value, b.complete) for b in found], [(None, True), (None, True), (2, True), (1, False)])
         found = history.gain_buckets(stars, d("2020-01-01"), d("2026-05-30"), d("2026-06-02"), "day")
         self.assertEqual([b.value for b in found], [None, None, None, 1], "the first count is not a gain")
 

@@ -6,87 +6,106 @@ Two rules keep the history right whatever happens:
 """
 
 import contextlib
-import os
+import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from . import config
 
 VERSION = 1
-SCHEMA = """
+# The kinds of values. SQLite refuses everything else, from wherever it comes: what is read is always usable
+DOMAINS = {
+    "DAY": "TEXT CHECK({0} IS date({0}) AND coalesce({0}, '1970') >= '1970')",
+    "MOMENT": "TEXT CHECK({0} IS strftime('%Y-%m-%dT%H:%M:%SZ', {0}))",
+    "NUMBER": "INTEGER CHECK({0} IS NULL OR (typeof({0}) = 'integer' AND {0} >= 0))",
+    "WORDS": "TEXT CHECK(typeof({0}) IN ('text', 'null'))",
+    "NAME": "TEXT CHECK({0} GLOB '?*/?*' AND NOT {0} GLOB '*[^-A-Za-z0-9._/]*')",  # owner/name
+    "ADDRESS": "TEXT CHECK({0} GLOB 'https://github.com/*')",
+}
+TABLES = """
 CREATE TABLE repositories(
   id INTEGER PRIMARY KEY,
-  github_id INTEGER UNIQUE,      -- of GitHub: it survives a change of name or of owner
-  node_id TEXT,                  -- the same, for GraphQL
-  name TEXT NOT NULL,            -- owner/name
-  description TEXT,
-  created TEXT,                  -- day
-  private INTEGER NOT NULL DEFAULT 0,
-  fork INTEGER NOT NULL DEFAULT 0,
-  archived INTEGER NOT NULL DEFAULT 0,
-  permission TEXT,               -- yours: ADMIN, MAINTAIN, WRITE, TRIAGE or READ
-  branch TEXT,                   -- default branch, and its last commit
-  head TEXT,
-  choice INTEGER,                -- your choice: 1 is followed, 0 is not, NULL leaves it to the preferences
-  gone TEXT,                     -- day since when GitHub does not know it any more
-  no_traffic TEXT,               -- why its traffic cannot be read; empty if it can
-  past_until TEXT                -- day up to which the table “past” is complete
+  github_id NUMBER UNIQUE,       -- of GitHub: it survives a change of name or of owner
+  node_id WORDS,                 -- the same, for GraphQL
+  name NAME NOT NULL,
+  description WORDS,
+  created DAY,
+  private NUMBER NOT NULL DEFAULT 0,
+  fork NUMBER NOT NULL DEFAULT 0,
+  archived NUMBER NOT NULL DEFAULT 0,
+  permission WORDS,              -- yours: ADMIN, MAINTAIN, WRITE, TRIAGE or READ
+  branch WORDS,                  -- default branch, and its last commit
+  head WORDS,
+  choice NUMBER,                 -- your choice: 1 is followed, 0 is not, NULL leaves it to the preferences
+  gone DAY,                      -- since when GitHub does not know it any more
+  no_traffic WORDS               -- why its traffic cannot be read; empty if it can
 );
 CREATE TABLE names(              -- the former names
-  name TEXT PRIMARY KEY COLLATE NOCASE,
-  repository INTEGER NOT NULL
+  name NAME PRIMARY KEY COLLATE NOCASE,
+  repository NUMBER NOT NULL
 ) WITHOUT ROWID;
 CREATE TABLE traffic(
-  repository INTEGER, day TEXT,
-  views INTEGER, visitors INTEGER, clones INTEGER, cloners INTEGER,
-  views_read TEXT, clones_read TEXT,  -- when: a day is final once read a full day after its end
+  repository NUMBER, day DAY,
+  views NUMBER, visitors NUMBER, clones NUMBER, cloners NUMBER,
+  views_read MOMENT, clones_read MOMENT,  -- a day is final once read a full day after its end
   PRIMARY KEY(repository, day)
 ) WITHOUT ROWID;
 CREATE TABLE windows(            -- the different visitors and cloners of the last 14 days
-  repository INTEGER, day TEXT, visitors INTEGER, cloners INTEGER,
+  repository NUMBER, day DAY, visitors NUMBER, cloners NUMBER,
   PRIMARY KEY(repository, day)
 ) WITHOUT ROWID;
 CREATE TABLE counts(             -- totals read on this day; downloads include the deleted files
-  repository INTEGER, day TEXT,
-  stars INTEGER, watchers INTEGER, forks INTEGER, issues INTEGER, pulls INTEGER, downloads INTEGER,
+  repository NUMBER, day DAY,
+  stars NUMBER, watchers NUMBER, forks NUMBER, issues NUMBER, pulls NUMBER, downloads NUMBER,
   PRIMARY KEY(repository, day)
 ) WITHOUT ROWID;
-CREATE TABLE past(               -- dated events since the creation, recovered from GitHub
-  repository INTEGER, kind TEXT, day TEXT, number INTEGER,
+CREATE TABLE past(               -- dated events recovered from GitHub: “stars”, “issues”, “issues closed”…
+  repository NUMBER, kind WORDS, day DAY, number NUMBER NOT NULL,
   PRIMARY KEY(repository, kind, day)
 ) WITHOUT ROWID;
+CREATE TABLE recovered(          -- up to which day the past of “stars”, “forks”, “issues” or “pulls” is complete
+  repository NUMBER, kind WORDS, until DAY,
+  too_many NUMBER,               -- how many there are, if this is why the past was not read
+  PRIMARY KEY(repository, kind)
+) WITHOUT ROWID;
 CREATE TABLE releases(
-  repository INTEGER, tag TEXT, name TEXT, day TEXT,
+  repository NUMBER, tag WORDS, name WORDS NOT NULL, day DAY NOT NULL,
   PRIMARY KEY(repository, tag)
 ) WITHOUT ROWID;
 CREATE TABLE assets(             -- total downloads of each file, only when they change
-  repository INTEGER, asset INTEGER, day TEXT, tag TEXT, name TEXT, downloads INTEGER,
+  repository NUMBER, asset NUMBER, day DAY, tag WORDS, name WORDS, downloads NUMBER NOT NULL,
   PRIMARY KEY(repository, asset, day)
 ) WITHOUT ROWID;
-CREATE TABLE sources(            -- “referrer” or “page”: totals of the last 14 days, only when they change
-  repository INTEGER, kind TEXT, day TEXT, name TEXT, views INTEGER, visitors INTEGER,
+CREATE TABLE sources(            -- totals of the last 14 days, only when they change; one empty name: nobody came
+  repository NUMBER, kind TEXT CHECK(kind IN ('referrer', 'page')), day DAY, name WORDS,
+  views NUMBER NOT NULL, visitors NUMBER NOT NULL,
   PRIMARY KEY(repository, kind, day, name)
 ) WITHOUT ROWID;
-CREATE TABLE events(             -- what others did: issue, pull, comment or review
-  repository INTEGER, url TEXT, kind TEXT, title TEXT, actor TEXT, at TEXT, text TEXT,
+CREATE TABLE events(             -- what others did
+  repository NUMBER, url ADDRESS, kind TEXT NOT NULL CHECK(kind IN ('issue', 'pull', 'comment', 'review')),
+  title WORDS NOT NULL, actor WORDS NOT NULL, at MOMENT NOT NULL, text WORDS,
   PRIMARY KEY(repository, url)
 ) WITHOUT ROWID;
-CREATE TABLE attention(          -- review, assigned, failed or waiting
-  url TEXT, kind TEXT, repository INTEGER, name TEXT, title TEXT, actor TEXT, at TEXT,
+CREATE TABLE attention(
+  url ADDRESS, kind TEXT CHECK(kind IN ('review', 'assigned', 'failed', 'waiting')),
+  repository NUMBER, name NAME NOT NULL, title WORDS NOT NULL, actor WORDS, at MOMENT NOT NULL,
   PRIMARY KEY(url, kind)
 ) WITHOUT ROWID;
-CREATE TABLE marks(url TEXT PRIMARY KEY, done TEXT, notified TEXT) WITHOUT ROWID;
-CREATE TABLE cursors(            -- up to when each source of events was read
-  repository INTEGER, source TEXT, at TEXT,
+CREATE TABLE marks(url ADDRESS PRIMARY KEY, done MOMENT, notified MOMENT) WITHOUT ROWID;
+CREATE TABLE cursors(            -- up to when each source was read
+  repository NUMBER, source WORDS, at MOMENT NOT NULL,
   PRIMARY KEY(repository, source)
 ) WITHOUT ROWID;
 CREATE TABLE runs(
-  id INTEGER PRIMARY KEY, started TEXT, finished TEXT,
-  login TEXT, followed INTEGER, collected INTEGER, problem TEXT
+  id INTEGER PRIMARY KEY, started MOMENT NOT NULL, finished MOMENT NOT NULL,
+  login WORDS, followed NUMBER, collected NUMBER, problem WORDS
 );
-CREATE TABLE failures(run INTEGER, name TEXT, what TEXT, reason TEXT);
-CREATE TABLE notes(text TEXT);   -- what the window must say once
+CREATE TABLE failures(run NUMBER, name WORDS, what WORDS, reason WORDS);
+CREATE TABLE notes(text WORDS);  -- what the window must say once
 """
+SCHEMA = re.sub(
+    rf"(\w+) ({'|'.join(DOMAINS)})\b", lambda found: f"{found[1]} {DOMAINS[found[2]].format(found[1])}", TABLES
+)
 
 # What belongs to a repository, and how two histories are joined: the columns that identify a row,
 # then those where the greatest value is kept.
@@ -95,6 +114,7 @@ HISTORY = {
     "windows": ("day", "visitors cloners"),
     "counts": ("day", "stars watchers forks issues pulls downloads"),
     "past": ("kind day", "number"),
+    "recovered": ("kind", "until too_many"),
     "releases": ("tag", "name day"),
     "assets": ("asset day", "tag name downloads"),
     "sources": ("kind day name", "views visitors"),
@@ -139,11 +159,14 @@ class Store:
             raise
 
     def _prepare(self):
-        if self.rows("PRAGMA quick_check(1)")[0][0] != "ok":
-            raise sqlite3.DatabaseError("malformed")
         version = self.value("PRAGMA user_version")
         if version > VERSION:
-            raise TooRecent(f"{self.path} was made by a later version of GitHub Project Monitor. Update it first.")
+            raise TooRecent(
+                "The history was made by a later version of this program. Update the program: see Menu › About.\n"
+                f"The history was not changed: {self.path}"
+            )
+        if self.rows("PRAGMA quick_check(1)")[0][0] != "ok":  # also a value that is not of its domain
+            raise sqlite3.DatabaseError("malformed")
         self.connection.execute("PRAGMA journal_mode = WAL")  # who reads does not wait for who writes
         self.connection.execute("PRAGMA synchronous = NORMAL")
         if version == 0:
@@ -276,23 +299,23 @@ class Store:
 
     def mark_gone(self, identifier, day):
         self.connection.execute("UPDATE repositories SET gone = coalesce(gone, ?) WHERE id = ?", (day, identifier))
+        self.connection.execute("DELETE FROM attention WHERE repository = ?", (identifier,))  # nothing leads there
 
     # ------------------------------------------------------------------------ figures
 
-    def save_traffic(self, repository, kind, answer, read_at):
-        """Views or clones of each day, and the different people of the last 14 days."""
+    def save_traffic(self, repository, kind, different, lines, read_at):
+        """Views or clones of each day, as (day, number, people), and the different people of the last 14 days."""
         people = {"views": "visitors", "clones": "cloners"}[kind]
         created = self.repository(repository)["created"] or ""
-        for line in answer[kind]:
-            day = line["timestamp"][:10]
-            if day >= created:
+        for day, number, uniques in lines:
+            if day >= created or number:  # GitHub also answers 0 for the days before the creation
                 self._put(
                     "traffic",
                     {"repository": repository, "day": day},
-                    {kind: line["count"], people: line["uniques"], f"{kind}_read": read_at},
+                    {kind: number, people: uniques, f"{kind}_read": read_at},
                     greatest,
                 )
-        self._put("windows", {"repository": repository, "day": read_at[:10]}, {people: answer["uniques"]}, latest)
+        self._put("windows", {"repository": repository, "day": read_at[:10]}, {people: different}, latest)
 
     def save_counts(self, repository, day, counts):
         self._put("counts", {"repository": repository, "day": day}, counts, latest)
@@ -334,14 +357,18 @@ class Store:
         )
 
     def save_sources(self, repository, kind, day, rows):
-        """Where visitors come from, or what they read: a new snapshot only if it changed."""
+        """Where visitors come from, or what they read: a new snapshot only if it changed.
+
+        Nobody came is an answer too, kept as one line without a name.
+        """
+        self._put("cursors", {"repository": repository, "source": kind}, {"at": f"{day}T00:00:00Z"}, latest)
         before = {(row["name"], row["views"], row["visitors"]) for row in self.sources(repository, kind)}
         if before == set(rows):
             return
         self.connection.execute(
             "DELETE FROM sources WHERE repository = ? AND kind = ? AND day = ?", (repository, kind, day)
         )
-        for name, views, visitors in rows:
+        for name, views, visitors in rows or [("", 0, 0)]:
             self._put(
                 "sources",
                 {"repository": repository, "kind": kind, "day": day, "name": name},
@@ -354,18 +381,41 @@ class Store:
         return self.rows(
             "SELECT name, views, visitors, day, (SELECT min(day) FROM sources f WHERE f.repository = s.repository"
             "   AND f.kind = s.kind AND f.name = s.name) AS since FROM sources s"
-            " WHERE repository = ? AND kind = ?"
+            " WHERE repository = ? AND kind = ? AND name != ''"
             "   AND day = (SELECT max(day) FROM sources l WHERE l.repository = s.repository AND l.kind = s.kind)"
             " ORDER BY views DESC, name",
             repository, kind,
         )  # fmt: skip
 
-    def save_past(self, repository, numbers, until):
-        """Dated events: {kind: {day: number}}. A star taken back later was still given."""
-        for kind, by_day in numbers.items():
+    def sources_read(self, repository, kind):
+        """The last day when the sources were read; that of the last snapshot in an imported history."""
+        read = (self.cursor(repository, kind) or "")[:10]
+        known = self.value("SELECT max(day) FROM sources WHERE repository = ? AND kind = ?", repository, kind)
+        return max(read, known or "")
+
+    # ------------------------------------------------------------------------ the past
+
+    def past_missing(self, repository, kind, yesterday):
+        """Since when the dated events of a kind must be read: None if nothing is missing, "" for everything."""
+        until = self.value("SELECT until FROM recovered WHERE repository = ? AND kind = ?", repository, kind)
+        if not until:
+            return ""
+        counted = self.value(
+            f"SELECT count({kind}) FROM counts WHERE repository = ? AND day > ? AND day <= ?",
+            repository, until, yesterday,
+        )  # fmt: skip
+        return until if counted < (date.fromisoformat(yesterday) - date.fromisoformat(until)).days else None
+
+    def save_past(self, repository, numbers, kind, until):
+        """The dated events of a kind: {kind or “kind closed”: {day: number}}. A star taken back was still given."""
+        for name, by_day in numbers.items():
             for day, number in by_day.items():
-                self._put("past", {"repository": repository, "kind": kind, "day": day}, {"number": number}, greatest)
-        self.connection.execute("UPDATE repositories SET past_until = ? WHERE id = ?", (until, repository))
+                self._put("past", {"repository": repository, "kind": name, "day": day}, {"number": number}, greatest)
+        self._put("recovered", {"repository": repository, "kind": kind}, {"until": until}, latest)
+
+    def refuse_past(self, repository, kind, number):
+        """There are too many events to read them all."""
+        self._put("recovered", {"repository": repository, "kind": kind}, {"too_many": number}, latest)
 
     # ------------------------------------------------------------------------ events and attention
 
@@ -380,25 +430,36 @@ class Store:
         for event in events:
             keys = {"repository": repository, "url": event.pop("url")}
             self._put("events", keys, event, latest)
-        for url, item in waiting.items():
-            self.connection.execute("DELETE FROM attention WHERE url = ? AND kind = 'waiting'", (url,))
-            if item:
-                self._add_attention("waiting", item)
-        self._put("cursors", {"repository": repository, "source": source}, {"at": until}, latest)
+        self.remove_waiting(waiting)
+        self.add_attention("waiting", filter(None, waiting.values()))
+        if until:
+            self._put("cursors", {"repository": repository, "source": source}, {"at": until}, latest)
+
+    def remove_waiting(self, addresses):
+        self.connection.executemany(
+            "DELETE FROM attention WHERE url = ? AND kind = 'waiting'", [(url,) for url in addresses]
+        )
 
     def replace_attention(self, kind, items, repository=None):
         """The complete list of one kind, for everything or for one repository."""
         self.connection.execute(
             "DELETE FROM attention WHERE kind = ? AND repository IS coalesce(?, repository)", (kind, repository)
         )
-        for item in items:
-            self._add_attention(kind, item)
+        self.add_attention(kind, items)
 
-    def _add_attention(self, kind, item):
-        self.connection.execute(
-            "INSERT OR REPLACE INTO attention(url, kind, repository, name, title, actor, at) VALUES(?,?,?,?,?,?,?)",
-            (item["url"], kind, item["repository"], item["name"], item["title"], item["actor"], item["at"]),
+    def add_attention(self, kind, items):
+        self.connection.executemany(
+            "INSERT OR REPLACE INTO attention(url, kind, repository, name, title, actor, at)"
+            " VALUES(:url, :kind, :repository, :name, :title, :actor, :at)",
+            [{**item, "kind": kind} for item in items],
         )
+
+    def waiting(self, repository):
+        """The addresses of what waits for an answer in a repository."""
+        return [
+            row["url"]
+            for row in self.rows("SELECT url FROM attention WHERE kind = 'waiting' AND repository = ?", repository)
+        ]
 
     def attention(self):
         """What was not set aside since it last changed, the most recent first."""
@@ -454,19 +515,9 @@ def is_damaged(error):
     return type(error) is sqlite3.DatabaseError
 
 
-def set_aside(path):
-    """Renames a damaged file, which is never deleted. Returns its new place."""
-    kept = path.with_name(f"{path.stem}-damaged-{utc_now():%Y%m%d-%H%M%S}{path.suffix}")
-    os.replace(path, kept)
-    for suffix in ("-wal", "-shm"):
-        with contextlib.suppress(FileNotFoundError):
-            os.replace(f"{path}{suffix}", f"{kept}{suffix}")
-    return kept
-
-
 def open_history(path=None):
     """Opens the history, whatever its state: new, of version 2.0, or damaged."""
-    from . import legacy, running
+    from . import legacy, rescue, running
 
     path = path or config.history_file()
     config.make_folder(path.parent)
@@ -479,8 +530,7 @@ def open_history(path=None):
         except sqlite3.DatabaseError as error:
             if not is_damaged(error):
                 raise
-            kept = set_aside(path)
-            notes.append(f"The history could not be read any more. A new one was started; the old file is kept: {kept}")
+            notes.append(rescue.rescue(path))
             store = Store(path)
         for note in notes:
             store.add_note(note)

@@ -31,6 +31,8 @@ class FakeGitHub:
         self.asked = {"review": [], "assigned": []}
         self.failures = {}  # {pattern: (status, message)} for the paths of REST and the names of GraphQL
         self.limit_after = None  # number of requests before the rate limit
+        self.left = 5000  # what GitHub says is left
+        self.refused = set()  # repositories that are refused inside a list, by an organisation for example
         self.delay = 0
         self.requests = []
         fake = self
@@ -49,7 +51,9 @@ class FakeGitHub:
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                name = NAMES[body["query"]]
+                name = NAMES.get(body["query"], "presence")
+                if name == "presence":
+                    body["variables"]["numbers"] = [int(n) for n in re.findall(r"\(number: (\d+)\)", body["query"])]
                 self.reply(name, lambda: fake.graphql(name, body["variables"]))
 
             def reply(self, name, answer):
@@ -58,6 +62,8 @@ class FakeGitHub:
                 status, data, headers = fake.refusal(name) or answer()
                 content = b"" if data is None else json.dumps(data).encode()
                 self.send_response(status)
+                resource = "core" if self.command == "GET" else "graphql"
+                headers = {"x-ratelimit-resource": resource, "x-ratelimit-remaining": str(fake.left), **headers}
                 for header, value in headers.items():
                     self.send_header(header, value)
                 self.send_header("Content-Length", str(len(content)))
@@ -122,10 +128,8 @@ class FakeGitHub:
             return 200, self.traffic(repository, what.split("/")[1]), {}
         if what.startswith("traffic/popular/"):
             return 200, repository[what.split("/")[-1]], {}
-        if what == "stargazers/history":
-            return 200, self.star_history(repository), {}
         page, size = int(parameters.get("page", 1)), int(parameters["per_page"])
-        rows = repository[what]
+        rows = self.star_history(repository) if what == "stargazers/history" else repository[what]
         following = f'<{self.address}{path}?per_page={size}&page={page + 1}>; rel="next"'
         return 200, rows[(page - 1) * size : page * size], {"Link": following} if page * size < len(rows) else {}
 
@@ -156,9 +160,11 @@ class FakeGitHub:
     def graphql_viewer(self, _errors):
         return {"viewer": {"login": self.login, "organizations": {"nodes": [{"login": o} for o in self.organisations]}}}
 
-    def graphql_owned(self, _errors, login, cursor=None):
-        owned = [self.node(name) for name in self.repositories if name.startswith(f"{login}/")]
-        return {"repositoryOwner": {"repositories": page(owned, cursor, 100)}}
+    def graphql_owned(self, errors, login, cursor=None):
+        owned = [name for name in self.repositories if name.startswith(f"{login}/")]
+        errors += [{"type": "FORBIDDEN", "message": "Sign on"} for name in owned if name in self.refused]
+        nodes = [None if name in self.refused else self.node(name) for name in owned]
+        return {"repositoryOwner": {"repositories": page(nodes, cursor, 100)}}
 
     def graphql_by_name(self, errors, owner, name):
         found = f"{owner}/{name}"
@@ -179,6 +185,9 @@ class FakeGitHub:
                 errors.append({"type": "FORBIDDEN", "path": ["nodes", index, part], "message": "No access"})
             if not name:
                 errors.append({"type": "NOT_FOUND", "path": ["nodes", index], "message": "Could not resolve"})
+            elif name in self.refused:
+                node = None
+                errors.append({"type": "FORBIDDEN", "path": ["nodes", index], "message": "Sign on"})
             nodes.append(node)
         return {"nodes": nodes}
 
@@ -200,7 +209,8 @@ class FakeGitHub:
             "isPrivate": repository["private"], "isFork": repository["fork"], "isArchived": repository["archived"],
             "viewerPermission": repository["permission"],
             "stargazerCount": sum(repository["stars"].values()) - repository.get("unstarred", 0),
-            "forkCount": len(repository["forks"]), "watchers": {"totalCount": repository["watchers"]},
+            "forkCount": len(repository["forks"]) + repository.get("forks of forks", 0),
+            "watchers": {"totalCount": repository["watchers"]},
             "issues": {"totalCount": len(opened["issues"])}, "pullRequests": {"totalCount": len(opened["pulls"])},
             "everyIssue": {"totalCount": len(repository["issues"])},
             "everyPull": {"totalCount": len(repository["pulls"])},
@@ -213,28 +223,41 @@ class FakeGitHub:
     def _by_id(self, identifier):
         return next(r for r in self.repositories.values() if f"R_{r['id']}" == identifier)
 
-    def graphql_forks(self, _errors, id, cursor=None):
+    def graphql_forks(self, _errors, id, order, cursor=None):
         rows = [{"createdAt": f"{day}T10:00:00Z"} for day in self._by_id(id)["forks"]]
-        return {"node": {"forks": page(rows, cursor, 100)}}
+        return {"node": {"forks": page(ordered(rows, order), cursor, 100)}}
 
-    def graphql_issues(self, _errors, id, cursor=None):
-        return {"node": {"issues": page(self._by_id(id)["issues"], cursor, 100)}}
+    def graphql_issues(self, _errors, id, order, cursor=None):
+        return {"node": {"issues": page(ordered(self._by_id(id)["issues"], order), cursor, 100)}}
 
-    def graphql_pulls(self, _errors, id, cursor=None):
-        return {"node": {"pullRequests": page(self._by_id(id)["pulls"], cursor, 100)}}
+    def graphql_pulls(self, _errors, id, order, cursor=None):
+        return {"node": {"pullRequests": page(ordered(self._by_id(id)["pulls"], order), cursor, 100)}}
 
     def graphql_issues_activity(self, _errors, id, since, cursor=None):
-        rows = [with_last_comments(item) for item in self._by_id(id)["issues"] if item["updatedAt"] >= since]
-        return {"node": {"issues": page(latest_first(rows), cursor, 50)}}
+        rows = [with_last_words(item) for item in self._by_id(id)["issues"] if item["updatedAt"] >= since]
+        return {"node": {"issues": page(ordered(rows, LATEST), cursor, 50)}}
 
     def graphql_pulls_activity(self, _errors, id, cursor=None):
-        rows = [with_last_comments(item) for item in self._by_id(id)["pulls"]]
-        return {"node": {"pullRequests": page(latest_first(rows), cursor, 20)}}
+        rows = [with_last_words(item) for item in self._by_id(id)["pulls"]]
+        return {"node": {"pullRequests": page(ordered(rows, LATEST), cursor, 20)}}
+
+    def _item(self, identifier):
+        items = [item for r in self.repositories.values() for item in r["issues"] + r["pulls"]]
+        return next(i for i in [*items, *(r for item in items for r in item["reviews"])] if i["id"] == identifier)
 
     def graphql_earlier_comments(self, _errors, id, before):
-        everything = [item for r in self.repositories.values() for item in r["issues"] + r["pulls"]]
-        item = next(item for item in everything if item["id"] == id)
-        return {"node": {"comments": last_comments(item["comments"], int(before))}}
+        return {"node": {"comments": last_of(self._item(id)["comments"], 100, int(before))}}
+
+    def graphql_earlier_reviews(self, _errors, id, before):
+        return {"node": {"reviews": last_reviews(self._item(id)["reviews"], int(before))}}
+
+    def graphql_presence(self, errors, id, numbers):
+        repository = self._by_id(id)
+        known = {item["number"]: {"url": item["url"]} for item in repository["issues"] + repository["pulls"]}
+        for number in numbers:
+            if number not in known:
+                errors.append({"type": "NOT_FOUND", "path": ["node", f"n{number}"], "message": "Could not resolve"})
+        return {"node": {f"n{number}": known.get(number) for number in numbers}}
 
     def graphql_search(self, _errors, query, cursor=None):
         kind = next(kind for kind, text in queries.SEARCHES.items() if text == query)
@@ -245,8 +268,10 @@ NAMES = {
     queries.VIEWER: "viewer", queries.OWNED: "owned", queries.BY_NAME: "by_name", queries.DETAILS: "details",
     queries.PAST["forks"]: "forks", queries.PAST["issues"]: "issues", queries.PAST["pulls"]: "pulls",
     queries.ISSUES: "issues_activity", queries.PULLS: "pulls_activity",
-    queries.EARLIER_COMMENTS: "earlier_comments", queries.SEARCH: "search",
+    queries.EARLIER["comments"]: "earlier_comments", queries.EARLIER["reviews"]: "earlier_reviews",
+    queries.SEARCH: "search",
 }  # fmt: skip
+LATEST = {"field": "UPDATED_AT", "direction": "DESC"}
 
 
 def page(rows, cursor, size):
@@ -255,17 +280,24 @@ def page(rows, cursor, size):
     return {"nodes": rows[start:end], "pageInfo": {"hasNextPage": end < len(rows), "endCursor": str(end)}}
 
 
-def latest_first(rows):
-    return sorted(rows, key=lambda item: item["updatedAt"], reverse=True)
+def ordered(rows, order):
+    field = {"UPDATED_AT": "updatedAt", "CREATED_AT": "createdAt"}[order["field"]]
+    return sorted(rows, key=lambda item: item[field], reverse=order["direction"] == "DESC")
 
 
-def last_comments(comments, before):
-    start = max(0, before - 100)
-    return {"nodes": comments[start:before], "pageInfo": {"hasPreviousPage": start > 0, "startCursor": str(start)}}
+def last_of(words, size, before=None):
+    before = len(words) if before is None else before
+    start = max(0, before - size)
+    return {"nodes": words[start:before], "pageInfo": {"hasPreviousPage": start > 0, "startCursor": str(start)}}
 
 
-def with_last_comments(item):
-    return {**item, "comments": last_comments(item["comments"], len(item["comments"]))}
+def last_reviews(reviews, before=None):
+    found = last_of(reviews, 30, before)
+    return {**found, "nodes": [{**review, "comments": last_of(review["comments"], 30)} for review in found["nodes"]]}
+
+
+def with_last_words(item):
+    return {**item, "comments": last_of(item["comments"], 100), "reviews": last_reviews(item["reviews"])}
 
 
 def word(author, at, association="NONE", text="Some text"):
@@ -281,6 +313,11 @@ def word(author, at, association="NONE", text="Some text"):
     }
 
 
+def review(author, at, text="", remarks=()):
+    """A review of a pull request, with its remarks on the code."""
+    return {**word(author, at, text=text), "comments": list(remarks)}
+
+
 def issue(author, at, comments=(), title="It crashes", closed=None, reviews=(), association="NONE", name="octo/tool"):
     """An issue, or a pull request: the difference is the list where it is put."""
     number = next(numbers)
@@ -294,7 +331,7 @@ def issue(author, at, comments=(), title="It crashes", closed=None, reviews=(), 
         "closedAt": closed,
         "updatedAt": max(said),
         "comments": list(comments),
-        "reviews": {"nodes": list(reviews)},
+        "reviews": list(reviews),
         "repository": {"databaseId": None, "nameWithOwner": name},
     }
 

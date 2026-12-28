@@ -5,6 +5,7 @@
 #
 #   ./install.sh               run it again at any time, for example after moving the folder
 #   ./install.sh --yes         does not ask before installing packages
+#   ./install.sh --replace     if another copy of the program is installed, uses this one instead
 #   ./install.sh --uninstall   removes the program from the menu and stops the daily collection;
 #                              the history and the settings are kept
 #
@@ -31,17 +32,73 @@ refresh_menu() {
 }
 
 yes=0
+replace=0
 uninstall=0
 for argument in "$@"; do
     case "$argument" in
         -y | --yes) yes=1 ;;
+        --replace) replace=1 ;;
         --uninstall) uninstall=1 ;;
-        -h | --help) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        -h | --help) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 0 ;;
         *) fail "Unknown option: $argument (see --help)" ;;
     esac
 done
 if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then
     fail "Run this script without sudo: the program is installed for your own account."
+fi
+
+# ---------------------------------------------------------------- the installed copy
+
+if [ -f "$HERE/github_project_monitor.py" ] && { [ -e "$HERE/.git" ] || [ "$HERE" = "$(readlink -f "$COPY")" ]; }; then
+    TARGET="$HERE"
+else
+    TARGET="$COPY"
+fi
+
+# The folder of the copy of the program that a menu entry starts
+copy_of() {
+    sed -n 's|^Exec=.*[" ]\(/.*\)/github_project_monitor\.py.*|\1|p' "$1" 2>/dev/null | head -n 1
+}
+
+is_ours() {
+    folder="$(copy_of "$1")"
+    [ -n "$folder" ] && [ "$(readlink -f "$folder")" = "$(readlink -f "$TARGET")" ]
+}
+
+# Whether a menu entry is that of another copy, which is still there
+is_foreign() {
+    ! is_ours "$1" && [ -f "$folder/github_project_monitor.py" ]
+}
+
+other=""
+if ! is_ours "$ENTRY"; then
+    for file in "$OLD_ENTRY" "$ENTRY"; do
+        if is_foreign "$file"; then
+            other="$folder"
+        fi
+    done
+fi
+
+# Asks whether this copy takes the place of the other one. Nobody to answer: no
+agree_to_replace() {
+    [ "$replace" = 0 ] || return 0
+    [ "$yes" = 0 ] && [ -t 0 ] || return 1
+    printf 'Use this one instead? [y/N] '
+    read -r answer
+    case "$answer" in
+        [Yy]*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+if [ "$uninstall" = 0 ] && [ -n "$other" ]; then
+    say "Another copy of the program is installed, in $other"
+    if agree_to_replace; then
+        replace=1
+    else
+        say "Its menu entry and its daily collection were not changed. To use this copy instead: $0 --replace"
+        exit 0
+    fi
 fi
 
 # ---------------------------------------------------------------- packages
@@ -134,13 +191,25 @@ agree() {
 PYTHON="$(find_python)"
 
 if [ "$uninstall" = 1 ]; then
-    if [ -n "$PYTHON" ] && [ -f "$HERE/collector.py" ]; then
-        "$PYTHON" "$HERE/collector.py" --daily off || true
+    # Only what belongs to this copy, or to one that is not there any more
+    for folder in "$TARGET" "$HERE"; do
+        if [ -n "$PYTHON" ] && [ -f "$folder/collector.py" ]; then
+            daily="$("$PYTHON" "$folder/collector.py" --remove-daily)" || true
+            [ -z "$daily" ] || say "The daily collection was kept: it is that of the copy in $daily"
+            break
+        fi
+    done
+    if [ -n "$other" ]; then
+        say "The menu entry was kept: it is that of the copy in $other"
     fi
-    rm -f "$ENTRY"
+    for file in "$ENTRY" "$OLD_ENTRY"; do
+        if [ -f "$file" ] && ! is_foreign "$file"; then
+            rm -f "$file"
+            say "The program is no longer in the menu."
+        fi
+    done
     refresh_menu
-    say "The program is no longer in the menu."
-    if [ -f "$COPY/github_project_monitor.py" ]; then
+    if [ "$TARGET" = "$COPY" ] && [ -f "$COPY/github_project_monitor.py" ]; then
         rm -rf "$COPY"
         say "Removed: $COPY"
     fi
@@ -187,7 +256,7 @@ if [ ! -f "$HERE/github_project_monitor.py" ]; then
         git clone --quiet "$REPOSITORY" "$COPY" || fail "The program could not be downloaded from $REPOSITORY"
     fi
     HERE="$COPY"
-elif [ ! -e "$HERE/.git" ] && [ "$HERE" != "$COPY" ]; then
+elif [ "$TARGET" != "$HERE" ]; then
     # An archive: the folder where it was opened may well be deleted later
     rm -rf "$COPY.new"
     mkdir -p "$COPY.new"
@@ -224,11 +293,27 @@ chmod 0644 "$ENTRY"
 if have desktop-file-validate; then
     desktop-file-validate "$ENTRY"
 fi
-if [ -f "$OLD_ENTRY" ] && grep -q "github_project_monitor.py" "$OLD_ENTRY"; then
+if [ -n "$(copy_of "$OLD_ENTRY")" ] && { [ "$replace" = 1 ] || ! is_foreign "$OLD_ENTRY"; }; then
     rm -f "$OLD_ENTRY"
 fi
 refresh_menu
-# A daily collection that already exists must follow the program
-"$PYTHON" "$HERE/collector.py" --renew-daily || say "The daily collection could not be renewed: see Preferences › Collection."
+# A daily collection that already exists must follow the program, unless it is that of another copy
+renew_daily() {
+    "$PYTHON" "$HERE/collector.py" --renew-daily "$@" ||
+        say "The daily collection could not be renewed: see Preferences › Collection." >&2
+}
+if [ "$replace" = 1 ]; then
+    renew_daily --replace
+else
+    daily="$(renew_daily)"
+    if [ -n "$daily" ]; then
+        say "The daily collection is that of another copy of the program, in $daily"
+        if agree_to_replace; then
+            renew_daily --replace
+        else
+            say "It was not changed. To use this copy instead: $0 --replace"
+        fi
+    fi
+fi
 say "GitHub Project Monitor is installed: look for it in your menu, among the development tools."
 say "It can also be started with: $PYTHON \"$HERE/github_project_monitor.py\""

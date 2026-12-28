@@ -3,20 +3,21 @@
 from . import figures, scale, words
 from .chart import DEFAULT_ACCENT, rgb
 from .gtk import Gdk, GLib, Gtk, Pango
+from .widgets import label, scrolled
 
-NAME, FIGURE = 150, 92  # smallest widths of the columns, pixels
+NAME, FIGURE = 150, 80  # smallest widths of the columns, pixels
 EVERYTHING = 0  # the number of the first row, “All repositories”
 TITLES = {"issues": "Issues", "pulls": "Pull req."}  # shorter than elsewhere
 
 
 class Curve(Gtk.CellRenderer):
-    """A few small bars."""
+    """A few small bars, pale where a repository is not known."""
 
     WIDTH, BAR = 48, 2
 
     def __init__(self):
         super().__init__()
-        self.values = []
+        self.parts = []  # Buckets
 
     def do_get_preferred_width(self, _widget):
         return self.WIDTH, self.WIDTH
@@ -25,7 +26,7 @@ class Curve(Gtk.CellRenderer):
         return 18, 18
 
     def do_render(self, cairo, widget, _background, area, flags):
-        highest = max((value for value in self.values if value), default=0)
+        highest = max((part.value for part in self.parts if part.value), default=0)
         if not highest:
             return
         style = widget.get_style_context()
@@ -34,13 +35,13 @@ class Curve(Gtk.CellRenderer):
         _, background = style.lookup_color("theme_base_color")
         if not flags & Gtk.CellRendererState.SELECTED:
             ink = scale.readable(rgb(accent) if found else DEFAULT_ACCENT, rgb(background) if found else (1, 1, 1), ink)
-        cairo.set_source_rgb(*ink)
-        for number, value in enumerate(self.values):
-            if value:
-                height = max(1, (area.height - 4) * value / highest)
-                x = area.x + number * area.width / len(self.values)
+        for number, part in enumerate(self.parts):
+            if part.value:
+                height = max(1, (area.height - 4) * part.value / highest)
+                x = area.x + number * area.width / len(self.parts)
+                cairo.set_source_rgba(*ink, 1 if part.complete else 0.45)
                 cairo.rectangle(x, area.y + area.height - 2 - height, self.BAR, height)
-        cairo.fill()
+                cairo.fill()
 
 
 class Row:
@@ -54,10 +55,10 @@ class Row:
         self.curve = figures.spark(repositories, columns[0], period, today) if columns else []
 
 
-class RepositoryList(Gtk.ScrolledWindow):
+class RepositoryList(Gtk.Overlay):
     def __init__(self, selected, menu_of):
         """``selected(number)`` follows the selection; ``menu_of(repository)`` gives the menu of a right click."""
-        super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER, shadow_type=Gtk.ShadowType.IN)
+        super().__init__()
         self.selected, self.menu_of = selected, menu_of
         self.columns, self.query, self.updating = None, "", False
         self.model = Gtk.ListStore(object)
@@ -71,7 +72,9 @@ class RepositoryList(Gtk.ScrolledWindow):
         self.view.connect("popup-menu", lambda *_: self._popup(self._current()))
         self.view.connect("query-tooltip", self._tooltip)
         self.view.set_has_tooltip(True)
-        self.add(self.view)
+        self.add(scrolled(self.view, shadow_type=Gtk.ShadowType.IN))
+        self.nothing = label(dim=True, wrap=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, no_show_all=True)
+        self.add_overlay(self.nothing)
 
     # ------------------------------------------------------------------------ content
 
@@ -104,6 +107,7 @@ class RepositoryList(Gtk.ScrolledWindow):
             self.model.append([rows[number]])
         self.updating = False
         self.select(current)
+        self._show_whether_found()
         GLib.idle_add(self.view.columns_autosize)  # GTK leaves columns cut when their content has just changed
 
     def _make_columns(self, columns):
@@ -164,7 +168,7 @@ class RepositoryList(Gtk.ScrolledWindow):
 
     @staticmethod
     def _draw_curve(_column, cell, model, position, _data):
-        cell.values = model[position][0].curve
+        cell.parts = model[position][0].curve
 
     # ------------------------------------------------------------------------ selection
 
@@ -192,6 +196,11 @@ class RepositoryList(Gtk.ScrolledWindow):
     def search(self, text):
         self.query = text.strip().lower()
         self.filtered.refilter()
+        self._show_whether_found()
+
+    def _show_whether_found(self):
+        self.nothing.set_text(f"No repository has “{self.query}” in its name.")
+        self.nothing.set_visible(bool(self.query) and not len(self.filtered))
 
     def _matches(self, row):
         if not row or not self.query:

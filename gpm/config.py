@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import shlex
 from pathlib import Path
 
 FOLDER = "github-project-monitor"
@@ -28,6 +29,21 @@ DEFAULTS = {
     "editor_command": "",
     "terminal_command": "",
 }
+INSIDE = {"accounts": bool, "clones": str, "folders": str, "columns": str, "notify_kinds": bool}  # kinds of the values
+
+
+def program_in(command, name):
+    """The program that a command line starts: the file called ``name``, or else the first word."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return ""
+    return next((word for word in words if word.endswith(f"/{name}")), words[0] if words else "")
+
+
+def is_ours(path):
+    """Whether a file is that of this copy of the program, and not of another one with a similar name."""
+    return bool(path) and os.path.realpath(path) == str(PROGRAM / os.path.basename(path))
 
 
 def _folder(variable, default):
@@ -82,9 +98,34 @@ def load():
     """The settings. A value of the wrong kind is replaced by the default one."""
     settings = copy.deepcopy(DEFAULTS)
     for key, value in read_json(settings_file()).items():
-        if key in DEFAULTS and type(value) is type(DEFAULTS[key]):
+        if key not in DEFAULTS or type(value) is not type(DEFAULTS[key]):
+            continue
+        if isinstance(value, dict):
+            settings[key].update({name: item for name, item in value.items() if type(item) is INSIDE[key]})
+        elif isinstance(value, list):
+            settings[key] = [item for item in value if type(item) is INSIDE[key]]
+        else:
             settings[key] = value
     return settings
+
+
+def set_aside_if_damaged():
+    """Keeps a file of settings that cannot be read, before it is written again. Returns what to tell the user."""
+    path = settings_file()
+    try:
+        if isinstance(json.loads(path.read_text(encoding="utf-8")), dict):
+            return ""
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError):
+        pass
+    text = "The settings could not be read: those of the beginning are used."
+    kept = path.with_name(f"{path.stem}-damaged{path.suffix}")
+    try:
+        os.replace(path, kept)
+    except OSError:
+        return text
+    return f"{text} The file as it was is here: {kept}"
 
 
 def save(settings):

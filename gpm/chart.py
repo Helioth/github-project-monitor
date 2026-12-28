@@ -68,10 +68,7 @@ class Chart(Gtk.DrawingArea):
         if self.drawing.empty:
             self._write_empty(cairo)
             return
-        values = list(self.drawing.line.values()) or [bar.value for bar in self.drawing.bars if bar.value is not None]
-        self.ticks = scale.axis(
-            min(values, default=0) if self.drawing.line else min(0, *values, 0), max(values, default=1)
-        )
+        self.ticks = self._axis()
         self._draw_axes(cairo)
         self._draw_gaps(cairo)
         self._draw_releases(cairo)
@@ -89,12 +86,13 @@ class Chart(Gtk.DrawingArea):
             self._draw_note(cairo)
 
     def _axis(self):
-        drawing = self.drawing
-        if drawing.line:
-            values = [value for day, value in drawing.line.items() if drawing.first <= day <= drawing.last]
-            return scale.axis(min(values, default=0), max(values, default=1))
-        values = [bar.value for bar in drawing.bars if bar.value is not None]
-        return scale.axis(min(0, *values, 0), max(1, *values, 0))
+        """A total is drawn between its lowest and highest values, and what happens each day from 0."""
+        values = self.drawing.line.values() or [bar.value for bar in self.drawing.bars if bar.value is not None]
+        return (
+            scale.axis(min(values), max(values))
+            if self.drawing.line
+            else scale.axis(min(0, 0, *values), max(0, 1, *values))
+        )
 
     def _choose_colours(self):
         style = self.get_style_context()
@@ -209,10 +207,10 @@ class Chart(Gtk.DrawingArea):
 
     def _draw_line(self, cairo):
         bottom = self._y(self.ticks[0])
-        for run in self._runs():
+        for partial, run in self._runs():
             points = [(self._x(day), self._y(self.drawing.line[day])) for day in run]
             if len(points) == 1:
-                cairo.set_source_rgb(*self.accent)
+                cairo.set_source_rgba(*self.accent, 0.5 if partial else 1)
                 cairo.arc(*points[0], 3, 0, 2 * math.pi)
                 cairo.fill()
                 continue
@@ -223,21 +221,26 @@ class Chart(Gtk.DrawingArea):
             cairo.line_to(points[-1][0], bottom)
             cairo.line_to(points[0][0], bottom)
             cairo.close_path()
-            cairo.set_source_rgba(*self.accent, 0.12)
+            cairo.set_source_rgba(*self.accent, 0.05 if partial else 0.12)
             cairo.fill()
             cairo.append_path(outline)
-            cairo.set_source_rgb(*self.accent)
+            cairo.set_source_rgba(*self.accent, 0.6 if partial else 1)
+            cairo.set_dash([5, 4] if partial else [])
             cairo.set_line_width(2)
             cairo.stroke()
+            cairo.set_dash([])
 
     def _runs(self):
-        """The days of the line, cut where some are missing."""
+        """The line in pieces, cut where days are missing: (whether a repository is missing, its days)."""
         runs = []
-        for day in sorted(day for day in self.drawing.line if self.drawing.first <= day <= self.drawing.last):
-            if runs and runs[-1][-1] == day - ONE_DAY:
-                runs[-1].append(day)
+        for day in sorted(self.drawing.line):
+            partial, before = day in self.drawing.partial, runs[-1][1][-1] if runs else None
+            if before == day - ONE_DAY:
+                if runs[-1][0] != partial:
+                    runs.append((partial, [before]))
+                runs[-1][1].append(day)
             else:
-                runs.append([day])
+                runs.append((partial, [day]))
         return runs
 
     # ------------------------------------------------------------------------ value under the pointer
@@ -250,7 +253,10 @@ class Chart(Gtk.DrawingArea):
         lines = [unknown if value is None else words.number(value), words.span(first, last)]
         if value is not None and self.drawing.averaged and first != last:
             lines.append("average per day")
-        if value is not None and self.drawing.bars and not self.drawing.bars[self.pointed].complete:
+        known = self.drawing.known.get(first) if self.drawing.line else self.drawing.bars[self.pointed].known
+        if value is not None and known < self.drawing.repositories:
+            lines.append(f"{known} of {self.drawing.repositories} repositories")
+        elif value is not None and self.drawing.bars and not self.drawing.bars[self.pointed].complete:
             lines.append("not complete, or not final yet")
         names = [name for day in days(first, last) for name in self.releases.get(day, [])]
         lines += [f"▾ {name}" for name in names[:4]]

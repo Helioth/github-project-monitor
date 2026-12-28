@@ -17,7 +17,8 @@ from email.utils import parsedate_to_datetime
 
 from . import VERSION
 
-API = os.environ.get("GPM_GITHUB_API", "https://api.github.com")  # the tests have their own
+GITHUB = "https://api.github.com"
+API = os.environ.get("GPM_GITHUB_API", GITHUB)  # the tests have their own
 API_VERSION = "2026-03-10"
 TIMEOUT = 30
 RETRIES = 2, 6  # seconds before asking again after a temporary failure
@@ -61,7 +62,7 @@ def problem(status, headers, message):
     if status in (403, 429) and (limited or "rate limit" in message.lower()):
         return RateLimited(_limit_text(headers))
     if status == 401:
-        return SignInRefused("GitHub refused the sign-in. Sign in again: see Preferences › Repositories.")
+        return SignInRefused("GitHub refused the sign-in. Sign in again: see Preferences › Account.")
     if status == 403:
         return NotPermitted(f"GitHub does not allow it: {message}")
     if status in (404, 410, 451):
@@ -81,6 +82,11 @@ def _limit_text(headers):
     return f"GitHub allows no more requests until {until.astimezone():%H:%M}."
 
 
+def elsewhere():
+    """A warning if the questions, and the token with them, are not sent to GitHub."""
+    return "" if API == GITHUB else f"The token is sent to {API}, as asked by GPM_GITHUB_API, and not to GitHub."
+
+
 class _NoRedirection(urllib.request.HTTPRedirectHandler):
     """A redirection would carry the token to an address that nobody checked."""
 
@@ -95,6 +101,7 @@ class Client:
         self.pauses = pauses
         self.now = datetime.now(timezone.utc)  # then the clock of GitHub, after each answer
         self.scopes = None  # rights of the token, when GitHub tells them
+        self.left = {}  # requests that are still allowed, for “core” (REST) and “graphql”
         self._open = urllib.request.build_opener(_NoRedirection).open
         self._headers = {
             "Accept": "application/vnd.github+json",
@@ -133,6 +140,8 @@ class Client:
     def _listen(self, headers):
         with contextlib.suppress(KeyError, TypeError, ValueError):
             self.now = parsedate_to_datetime(headers["date"]).astimezone(timezone.utc)
+        with contextlib.suppress(KeyError, ValueError):
+            self.left[headers["x-ratelimit-resource"]] = int(headers["x-ratelimit-remaining"])
         if "x-oauth-scopes" in headers:
             self.scopes = {scope.strip() for scope in headers["x-oauth-scopes"].split(",") if scope.strip()}
 
@@ -151,7 +160,10 @@ class Client:
 
     def graphql(self, question, **variables):
         """The answer of the GraphQL API, as (data, errors): it may be partial."""
-        answer, headers = self._ask(f"{API}/graphql", {"query": question, "variables": variables})
+        try:
+            answer, headers = self._ask(f"{API}/graphql", {"query": question, "variables": variables})
+        except NotFound:  # the address of the questions, and not what they are about
+            raise Failed("GitHub did not answer the question.") from None
         answer = answer or {}
         errors = answer.get("errors") or []
         if any(error.get("type") == "RATE_LIMITED" for error in errors):
@@ -160,14 +172,18 @@ class Client:
             raise graphql_problem(errors)
         return answer["data"], errors
 
-    def connection(self, question, *path, **variables):
-        """The items of a list, page after page. The question takes a $cursor."""
+    def connection(self, question, *path, refused, **variables):
+        """The items of a list, page after page. The question takes a $cursor.
+
+        GitHub may refuse some of them: the errors are added to the list ``refused``.
+        """
         cursor = None
         while True:
             data, errors = self.graphql(question, cursor=cursor, **variables)
             part = dig(data, *path)
-            if part is None:
+            if not part:
                 raise graphql_problem(errors)
+            refused += errors
             yield from filter(None, part["nodes"])
             if not part["pageInfo"]["hasNextPage"]:
                 return

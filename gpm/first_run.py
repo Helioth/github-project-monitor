@@ -1,9 +1,9 @@
 """The page of the first start: sign in, choose the repositories, collect every day."""
 
 from . import NAME, schedule
-from .choices import RepositoryChoice, SignInBox
+from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
 from .gtk import Gtk
-from .widgets import box, button, in_background, label, say
+from .widgets import box, button, in_background, label, say, scrolled
 
 WELCOME = (
     "See what needs your attention on GitHub, and how your projects evolve. GitHub shows the visitors of the last"
@@ -14,21 +14,32 @@ NO_DAILY = (
     "This computer has neither systemd nor cron: the figures are collected when this window is open."
     " Open it at least every ten days, since GitHub forgets them after 14 days."
 )
+FOUND = (
+    "Your public repositories are ticked, and new ones will be followed too. Private ones, forks, archived ones and"
+    " those of your organisations are up to you, now or later in the preferences."
+)
+NOTHING_FOUND = "This account has no repository of its own. Tick an organisation or add a repository, now or later."
+OTHERS = "Or a repository of someone else: its stars, forks, issues and releases, not its traffic."
 
 
-class FirstRun(Gtk.ScrolledWindow):
+class FirstRun(Gtk.Box):
     """``finished()`` is called when everything is chosen."""
 
     def __init__(self, store, settings, finished):
-        super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.finished = finished
         self.sign_in = SignInBox(settings, self._account_found)
-        self.choice = RepositoryChoice(store, settings, self._refresh)
-        self.choice.set_no_show_all(True)
+        self.accounts = AccountChoice(settings, lambda *_: self.sign_in.look())
+        self.choice = RepositoryChoice(store, settings, lambda: None)
+        self.other = OtherRepository(self._show_choice)
         self.found = label("Your repositories will be listed here once you are signed in.", dim=True, wrap=True)
+        self.choices = box(self.accounts, self.choice, label(OTHERS, dim=True, wrap=True), self.other, vertical=True)
+        self.choices.show_all()
+        self.choices.set_no_show_all(True)
+        self.choices.hide()
         self.daily = Gtk.CheckButton(label=DAILY, active=True)
         self.daily_note = label(dim=True, wrap=True)
-        self.start = button("Start", clicked=self._start, suggested=True, halign=Gtk.Align.END)
+        self.start = button("Start", clicked=self._start, suggested=True, sensitive=False)
         page = box(
             label(f"<span size='x-large' weight='bold'>Welcome to {NAME}</span>", markup=True, wrap=True),
             label(WELCOME, wrap=True),
@@ -36,16 +47,15 @@ class FirstRun(Gtk.ScrolledWindow):
             self.sign_in,
             self._title("2. Choose your repositories"),
             self.found,
-            self.choice,
+            self.choices,
             self._title("3. Never miss a day"),
             self.daily,
             self.daily_note,
-            self.start,
             vertical=True, spacing=8, margin=20, halign=Gtk.Align.CENTER,
         )  # fmt: skip
-        self.add(page)
-        self.signed_in = False
-        self._refresh()
+        self.pack_start(scrolled(page), True, True, 0)
+        self.pack_start(Gtk.Separator(), False, False, 0)
+        self.pack_start(box(self.start, margin=10, halign=Gtk.Align.CENTER), False, False, 0)
         in_background(self, schedule.mechanism, self._mechanism_found)
 
     @staticmethod
@@ -63,23 +73,22 @@ class FirstRun(Gtk.ScrolledWindow):
             self.daily_note.set_text(NO_DAILY)
 
     def _account_found(self, account):
-        self.signed_in = bool(account.login)
-        if self.signed_in:
-            self.choice.fill(account.login)
-            self.choice.show()
-            self.found.set_text(
-                "Your public repositories are ticked, and new ones will be followed too. Private ones, forks and"
-                " archived ones are up to you."
-            )
-        self._refresh()
+        self.start.set_sensitive(bool(account.login))
+        self.choices.set_visible(bool(account.login))
+        if account.login:
+            self.accounts.show_account(account)
+            self._show_choice(account.login)
 
-    def _refresh(self):
-        self.start.set_sensitive(self.signed_in and self.choice.count() > 0)
+    def _show_choice(self, login=None):
+        self.choice.fill(login)
+        several = len(self.choice.model)
+        self.choice.set_visible(bool(several))
+        self.found.set_text(FOUND if several else NOTHING_FOUND)
 
     def _start(self):
         if self.daily.get_active():
             try:
-                schedule.enable()
+                schedule.renew(time=schedule.DEFAULT_TIME)
             except schedule.Impossible as reason:
                 say(self.get_toplevel(), "The daily collection could not be set up", str(reason))
         self.finished()

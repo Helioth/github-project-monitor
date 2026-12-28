@@ -8,11 +8,13 @@ import shutil
 import sqlite3
 import tempfile
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import legacy, running
-from .store import Store, TooRecent, greatest, utc_now
+from . import legacy, rescue, running
+from .store import HISTORY, TooRecent, greatest, utc_now
+from .words import plural, reason
 
 DATABASE = "history.sqlite3"
 TABLES = {
@@ -23,6 +25,8 @@ TABLES = {
     "releases.csv": "SELECT r.name AS repository, day, tag, t.name AS name FROM releases",
     "sources.csv": "SELECT r.name AS repository, day, kind, t.name AS name, views, visitors FROM sources",
 }
+DAILY = {"traffic": 1, "counts": 1, "past": 2}  # {table: position of the day}, the repository being the first
+LARGEST = 500_000_000  # bytes: ten years of forty repositories are twenty times smaller
 
 
 class Unusable(Exception):
@@ -34,14 +38,24 @@ class Merge:
     """What an import adds."""
 
     days: int  # new, or known better
+    details: int  # everything else: releases, messages, where the visitors come from…
     repositories: int  # that receive them
+    left_out: int = 0  # lines of an old history that cannot be used
+
+    def __bool__(self):
+        return bool(self.days or self.details)
 
     def __str__(self):
-        if not self.days:
-            return "Everything in this file is already in the history."
-        days = "1 day" if self.days == 1 else f"{self.days:,} days"
-        names = "1 repository" if self.repositories == 1 else f"{self.repositories} repositories"
-        return f"This file adds or completes {days} of history for {names}."
+        owners = plural(self.repositories, "repository", "repositories")
+        if self.days:
+            text = f"This file adds or completes {plural(self.days, 'day')} of history for {owners}."
+        elif self.details:
+            text = "This file adds details to the history: releases, messages, origins of the visitors…"
+        else:
+            text = "Everything in this file is already in the history."
+        return text + (
+            f" {plural(self.left_out, 'line')} cannot be read and will be left out." if self.left_out else ""
+        )
 
 
 # ---------------------------------------------------------------------------- export
@@ -72,7 +86,10 @@ def export(store, path):
 
 
 def _csv(store, query):
-    cursor = store.connection.execute(f"{query} t JOIN repositories r ON r.id = t.repository ORDER BY 1, 2, 3, 4")
+    nobody = " WHERE t.name != ''" if "FROM sources" in query else ""  # the day when nobody came
+    cursor = store.connection.execute(
+        f"{query} t JOIN repositories r ON r.id = t.repository{nobody} ORDER BY 1, 2, 3, 4"
+    )
     text = io.StringIO()
     writer = csv.writer(text)
     writer.writerow([column[0] for column in cursor.description])
@@ -85,86 +102,105 @@ def _csv(store, query):
 
 def preview(store, path):
     """What an import would add. Writes nothing."""
-    with _readable(path) as file:
-        return _merge(store, file, keep=False)
+    with _readable(path) as (file, left_out):
+        return _merge(store, file, left_out, keep=False)
 
 
 def merge(store, path):
     """Joins the history of a file to this one, after a copy of the present one. Returns (Merge, copy)."""
-    with _readable(path) as file, running.collection(patience=0) as mine:
+    with _readable(path) as (file, left_out), running.collection(patience=0) as mine:
         if not mine:
             raise Unusable("A collection is running. Try again when it is finished.")
         backup = store.path.parent / "backups" / f"before-import-{utc_now():%Y%m%d-%H%M%S-%f}.sqlite3"
         backup.parent.mkdir(exist_ok=True)
         copy_database(store, backup)
-        return _merge(store, file, keep=True), backup
+        return _merge(store, file, left_out, keep=True), backup
 
 
 @contextlib.contextmanager
 def _readable(path):
-    """The database of an export, of this version or of version 2.0, as a file of this version."""
-    path = Path(path)
+    """The history of an export, as a file of this version where every value was checked.
+
+    Yields (file, how many lines of an old version cannot be used).
+    """
     with tempfile.TemporaryDirectory() as folder:
-        source, ready = Path(folder) / "source.sqlite3", Path(folder) / "ready.sqlite3"
+        ready = Path(folder) / "ready.sqlite3"
         try:
-            if zipfile.is_zipfile(path):
-                with zipfile.ZipFile(path) as archive, archive.open(DATABASE) as packed, open(source, "wb") as file:
-                    shutil.copyfileobj(packed, file)
-            else:
-                shutil.copyfile(path, source)
-                with contextlib.suppress(FileNotFoundError):  # what is not yet in the main file
-                    shutil.copyfile(f"{path}-wal", f"{source}-wal")
+            source, left_out = _unpacked(Path(path), folder), 0
             if legacy.is_from_2_0(source):
-                legacy.convert(source, ready)
+                rows, left_out = legacy.convert(source, ready)
+                if left_out and not rows:
+                    raise sqlite3.DatabaseError("nothing in it can be read")
+            elif _is_a_history(source):
+                rescue.rewrite(source, ready, strict=True)
             else:
-                _check(source)
-                Store(source).close()
-                ready = source
-        except KeyError:
-            raise Unusable("This archive does not hold a history of GitHub Project Monitor.") from None
+                raise Unusable("This file is not a history of GitHub Project Monitor.")
         except TooRecent:
-            raise Unusable("This history was made by a later version of the program. Update it first.") from None
-        except sqlite3.Error:
-            raise Unusable("This file is not a history of GitHub Project Monitor.") from None
-        except (OSError, zipfile.BadZipFile) as error:
-            raise Unusable(f"This file could not be read: {error}") from None
-        yield ready
+            raise Unusable("This history was made by a later version of the program: see Menu › About.") from None
+        except sqlite3.Error as error:
+            raise Unusable(f"This history is damaged, nothing was imported: {error}.") from None
+        except (OSError, EOFError, zipfile.BadZipFile, zlib.error) as error:
+            raise Unusable(f"This file could not be read: {reason(error)}.") from None
+        yield ready, left_out
 
 
-def _check(path):
+def _unpacked(path, folder):
+    """The database, alone or in an archive, in a folder of ours."""
+    if not zipfile.is_zipfile(path):
+        _check_size(path.stat().st_size)
+        return rescue.copy_file(path, folder)
+    source = Path(folder) / "source.sqlite3"
+    with zipfile.ZipFile(path) as archive:
+        if DATABASE not in archive.namelist():
+            raise Unusable("This archive does not hold a history of GitHub Project Monitor.")
+        _check_size(archive.getinfo(DATABASE).file_size)
+        with archive.open(DATABASE) as packed, open(source, "wb") as file:
+            shutil.copyfileobj(packed, file)
+    return source
+
+
+def _check_size(size):
+    if size > LARGEST:
+        raise Unusable(f"This file is too large to be a history ({size // 1_000_000:,} MB).")
+
+
+def _is_a_history(path):
     with contextlib.closing(sqlite3.connect(path)) as file:
-        if not file.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'counts'").fetchone():
-            raise sqlite3.DatabaseError
+        try:
+            return bool(file.execute("SELECT 1 FROM sqlite_master WHERE name = 'counts'").fetchone())
+        except sqlite3.DatabaseError:
+            return False
 
 
 class _Undo(Exception):
     pass
 
 
-def _merge(store, file, keep):
-    changed = set()
+def _merge(store, file, left_out, keep):
     store.connection.execute("ATTACH ? AS other", (str(file),))
     try:
         with contextlib.suppress(_Undo), store.writing():
-            before = _days(store)
+            before = _content(store)
             for row in store.rows("SELECT * FROM other.repositories"):
                 _merge_repository(store, row)
             store.connection.execute(
                 "INSERT INTO marks SELECT * FROM other.marks WHERE true"
                 f" ON CONFLICT(url) DO UPDATE SET {greatest('done')}, {greatest('notified')}"
             )
-            changed = {row[:2] for row in _days(store) - before}
+            after = _content(store)
             if not keep:
                 raise _Undo
     finally:
         store.connection.execute("DETACH other")
-    return Merge(len(changed), len({repository for repository, _ in changed}))
+    new = {table: after[table] - before[table] for table in after}
+    days = {(row[0], row[position]) for table, position in DAILY.items() for row in new.pop(table)}
+    return Merge(len(days), sum(map(len, new.values())), len({repository for repository, _ in days}), left_out)
 
 
-def _days(store):
-    rows = store.rows("SELECT repository, day, views, visitors, clones, cloners FROM traffic")
-    rows += store.rows("SELECT * FROM counts")
-    return set(map(tuple, rows))
+def _content(store):
+    """{table: its rows}, to see what an import changes."""
+    names = *HISTORY, "repositories", "names", "marks"
+    return {name: set(map(tuple, store.connection.execute(f"SELECT * FROM {name}"))) for name in names}
 
 
 def _merge_repository(store, row):
@@ -180,10 +216,6 @@ def _merge_repository(store, row):
         store.connection.execute(
             f"UPDATE repositories SET {', '.join(f'{name} = coalesce({name}, ?)' for name in facts)} WHERE id = ?",
             (*facts.values(), target),
-        )
-        store.connection.execute(
-            "UPDATE repositories SET past_until = max(past_until, ?) WHERE id = ? AND past_until < ?",
-            (row["past_until"], target, row["past_until"]),
         )
     store.join("other", row["id"], target)
     store.connection.execute(

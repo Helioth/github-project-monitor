@@ -45,20 +45,28 @@ query($ids: [ID!]!){{
 
 # The dates of everything that ever happened, to rebuild the totals of the past
 _DATED = (
-    "query($id: ID!, $cursor: String){{ node(id: $id){{ ... on Repository{{"
-    " {}(first: 100, after: $cursor){{ {} nodes{{ {} }} }} }} }} }}"
+    "query($id: ID!, $order: {}!, $cursor: String){{ node(id: $id){{ ... on Repository{{"
+    " {}(first: 100, after: $cursor, orderBy: $order){{ {} nodes{{ {} }} }} }} }} }}"
 )
 PAST = {
-    "forks": _DATED.format("forks", _PAGE, "createdAt"),
-    "issues": _DATED.format("issues", _PAGE, "createdAt closedAt"),
-    "pulls": _DATED.format("pullRequests", _PAGE, "createdAt closedAt"),
+    "forks": _DATED.format("RepositoryOrder", "forks", _PAGE, "createdAt"),
+    "issues": _DATED.format("IssueOrder", "issues", _PAGE, "createdAt closedAt updatedAt"),
+    "pulls": _DATED.format("IssueOrder", "pullRequests", _PAGE, "createdAt closedAt updatedAt"),
+}
+OLDEST_FIRST = {"field": "CREATED_AT", "direction": "ASC"}  # what changes meanwhile does not move
+LATEST_FIRST = {
+    "forks": {"field": "CREATED_AT", "direction": "DESC"},
+    "issues": {"field": "UPDATED_AT", "direction": "DESC"},
+    "pulls": {"field": "UPDATED_AT", "direction": "DESC"},
 }
 
 _WORDS = """
 fragment who on Comment{ author{ __typename login } authorAssociation createdAt }
 fragment talk on Comment{ ...who bodyText }"""
 _ITEM = "id number title url state updatedAt ...who"
-_COMMENTS = "pageInfo{ hasPreviousPage startCursor } nodes{ url ...talk }"
+_BACKWARDS = "pageInfo{ hasPreviousPage startCursor }"
+_COMMENTS = f"{_BACKWARDS} nodes{{ url ...talk }}"
+_REVIEWS = f"{_BACKWARDS} nodes{{ id url ...talk comments(last: 30){{ {_COMMENTS} }} }}"
 
 # What was said in the issues or in the pull requests, the last updated first
 ISSUES = f"""{_WORDS}
@@ -74,17 +82,35 @@ query($id: ID!, $cursor: String){{
   node(id: $id){{ ... on Repository{{
     pullRequests(first: 20, after: $cursor, orderBy: {{field: UPDATED_AT, direction: DESC}}){{
       {_PAGE} nodes{{ {_ITEM} closedAt comments(last: 100){{ {_COMMENTS} }}
-        reviews(last: 30){{ nodes{{ url ...talk comments(first: 30){{ nodes{{ url ...talk }} }} }} }} }}
+        reviews(last: 30){{ {_REVIEWS} }} }}
     }}
   }} }}
 }}"""
-EARLIER_COMMENTS = f"""{_WORDS}
+# When there is more of them than in the answers above
+EARLIER = {
+    "comments": f"""{_WORDS}
 query($id: ID!, $before: String){{
   node(id: $id){{
     ... on Issue{{ comments(last: 100, before: $before){{ {_COMMENTS} }} }}
     ... on PullRequest{{ comments(last: 100, before: $before){{ {_COMMENTS} }} }}
+    ... on PullRequestReview{{ comments(last: 100, before: $before){{ {_COMMENTS} }} }}
   }}
-}}"""
+}}""",
+    "reviews": f"""{_WORDS}
+query($id: ID!, $before: String){{
+  node(id: $id){{ ... on PullRequest{{ reviews(last: 30, before: $before){{ {_REVIEWS} }} }} }}
+}}""",
+}
+
+
+def presence(numbers):
+    """The question that tells which issues and pull requests of a repository still exist."""
+    asked = " ".join(
+        f"n{number}: issueOrPullRequest(number: {number}){{ ... on Issue{{ url }} ... on PullRequest{{ url }} }}"
+        for number in numbers
+    )
+    return f"query($id: ID!){{ node(id: $id){{ ... on Repository{{ {asked} }} }} }}"
+
 
 # What is asked of you by name, in all of GitHub
 _ASKED = "title url repository{ databaseId nameWithOwner } ...who comments(last: 20){ nodes{ ...who } }"

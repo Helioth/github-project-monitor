@@ -17,6 +17,7 @@ def main():
         )
         return 1
     application = Application()
+    sys.excepthook = application.failed
     status = application.run(sys.argv)
     if application.restart:
         os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)])

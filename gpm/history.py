@@ -26,38 +26,66 @@ def last_final_day(read_at):
 # ---------------------------------------------------------------------------- series
 
 
-def stock(counted, gained=None, lost=None, born=None, complete_until=None):
-    """A running total, day after day.
-
-    ``counted`` holds the totals read on some days: they win. The other days follow the dated events
-    since the creation (``born``), if these events were read (up to ``complete_until``).
-    """
-    recovered = bool(born and complete_until)
-    if not counted and not recovered:
-        return {}
-    first = min([*counted, *([born] if recovered else [])])
-    last = max([*counted, *([complete_until] if recovered else [])])
+def dated_total(gained, lost, born, until):
+    """A running total rebuilt from dated events. What is dated before the creation counts from the first day."""
+    changes = {}
+    for events, sign in ((gained, 1), (lost, -1)):
+        for day, number in events.items():
+            changes[max(day, born)] = changes.get(max(day, born), 0) + sign * number
     series, total = {}, 0
-    for day in days(first, last):
-        if day in counted:
-            total = counted[day]
-        elif recovered and day <= complete_until and total is not None:
-            total += (gained or {}).get(day, 0) - (lost or {}).get(day, 0)
-        else:
-            total = None  # unknown until the next count
-            continue
+    for day in days(born, until):
+        total += changes.get(day, 0)
         series[day] = total
     return series
 
 
-def added_stocks(several):
-    """The sum of several running totals. One that is not known on a day counts for its last value."""
-    known = [series for series in several if series]
-    current, result = {}, {}
-    for day in sorted(set().union(*known)):
-        current.update((index, series[day]) for index, series in enumerate(known) if day in series)
-        result[day] = sum(current.values())
-    return result
+def stock(counted, dated=None):
+    """A running total, day after day: what was counted on some days, and between them the dated events.
+
+    GitHub does not date everything: forks of forks, stars of deleted accounts. What the events do not
+    explain is added to the days before the first count, so that it never looks like a sudden gain.
+    """
+    if not dated or not counted:
+        return dict(counted or dated or {})
+    undated = _undated(counted, dated, min(counted), 0)
+    series = {}
+    for day in days(min([*counted, *dated]), max([*counted, *dated])):
+        if day in counted:
+            series[day] = counted[day]
+            undated = _undated(counted, dated, day, undated)
+        elif day in dated:
+            series[day] = max(0, dated[day] + undated)
+    return series
+
+
+def _undated(counted, dated, day, known):
+    """What a count holds beyond the dated events, as near as possible to what was known of it.
+
+    The hour of the count is not known: the events of its day came before or after it.
+    """
+    if day not in dated:
+        return known
+    low, high = sorted((counted[day] - dated[day], counted[day] - dated.get(day - ONE_DAY, 0)))
+    return min(max(known, low), high)
+
+
+def added(several):
+    """The sum of several running totals, given as (series, day of the creation).
+
+    One that is not known on a day counts for its last value, or before all of them for the first one:
+    a repository that begins to be followed is not a gain. Returns (sums, {day: how many are known}).
+    """
+    every = sorted(set().union(*(series for series, _ in several)))
+    sums, known = dict.fromkeys(every, 0), dict.fromkeys(every, 0)
+    for series, born in several:
+        first = min(series)
+        new = first <= born + ONE_DAY
+        value = 0 if new else series[first]
+        for day in every:
+            value = series.get(day, value)
+            sums[day] += value
+            known[day] += day in series or (new and day < first)
+    return sums, known
 
 
 # ---------------------------------------------------------------------------- figures of a period
@@ -75,10 +103,27 @@ def total(series, first, last):
     return Total(sum(found), len(found), (last - first).days + 1)
 
 
-def change(series, first, last):
+def change(series, born, first, last):
     """How much a running total moved in a period, or since its first known day in this period."""
-    inside = [day for day in days(first - ONE_DAY, last) if day in series]
-    return series[inside[-1]] - series[inside[0]] if inside else None
+    known = sorted(day for day in series if day >= first - ONE_DAY)
+    return _gain(series, known, born, first, last)[0]
+
+
+def _gain(series, known, born, first, last):
+    """What a total gained in some days, from the last one of the ``known`` days before them.
+
+    Returns (number or None, whether nothing is missing). A first total is a gain if it is that of the creation.
+    """
+    position = bisect_left(known, first)
+    inside = known[position : bisect_right(known, last)]
+    if not inside:
+        return None, last < born
+    if position:
+        before = known[position - 1]
+        return series[inside[-1]] - series[before], inside[-1] == last and before == first - ONE_DAY
+    if inside[0] <= born + ONE_DAY:
+        return series[inside[-1]], inside[-1] == last
+    return (series[inside[-1]] - series[inside[0]] if len(inside) > 1 else None), False
 
 
 @dataclass(frozen=True)
@@ -114,7 +159,8 @@ class Bucket:
     first: date
     last: date
     value: "float | None"  # None is unknown
-    complete: bool  # every day is known and final
+    complete: bool  # it is over, and every day is known and final
+    known: int = 1  # repositories of which something is known
 
 
 def start_of(day, unit):
@@ -131,12 +177,17 @@ def next_start(start, unit):
     return start_of(start + timedelta(days=31 if unit == "month" else 366), unit)
 
 
-def intervals(first, last, unit):
-    """The days, weeks, months or years of a period, cut at its ends."""
+def intervals(first, last, unit, born=date.min):
+    """The days, weeks, months or years of a period that ends today, cut at its ends.
+
+    As (first day, last day, whole): one that began before the period is not whole, except if there was
+    nothing before (``born``), nor is that of today.
+    """
     found, start = [], start_of(first, unit)
     while start <= last:
         following = next_start(start, unit)
-        found.append((max(start, first), min(following - ONE_DAY, last)))
+        whole = (start >= first or born >= first) and following <= last
+        found.append((max(start, first), min(following - ONE_DAY, last), whole))
         start = following
     return found
 
@@ -144,30 +195,23 @@ def intervals(first, last, unit):
 def flow_buckets(series, provisional, born, first, last, unit, averaged=False):
     """Sums, or averages per day for what cannot be summed, such as unique visitors."""
     result = []
-    for start, end in intervals(first, last, unit):
+    for start, end, whole in intervals(first, last, unit, born):
         expected = days(max(start, born), end)  # nothing can be missing before the creation
         found = [series[day] for day in expected if day in series]
         value = None
         if found:
             value = sum(found) / len(found) if averaged else sum(found)
-        complete = len(found) == len(expected) and not any(day in provisional for day in expected)
-        result.append(Bucket(start, end, value, complete))
+        final = len(found) == len(expected) and not any(day in provisional for day in expected)
+        result.append(Bucket(start, end, value, whole and final))
     return result
 
 
 def gain_buckets(series, born, first, last, unit):
-    """What a running total gained in each interval, from the last total known before it."""
-    known, result = sorted(series), []
-    for start, end in intervals(first, last, unit):
-        position = bisect_left(known, start)
-        inside = known[position : bisect_right(known, end)]
-        before = known[position - 1] if position else None
-        from_zero = not before and inside[:1] == [born]
-        value = None
-        if inside and (before or from_zero or len(inside) > 1):
-            value = series[inside[-1]] - (0 if from_zero else series[before or inside[0]])
-        complete = inside[-1:] == [end] and (before == start - ONE_DAY or from_zero)
-        result.append(Bucket(start, end, value, complete or end < born))
+    """What a running total gained in each interval. Their sum is the change of the period."""
+    known, result = sorted(day for day in series if day >= first - ONE_DAY), []
+    for start, end, whole in intervals(first, last, unit, born):
+        value, complete = _gain(series, known, born, start, end)
+        result.append(Bucket(start, end, value, whole and complete))
     return result
 
 
@@ -177,7 +221,8 @@ def summed(several):
     for group in zip(*several):
         values = [bucket.value for bucket in group if bucket.value is not None]
         complete = all(bucket.complete for bucket in group)
-        result.append(Bucket(group[0].first, group[0].last, sum(values) if values else None, complete))
+        known = sum(bucket.value is not None or bucket.complete for bucket in group)
+        result.append(Bucket(group[0].first, group[0].last, sum(values) if values else None, complete, known))
     return result
 
 

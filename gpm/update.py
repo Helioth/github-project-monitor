@@ -11,6 +11,7 @@ from . import ID, config
 from .clones import QUIET
 
 ROOT = config.PROGRAM
+WINDOW = "github_project_monitor.py"
 DESKTOP_ENTRY = f"{ID}.desktop"
 ENTRY_OF_2_0 = "github-project-monitor.desktop"
 NOTHING_CHANGED = "Nothing was changed."
@@ -79,13 +80,23 @@ def _published(root):
     raise Impossible("The published version was not found on GitHub.")
 
 
+def readable(notes):
+    """A part of the changelog without the signs of Markdown, each paragraph in one line."""
+    notes = re.sub(r"(?<=\S)\n *(?=\S)(?![-*#]+ )", " ", notes)
+    notes = re.sub(r"^#+ *(.*?) *#*$", r"\1", notes, flags=re.MULTILINE)
+    notes = re.sub(r"^( *)[-*] +", r"\1• ", notes, flags=re.MULTILINE)
+    notes = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", notes)
+    return re.sub(r"(\*\*|`)(?=\S)(.+?)(?<=\S)\1", r"\2", notes)
+
+
 def _notes(root, published):
     """The sections of the changelog that this copy does not have, or else the changes."""
     known = set(re.findall(r"^## .*$", (root / "CHANGELOG.md").read_text(encoding="utf-8"), re.M))
     text = _git(root, "show", f"{published}:CHANGELOG.md") or ""
     sections = re.split(r"^(?=## )", text, flags=re.M)[1:]
     new = [section.rstrip() for section in sections if section.splitlines()[0] not in known]
-    return "\n\n".join(new) or _git(root, "log", "--format=- %s", "-n", "20", f"HEAD..{published}") or ""
+    changes = "\n\n".join(new) or _git(root, "log", "--format=- %s", "-n", "20", f"HEAD..{published}") or ""
+    return readable(changes)
 
 
 def _names(paths, shown=4):
@@ -178,20 +189,30 @@ def install(root=None, running=None):
     )
 
 
-def _menu():
-    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications"
+def _entries(root):
+    """The names of the menu entries that start this copy of the program, and not another one."""
+    menu = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications"
+    found = []
+    for name in (DESKTOP_ENTRY, ENTRY_OF_2_0):
+        try:
+            command = re.search(r"^Exec=(.*)$", (menu / name).read_text(encoding="utf-8", errors="replace"), re.M)
+        except OSError:
+            continue
+        program = config.program_in(command[1], WINDOW) if command else ""
+        if os.path.realpath(program) == os.path.realpath(root / WINDOW):
+            found.append(name)
+    return found
 
 
 def replace_entry_of_2_0():
     """The menu entry of version 2.0 has another name and does not know the new icon of the window."""
-    entry = _menu() / ENTRY_OF_2_0
-    if entry.exists() and str(ROOT) in entry.read_text(encoding="utf-8", errors="replace"):
+    if ENTRY_OF_2_0 in _entries(ROOT):
         _renew_menu_entry(ROOT)
 
 
 def _renew_menu_entry(root):
-    """Writes the menu entry again, only if there is already one. Returns what went wrong."""
-    if not any((_menu() / name).exists() for name in (DESKTOP_ENTRY, ENTRY_OF_2_0)):
+    """Writes the menu entry again, if there is already one for this copy. Returns what went wrong."""
+    if not _entries(root):
         return ""
     try:
         done = subprocess.run(

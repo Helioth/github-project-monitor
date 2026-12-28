@@ -23,6 +23,7 @@ SHORTEST = 14  # days of the chart of a repository that has just been created
 FRESH = 5  # days: older figures say nothing about the present
 MEMORY_OF_GITHUB = 14  # days of traffic
 WARNING = 10  # days without collection
+MOST = 4  # repositories named in an explanation
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,8 @@ METRICS = {
     )
 }  # fmt: skip
 MAIN = "views", "visitors", "downloads", "stars"
+TOTALS = [key for key, metric in METRICS.items() if metric.kind == STOCK]
+OLDEST = date(2008, 1, 1)  # GitHub opened: for a repository whose creation is not known yet
 
 
 # ---------------------------------------------------------------------------- what is loaded
@@ -70,6 +73,7 @@ class Repository:
     provisional: dict = field(default_factory=dict)  # {metric: days that GitHub may still correct}
     releases: list = field(default_factory=list)  # (day, name)
     different: tuple = None  # (visitors, cloners) of the last 14 days
+    too_many: set = field(default_factory=set)  # metrics whose past is too long to be read
 
     @property
     def short(self):
@@ -84,28 +88,11 @@ def load(store, settings):
 
 def _load(store, row):
     traffic = store.rows("SELECT * FROM traffic WHERE repository = ?", row["id"])
-    counts = store.rows("SELECT * FROM counts WHERE repository = ?", row["id"])
-    days = [line["day"] for line in (*traffic, *counts)]
-    born = date.fromisoformat(row["created"] or min(days, default=date.today().isoformat()))
+    created = date.fromisoformat(row["created"]) if row["created"] else OLDEST
+    born = min([created, *(date.fromisoformat(line["day"]) for line in traffic)])
     repository = Repository(row["id"], row["name"], dict(row), born)
-    for kind, people in (("views", "visitors"), ("clones", "cloners")):
-        read = {
-            date.fromisoformat(line["day"]): line for line in traffic if line[kind] is not None and line[f"{kind}_read"]
-        }
-        finals = {moment: history.last_final_day(moment) for moment in {line[f"{kind}_read"] for line in read.values()}}
-        repository.series[kind] = {day: line[kind] for day, line in read.items()}
-        repository.series[people] = {day: line[people] for day, line in read.items() if line[people] is not None}
-        provisional = {day for day, line in read.items() if day > finals[line[f"{kind}_read"]]}
-        repository.provisional[kind] = repository.provisional[people] = provisional
-    past = {}
-    for line in store.rows("SELECT kind, day, number FROM past WHERE repository = ?", row["id"]):
-        past.setdefault(line["kind"], {})[date.fromisoformat(line["day"])] = line["number"]
-    until = date.fromisoformat(row["past_until"]) if row["past_until"] else None
-    for key in ("stars", "watchers", "forks", "issues", "pulls", "downloads"):
-        counted = {date.fromisoformat(line["day"]): line[key] for line in counts if line[key] is not None}
-        recovered = until if key in past else None
-        repository.series[key] = history.stock(counted, past.get(key), past.get(f"{key} closed"), born, recovered)
-        repository.provisional[key] = set()
+    _load_traffic(repository, traffic)
+    _load_totals(repository, store)
     repository.releases = [
         (date.fromisoformat(line["day"]), line["name"])
         for line in store.rows("SELECT day, name FROM releases WHERE repository = ? ORDER BY day", row["id"])
@@ -113,6 +100,42 @@ def _load(store, row):
     last = store.rows("SELECT visitors, cloners FROM windows WHERE repository = ? ORDER BY day DESC LIMIT 1", row["id"])
     repository.different = tuple(last[0]) if last else None
     return repository
+
+
+def _load_traffic(repository, traffic):
+    days = [date.fromisoformat(line["day"]) for line in traffic]
+    for kind, people in (("views", "visitors"), ("clones", "cloners")):
+        known = [
+            (day, line[kind], line[people], line[f"{kind}_read"])
+            for day, line in zip(days, traffic)
+            if line[kind] is not None and line[f"{kind}_read"]
+        ]
+        finals = {moment: history.last_final_day(moment) for moment in {moment for *_, moment in known}}
+        repository.series[kind] = {day: number for day, number, _, _ in known}
+        repository.series[people] = {day: number for day, _, number, _ in known if number is not None}
+        provisional = {day for day, _, _, moment in known if day > finals[moment]}
+        repository.provisional[kind] = repository.provisional[people] = provisional
+
+
+def _load_totals(repository, store):
+    past = {}
+    for line in store.rows("SELECT kind, day, number FROM past WHERE repository = ?", repository.id):
+        past.setdefault(line["kind"], {})[date.fromisoformat(line["day"])] = line["number"]
+    dated = {}
+    for line in store.rows("SELECT * FROM recovered WHERE repository = ?", repository.id):
+        key = line["kind"]
+        if line["until"]:
+            until = date.fromisoformat(line["until"])
+            gained, lost = past.get(key, {}), past.get(f"{key} closed", {})
+            dated[key] = history.dated_total(gained, lost, repository.born, until)
+        elif line["too_many"]:
+            repository.too_many.add(key)
+    counts = store.rows("SELECT * FROM counts WHERE repository = ?", repository.id)
+    days = [date.fromisoformat(line["day"]) for line in counts]
+    for key in TOTALS:
+        counted = {day: line[key] for day, line in zip(days, counts) if line[key] is not None}
+        repository.series[key] = history.stock(counted, dated.get(key))
+        repository.provisional[key] = set()
 
 
 # ---------------------------------------------------------------------------- figures of a period
@@ -142,43 +165,110 @@ def figure(repositories, key, period, today):
     return calculation(repositories, metric, period, first, today)
 
 
-def _flow_figure(repositories, metric, period, first, today):
-    totals = [history.total(r.series[metric.key], first, today) for r in repositories]
-    known = [total for total in totals if total.known]
-    help_lines = [metric.help]
+@dataclass(frozen=True)
+class _Known:
+    """What is known of a metric in a period, for several repositories or for one."""
+
+    repositories: list  # those of which something is known
+    first: date  # since when
+    note: str  # what is missing in the sum, in a few words; empty if nothing is
+    sentences: list
+
+
+def _known(repositories, metric, first, today):
+    """A repository that is not known in the whole period is said, since the sum is then not that of all."""
+    key, stock = metric.key, metric.kind == STOCK
+    # The traffic of the repositories of other people will never be known: they are not waited for
+    asked = [r for r in repositories if stock or r.series[key] or not r.row["no_traffic"]]
+    known = [r for r in asked if r.series[key]]
     if not known:
-        return Figure(None, words.UNKNOWN, note="no data yet", help="\n".join(help_lines))
-    averaged = metric.kind == AVERAGE
-    value = sum(t.value / t.known for t in known) if averaged else sum(t.value for t in known)
+        return _Known([], first, "", [])
+    spans = {r.id: (min(r.series[key]), max(r.series[key])) for r in known}
+    since = max(first, min(start for start, _ in spans.values()))
+    recent = today - 2 * ONE_DAY
+    late = [(spans[r.id][0], r.short) for r in known if spans[r.id][0] > max(since, r.born) + ONE_DAY]
+    ended = [(spans[r.id][1], r.short) for r in known if spans[r.id][1] < recent]
+    ended = ended if stock and len(ended) < len(known) else []
+    never = [r.short for r in asked if not r.series[key]]
     note = ""
-    days = {day for r in repositories for day in r.series[metric.key] if day >= first}
-    expected = (today - max(first, min(r.born for r in repositories))).days + 1
-    if len(days) < history.ENOUGH * min(expected, max(1, expected - 2)):  # GitHub is up to two days late
-        note = f"{len(days)} of {expected} days"
-        help_lines.append(f"Only {len(days)} of these {expected} days are known.")
+    if late:
+        note = f"{len(known) - len(late)} of {len(asked)} repositories before {_day(max(late)[0], today)}"
+    elif ended:
+        note = f"{len(known) - len(ended)} of {len(asked)} repositories since {_day(min(ended)[0], today)}"
+    elif never:
+        note = f"{len(known)} of {len(asked)} repositories"
+    before = "its first known total is used" if stock else "nothing is known of it"
+    sentences = [f"Nothing is known yet of {_names(never)}."] if never else []
+    sentences += [f"{name} is known since {_day(day, today)}: before, {before}." for day, name in sorted(late)[-MOST:]]
+    sentences += [
+        f"The last known total of {name} is that of {_day(day, today)}." for day, name in sorted(ended)[:MOST]
+    ]
+    return _Known(known, since, note, sentences)
+
+
+def _day(day, today):
+    return words.day(day, year=day.year != today.year)
+
+
+def _names(names):
+    return ", ".join(names[:MOST]) + (f" and {len(names) - MOST} more" if len(names) > MOST else "")
+
+
+def _nothing(repositories, metric):
+    """The figure of what is not known."""
+    if metric.kind != STOCK and all(r.row["no_traffic"] for r in repositories):
+        text = f"{metric.help}\n{_why_empty(repositories, metric)}"
+        return Figure(None, words.UNKNOWN, note="maintainers only", help=text)
+    return Figure(None, words.UNKNOWN, note="no data yet", help=metric.help)
+
+
+def _flow_figure(repositories, metric, period, first, today):
+    found = _known(repositories, metric, first, today)
+    totals = [history.total(r.series[metric.key], first, today) for r in found.repositories]
+    totals = [total for total in totals if total.known]
+    if not totals:
+        return _nothing(repositories, metric)
+    averaged = metric.kind == AVERAGE
+    value = sum(t.value / t.known for t in totals) if averaged else sum(t.value for t in totals)
+    help_lines, note = [metric.help, *found.sentences], found.note
+    expected = history.days(max(first, min(r.born for r in found.repositories)), today)
+    days = _complete_days(found.repositories, metric.key, expected)
+    if days < history.ENOUGH * min(len(expected), max(1, len(expected) - 2)):  # GitHub is up to two days late
+        note = note or f"{days} of {len(expected)} days"
+        help_lines.append(f"Only {days} of these {len(expected)} days are known.")
     change = ""
     if period != "all":
-        comparison = _compare(repositories, metric.key, int(period), today)
-        if comparison:
-            result, compared = comparison
-            share = int(period) if averaged else 1  # a sum of different people means nothing
-            change = words.evolution(result.now, result.before, share)
-            start = result.last - (int(period) - 1) * ONE_DAY
-            help_lines.append(
-                f"{words.number(result.now / share)} from {words.span(start, result.last)}, "
-                f"{words.number(result.before / share)} in the {period} days before."
-            )
-            if compared < len(repositories):
-                help_lines.append(f"Compared for the {compared} of {len(repositories)} repositories known long enough.")
-        else:
-            help_lines.append("Not enough data yet to compare with the period before.")
+        change, sentences = _evolution(found.repositories, metric, int(period), today)
+        help_lines += sentences
     different = repositories[0].different if len(repositories) == 1 else None
     if averaged and different and different[metric.key == "cloners"] is not None:
-        people = metric.key
-        help_lines.append(
-            f"GitHub counted {words.number(different[metric.key == 'cloners'])} different {people} in 14 days."
-        )
+        number = words.number(different[metric.key == "cloners"])
+        help_lines.append(f"GitHub counted {number} different {metric.key} in 14 days.")
     return Figure(value, words.number(value), change, note=note, help="\n".join(help_lines))
+
+
+def _complete_days(repositories, key, days):
+    """How many days are known for all the repositories that were already followed."""
+    starts = [(r.series[key], min(r.series[key])) for r in repositories]
+    present = [[series for series, start in starts if start <= day] for day in days]
+    return sum(bool(several) and all(day in series for series in several) for day, several in zip(days, present))
+
+
+def _evolution(repositories, metric, length, today):
+    """The comparison with the period before, and the sentences that explain it."""
+    comparison = _compare(repositories, metric.key, length, today)
+    if not comparison:
+        return "", ["Not enough data yet to compare with the period before."]
+    result, compared = comparison
+    share = length if metric.kind == AVERAGE else 1  # a sum of different people means nothing
+    start = result.last - (length - 1) * ONE_DAY
+    sentences = [
+        f"{words.number(result.now / share)} from {words.span(start, result.last)}, "
+        f"{words.number(result.before / share)} in the {length} days before."
+    ]
+    if compared < len(repositories):
+        sentences.append(f"Compared for the {compared} of {len(repositories)} repositories known long enough.")
+    return words.evolution(result.now, result.before, share), sentences
 
 
 def _compare(repositories, key, length, today):
@@ -200,26 +290,26 @@ def _compare(repositories, key, length, today):
 
 
 def _stock_figure(repositories, metric, period, first, today):
-    known = [r.series[metric.key] for r in repositories if r.series[metric.key]]
-    if not known:
-        return Figure(None, words.UNKNOWN, note="no data yet", help=metric.help)
-    value = sum(series[max(series)] for series in known)
-    gained = None if period == "all" else sum(history.change(series, first, today) or 0 for series in known)
-    note, explained, last = "", "", max(map(max, known))
-    since = min((day for series in known for day in series if day >= first), default=None)
+    key, found = metric.key, _known(repositories, metric, first, today)
+    if not found.repositories:
+        return _nothing(repositories, metric)
+    value = sum(r.series[key][max(r.series[key])] for r in found.repositories)
+    changes = [history.change(r.series[key], r.born, first, today) for r in found.repositories]
+    changes = [change for change in changes if change is not None]
+    gained = sum(changes) if changes and period != "all" else None
+    note, sentences = found.note, list(found.sentences)
+    last = max(max(r.series[key]) for r in found.repositories)
     if last < today - 2 * ONE_DAY:
-        note, explained = f"on {words.day(last, year=last.year != today.year)}", "Nothing more recent is known."
-    elif since and since > max(first, min(r.born for r in repositories)) + ONE_DAY:
-        note = f"since {words.day(since, year=since.year != today.year)}"
-        explained = "Nothing is known before."
-    return Figure(
-        value,
-        words.number(value),
-        words.signed(gained),
-        gained,
-        note,
-        "\n".join(filter(None, [metric.help, explained])),
-    )
+        note = f"on {_day(last, today)}"
+        sentences.append("Nothing more recent is known.")
+    elif found.first > max(first, min(r.born for r in found.repositories)) + ONE_DAY:
+        note = note or f"since {_day(found.first, today)}"
+        sentences.append("Nothing is known before.")
+    too_many = [r.short for r in found.repositories if key in r.too_many]
+    if too_many:
+        sentences.append(f"{_names(too_many)}: there are too many of them to read those of the past.")
+    text = "\n".join([metric.help, *sentences])
+    return Figure(value, words.number(value), words.signed(gained), gained, note, text)
 
 
 # ---------------------------------------------------------------------------- chart
@@ -238,7 +328,14 @@ class Drawing:
     marks: list = field(default_factory=list)  # (day, release)
     unit: str = "day"
     averaged: bool = False
+    known: dict = field(default_factory=dict)  # {day of the line: how many repositories are known}
+    repositories: int = 1  # how many of them are added
     empty: str = ""  # what to say instead of drawing
+
+    @property
+    def partial(self):
+        """The days of the line where a repository is not known."""
+        return {day for day, known in self.known.items() if known < self.repositories}
 
 
 def units_of(key):
@@ -265,11 +362,13 @@ def drawing(repositories, key, period, today, unit=None):
         for r in repositories for day, name in r.releases if first <= day <= today
     ]  # fmt: skip
     common = {"first": first, "last": today, "marks": sorted(marks), "averaged": metric.kind == AVERAGE}
+    common["repositories"] = len(known)
     days = set().union(*(r.series[key] for r in known))
     common["gaps"] = _gaps(days, max(first, born), today)
     if unit == "total":
-        line = history.added_stocks([r.series[key] for r in known])
-        return Drawing(metric.name, line=line, unit="day", **common)
+        both = history.added([(r.series[key], r.born) for r in known])
+        line, counted = ({day: n for day, n in found.items() if first <= day <= today} for found in both)
+        return Drawing(metric.name, line=line, known=counted, unit="day", **common)
     if metric.kind == STOCK:
         several = [history.gain_buckets(r.series[key], r.born, first, today, unit) for r in known]
         title = f"New {metric.name.lower()}"
@@ -298,17 +397,24 @@ def _why_empty(repositories, metric):
 
 
 def spark(repositories, key, period, today, points=16):
-    """A small curve for the list: about ``points`` averages by day, None where nothing is known.
+    """A small curve for the list: about ``points`` Buckets, with averages by day.
 
     Averages, since the last days are not known yet: with sums, each curve would end with a fall.
     """
     first = start_of(period, repositories, key, today)
-    size = max(1, ((today - first).days + points) // points)
-    result = []
+    parts, partial = [(r.series[key], r.born) for r in repositories if r.series[key]], set()
+    if parts and METRICS[key].kind == STOCK:
+        total, known = history.added(parts)
+        partial = {day for day, number in known.items() if number < len(parts)}
+        parts = [(total, min(total))]
+    size, result = max(1, ((today - first).days + points) // points), []
     while first <= today:
         last = min(today, first + (size - 1) * ONE_DAY)
-        known = [total for r in repositories if (total := history.total(r.series[key], first, last)).known]
-        result.append(sum(total.value / total.known for total in known) if known else None)
+        totals = [(history.total(series, first, last), born) for series, born in parts]
+        found = [total.value / total.known for total, _ in totals if total.known]
+        complete = all(total.known or last < born for total, born in totals)
+        complete = complete and partial.isdisjoint(history.days(first, last))
+        result.append(history.Bucket(first, last, sum(found) if found else None, complete))
         first = last + ONE_DAY
     return result
 
@@ -317,12 +423,20 @@ def spark(repositories, key, period, today, points=16):
 
 
 def health(repositories, today):
-    """Since when the traffic is collected, and which days are lost, in one sentence."""
-    days = set().union(*(r.series["views"] for r in repositories)) if repositories else set()
-    if not days:
+    """Since when the traffic is collected, and which days are lost, in one or two sentences."""
+    known = [r for r in repositories if r.series["views"] and not r.row["gone"]]
+    if not known:
         return "No day of traffic is known yet."
-    missing = [day for first, last in _gaps(days, min(days), today) for day in history.days(first, last)]
-    since = f"since {words.day(min(days))}"
+    starts = [min(r.series["views"]) for r in known]
+    missing = {
+        day
+        for r, start in zip(known, starts)
+        for first, last in _gaps(r.series["views"], start, today)
+        for day in history.days(first, last)
+    }
+    since = f"since {words.day(min(starts))}"
+    if max(starts) > min(starts) + ONE_DAY:
+        since += f", and for all the repositories since {words.day(max(starts))}"
     if not missing:
         return f"The traffic of every day is known {since}."
     months = sorted({(day.year, day.month) for day in missing})

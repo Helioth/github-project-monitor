@@ -3,8 +3,11 @@
 PICTURES=folder keeps a picture of what each test shows.
 """
 
+import contextlib
+import io
 import itertools
 import os
+import sqlite3
 import sys
 import time
 import unittest
@@ -19,6 +22,7 @@ from helpers import ROOT, TestCase
 from gpm import (
     about,
     actions,
+    choices,
     clones,
     config,
     exchange,
@@ -27,10 +31,11 @@ from gpm import (
     github,
     launch,
     notify,
-    panel,
     running,
     schedule,
     update,
+    widgets,
+    words,
 )
 from gpm import window as module
 from gpm.appearance import KEY, PORTAL, READER, is_dark
@@ -123,7 +128,7 @@ class Windows(TestCase):
         errors = []  # those of the callbacks, which GTK does not pass on
         self.addCleanup(lambda: self.assertEqual(errors, []))
         self.opened = []
-        for owner in (module, actions, panel):
+        for owner in (module, actions, widgets):
             self.replace(owner, "open_page", lambda _widget, address: self.opened.append(address))
         self.settings = config.load()
         self.settings.update(ready=True, remind_daily=False)
@@ -176,7 +181,7 @@ class FirstStart(Windows):
         self.assertIsInstance(page, first_run.FirstRun)
         wait(lambda: "not signed in" in page.sign_in.state.get_text())
         self.assertTrue(page.sign_in.ways.get_visible())
-        self.assertFalse(page.start.get_sensitive() or window.toolbar.get_visible())
+        self.assertFalse(page.start.get_sensitive() or window.tools.get_visible())
         self.picture(window, "first-1-not-signed-in")
 
         os.environ["FAKE_GH"] = "invented"
@@ -198,10 +203,56 @@ class FirstStart(Windows):
         self.picture(window, "first-3-figures")
         self.assertTrue(config.load()["ready"])
 
+    def test_without_a_repository_of_its_own(self):
+        """An account whose repositories belong to an organisation, or that only follows those of others."""
+        self.settings["ready"] = False
+        os.environ["GH_TOKEN"] = "invented"
+        self.fake.organisations = {"octo-guild": None}
+        self.fake.add("octo-guild/shared", views={self.fake.day(1): (30, 9)})
+        self.fake.add("someone/great-tool", permission="READ", stars={self.fake.day(3): 5})
+        window = self.open()
+        page = window.stack.get_visible_child()
+        wait(page.start.get_sensitive)
+        self.assertEqual((len(page.choice.model), page.found.get_text()), (0, first_run.NOTHING_FOUND))
+        self.picture(window, "first-4-no-repository")
+
+        guild = next(c for c in every(page, Gtk.CheckButton) if "octo-guild" in (c.get_label() or ""))
+        guild.set_active(True)
+        wait(lambda: [row[2] for row in page.choice.model] == ["octo-guild/shared"])
+        page.other.entry.set_text("https://github.com/someone/great-tool/issues/3")
+        page.other.button.clicked()
+        wait(lambda: len(page.choice.model) == 2)
+        self.assertEqual([row[1] for row in page.choice.model], [True, True])
+        self.picture(window, "first-5-organisation")
+
+        window.show_preferences()  # Ctrl+comma works here too
+        settle()
+        window.preferences.destroy()
+        window.collect()  # F5 waits for Start
+        self.assertFalse(window.following)
+        page.start.clicked()
+        wait(lambda: len(window.repositories) == 2 and not window.following)
+
+    def test_start_with_nothing(self):
+        self.settings["ready"] = False
+        os.environ["GH_TOKEN"] = "invented"
+        window = self.open()
+        page = window.stack.get_visible_child()
+        wait(page.start.get_sensitive)
+        page.start.clicked()
+        wait(lambda: window.following)
+        wait(lambda: not window.following)
+        self.assertEqual(window.stack.get_visible_child_name(), "nothing")
+        find_button(window.stack, "Choose the repositories…").clicked()
+        book = window.preferences.book
+        self.assertEqual(book.get_tab_label_text(book.get_nth_page(book.get_current_page())), "Repositories")
+        self.picture(window.preferences, "first-6-preferences")
+        window.preferences.destroy()
+
     def test_token_without_keyring(self):
         self.settings["ready"] = False
         window = self.open()
-        sign_in = window.page.sign_in
+        sign_in = window.stack.get_visible_child().sign_in
         wait(sign_in.again.get_sensitive)
         sign_in.token.set_text("ghp_invented")
         find_button(sign_in, "Sign in").clicked()
@@ -218,7 +269,7 @@ class Main(Windows):
         chart = window.panel.chart
         for period, key in itertools.product(figures.PERIODS, figures.METRICS):
             window.periods[period].set_active(True)
-            window.panel.metrics.set_active_id(key)
+            window.panel._choose(key)
             for unit in figures.units_of(key):
                 window.panel.units.set_active_id(unit)
                 settle(0)
@@ -274,16 +325,81 @@ class Main(Windows):
         shown = {item["url"] for item in items}
         seen = [item for item in window.store.attention() if item["url"] in shown]
         self.assertEqual((len(seen), notify.news(seen)), (4, []))  # no notification for what was seen here
-        window._open_item(items[0])
-        self.assertEqual(self.opened, [items[0]["url"]])
-        window.attention.grid.get_child_at(4, 0).clicked()  # Done
-        rest = [item["url"] for item in items[1:]]
+        people = [item for item in items if item["kind"] == "waiting"]
+        grid = window.attention.grid
+        grid.get_child_at(2, 0).clicked()
+        self.assertEqual(self.opened, [people[0]["url"]])
+        self.assertEqual(grid.get_child_at(2, 2).get_child().get_text(), "Tests failed in 2 repositories")
+        self.assertIsNone(grid.get_child_at(2, 3))
+        grid.get_child_at(2, 2).clicked()  # it unfolds
+        self.assertEqual(grid.get_child_at(2, 4).get_child().get_text(), "Tests failed on main")
+        self.picture(window, "main-attention")
+        grid.get_child_at(4, 0).clicked()  # Done
+        rest = [item["url"] for item in items if item is not people[0]]
         self.assertEqual([item["url"] for item in window.attention.items], rest)
         window.reload()
         self.assertEqual([item["url"] for item in window.attention.items], rest)
-        for item in items[1:]:
-            window._set_done(item)
+        grid.get_child_at(4, 1).clicked()  # the line of the tests, with all that it holds
+        self.assertEqual([item["url"] for item in window.attention.items], [people[1]["url"]])
+        grid.get_child_at(4, 0).clicked()
         self.assertIn("Nothing needs your attention", window.attention.title.get_text())
+
+    def test_more_figures(self):
+        self.history(2, 60)
+        window = self.open()
+        panel = window.panel
+        self.assertEqual(panel.more.title.get_text(), "More ▾")
+        next(item for item in panel.others.get_children() if item.get_label() == "Open issues").activate()
+        self.assertEqual((panel.metric, panel.more.title.get_text()), ("issues", "Open issues ▾"))
+        self.assertTrue(panel.more.get_active())
+        self.assertEqual(panel.title.get_text(), "Open issues")
+        self.assertIn(panel.more.value.get_text(), "4")
+        self.picture(window, "main-more")
+        panel.tiles["stars"].clicked()
+        self.assertEqual((panel.metric, panel.more.title.get_text()), ("stars", "More ▾"))
+
+    def test_search_without_result(self):
+        self.history(2, 30)
+        window = self.open()
+        self.assertFalse(window.list.nothing.get_visible())
+        window.search.set_text("<zeppelin>")
+        wait(window.list.nothing.get_visible)
+        self.assertEqual(window.list.nothing.get_text(), "No repository has “<zeppelin>” in its name.")
+        self.picture(window, "main-search-nothing")
+        window.search.set_text("tide")
+        wait(lambda: not window.list.nothing.get_visible())
+
+    def test_dates_of_the_origins(self):
+        """What GitHub said long ago is not shown as if it were of today."""
+        self.history(1, 90)
+        store = open_history()
+        number, today = store.repositories()[0]["id"], utc_now().date()
+        store.save_sources(number, "page", today.isoformat(), [])
+        store.connection.execute("UPDATE sources SET day = date(day, '-60 days') WHERE kind = 'referrer'")
+        store.connection.execute("DELETE FROM cursors WHERE source = 'referrer'")
+        store.connection.commit()
+        store.close()
+        window = self.open()
+        panel = window.panel
+        window.list.select(number)
+        settle()
+        self.assertEqual(panel.pages.get_child_at(0, 0).get_text(), "Nothing in the last 14 days")
+        self.assertEqual(panel.dates["referrer"].get_text(), f"14 days before {words.day(today - timedelta(days=60))}")
+        self.picture(window, "main-old-origins")
+
+    def test_repository_of_someone_else(self):
+        self.history(1, 60)
+        store = open_history()
+        store.connection.execute("UPDATE repositories SET permission = 'READ', no_traffic = 'its maintainers only'")
+        for table in ("traffic", "events", "attention", "sources"):
+            store.connection.execute(f"DELETE FROM {table}")
+        store.connection.commit()
+        store.close()
+        window = self.open()
+        self.assertNotIn("yet", window.panel.tiles["views"].note.get_text())
+        text = window.panel.activity.get_child_at(0, 0).get_text()
+        self.assertEqual(text, "It is read in the repositories that you maintain only")
+        self.picture(window, "main-not-mine")
 
     def test_collection_keeps_the_selection_and_the_order(self):
         os.environ["GH_TOKEN"] = "invented"
@@ -365,24 +481,53 @@ class Main(Windows):
     def test_local_clone(self):
         self.history(1, 30)
         folder = str(self.folder / "code" / "paper-lantern")
+        text = "2 commits behind GitHub · 1 untracked file"
         self.replace(clones, "find", lambda _folders: {"octo/paper-lantern": [folder]})
-        self.replace(clones, "state", lambda *_: clones.State("2 commits behind GitHub", can_pull=True))
+        self.replace(clones, "state", lambda *_: clones.State(text, can_pull=True))
         pulled = []
         self.replace(clones, "pull", pulled.append)
-        window = self.open()
-        wait(window.panel.pull.get_visible)
-        self.assertIn("2 commits behind", window.panel.clone_text.get_text())
+        window = self.open(900, 600)
+        panel = window.panel
+        wait(panel.pull.get_visible)
+        self.assertIn(text, panel.clone_text.get_text())
+        self.assertIn(text, panel.clone_text.get_tooltip_text())
+        self.assertFalse(panel.clone_text.get_layout().is_ellipsized())
         self.picture(window, "main-clone")
-        window.panel.pull.clicked()
+        panel.pull.clicked()
         wait(lambda: pulled == [folder])
 
-    def test_history_from_a_later_version(self):
-        self.history(1, 3)
+    def test_collection_that_breaks(self):
+        """What the history could not keep is said all the same, and it does not begin again at once."""
+        self.history(1, 30)
         store = open_history()
-        store.connection.execute("PRAGMA user_version = 99")
+        store.connection.execute("UPDATE runs SET started = ?, finished = ?", (self.fake.ago(days=2),) * 2)
+        store.connection.commit()
         store.close()
+        self.replace(config, "PROGRAM", self.folder)
+        (self.folder / "collector.py").write_text("raise SystemExit('The disk is full')")
+        window = self.open()  # its figures are old: it collects without being asked
+        wait(lambda: window.messages.get_visible() and not window.following)
+        self.assertEqual(window.message.get_text(), "The last collection stopped. The disk is full")
+        started = []
+        self.replace(window, "collect", lambda: started.append(True))
+        window._each_minute()
+        self.assertEqual(started, [])
+        window.tried -= timedelta(minutes=61)
+        window._each_minute()
+        self.assertEqual(started, [True])
+
+    def test_daily_collection_whose_program_is_gone(self):
+        self.history(2, 30)
+        with mock.patch.object(config, "PROGRAM", self.folder / "moved"):
+            schedule.enable("07:30")
         window = self.open()
-        self.assertIn("cannot be opened", window.get_children()[0].get_text())
+        wait(window.messages.get_visible)
+        self.assertIn("is not there any more", window.message.get_text())
+        self.picture(window, "main-broken-daily")
+        find_button(window.messages, "Repair it").clicked()
+        wait(lambda: not window.messages.get_visible())
+        found = schedule.state()
+        self.assertEqual((found.time, found.program), ("07:30", str(ROOT / "collector.py")))
 
     def test_settings_written_by_hand(self):
         self.history(2, 30)
@@ -392,6 +537,24 @@ class Main(Windows):
         window.show_preferences()
         window.preferences.destroy()
 
+    def test_damaged_settings(self):
+        self.history(2, 30)
+        self.replace(config, "save", lambda _: None)
+        config.write(config.settings_file(), '{"ready": tru')
+        window = self.open()
+        self.assertEqual(len(window.repositories), 2)
+        self.assertIn("The settings could not be read", window.message.get_text())
+        find_button(window.messages, "OK").clicked()
+        self.assertNotIn("settings", window.message.get_text())
+
+    def test_settings_that_cannot_be_written(self):
+        self.history(2, 30)
+        window = self.open()
+        self.replace(config, "save", mock.Mock(side_effect=OSError("Read-only file system")))
+        window.periods["7"].set_active(True)
+        self.assertIn("Read-only", self.said())
+        self.assertEqual(window.settings["period"], "7")
+
     def test_nothing_followed(self):
         store = open_history()
         store.save_run(stamp(utc_now()), stamp(utc_now()), "octo", 0, 0, None, [])
@@ -399,6 +562,73 @@ class Main(Windows):
         window = self.open()
         self.assertEqual(window.stack.get_visible_child_name(), "nothing")
         self.picture(window, "main-nothing")
+
+
+class Damaged(Windows):
+    """Whatever the state of the files, there is a window, it says what is wrong, and its menu can be used."""
+
+    def check_that_the_menu_works(self, window):
+        self.assertEqual(window.stack.get_visible_child_name(), "problem")
+        self.assertFalse(window.tools.get_visible())
+        self.assertFalse(window.problem.get_can_focus())  # else its text would be selected
+        preferences, help_page, about_dialog = window.menu.get_children()
+        preferences.activate()
+        book = window.preferences.book
+        titles = [book.get_tab_label_text(page) for page in book.get_children()]
+        self.assertEqual(titles, ["Collection", "Notifications", "Appearance", "Tools"])
+        wait(window.preferences.daily.get_sensitive)
+        window.preferences.daily.set_active(True)
+        wait(lambda: schedule.state().time)
+        settle()
+        window.preferences.destroy()
+        help_page.activate()
+        self.assertEqual(self.opened, [module.HELP])
+        self.replace(update, "check", lambda: update.Outcome("Up to date", "", "", ""))
+        about_dialog.activate()
+        dialogs()[-1].destroy()
+        window.collect()  # F5
+        window._each_minute()
+        self.assertFalse(window.following)
+
+    def test_history_from_a_later_version(self):
+        self.history(1, 3)
+        store = open_history()
+        version = store.value("PRAGMA user_version")
+        store.connection.execute("PRAGMA user_version = 99")
+        store.close()
+        window = self.open()
+        self.assertIn("later version", window.problem.get_text())
+        self.picture(window, "damaged-later-version")
+        self.check_that_the_menu_works(window)
+        with sqlite3.connect(config.history_file()) as connection:
+            connection.execute(f"PRAGMA user_version = {version}")
+        connection.close()
+        find_button(window.stack, "Try again").clicked()
+        self.assertEqual((window.stack.get_visible_child_name(), len(window.repositories)), ("content", 1))
+
+    def test_history_that_cannot_be_written(self):
+        config.make_folder(config.data_folder().parent)
+        config.data_folder().write_text("a file where a folder should be")
+        window = self.open()
+        self.picture(window, "damaged-no-folder")
+        self.check_that_the_menu_works(window)
+
+    def test_unexpected_error(self):
+        self.history(1, 3)
+        with mock.patch.object(figures, "load", side_effect=KeyError("surprise")), mock.patch("traceback.print_exc"):
+            window = self.open()
+        self.check_that_the_menu_works(window)
+
+    def test_error_after_the_start(self):
+        self.history(1, 3)
+        self.open()
+        self.replace(APPLICATION, "complained", False)
+        with contextlib.redirect_stderr(io.StringIO()) as printed:
+            for _ in range(2):
+                APPLICATION.failed(KeyError, KeyError("surprise"), None)
+        self.assertEqual(printed.getvalue().count("KeyError"), 2)
+        self.assertIn("surprise", self.said())
+        self.assertEqual(dialogs(), [])
 
 
 class Themes(Windows):
@@ -468,12 +698,13 @@ class PreferencesTabs(Windows):
         self.history(1, 30)
         self.fake.add("guild/great-tool", permission="READ", stars={self.fake.day(3): 5})
         window, preferences = self.open_preferences()
-        preferences.other.set_text("https://github.com/guild/great-tool")
-        preferences.add_other.clicked()
+        other = every(preferences, choices.OtherRepository)[0]
+        other.entry.set_text("https://github.com/guild/great-tool")
+        other.button.clicked()
         wait(lambda: any(r.name == "guild/great-tool" and r.series["stars"] for r in window.repositories))
         wait(lambda: not window.following)
-        preferences.other.set_text("guild/absent")
-        preferences.add_other.clicked()
+        other.entry.set_text("guild/absent")
+        other.button.clicked()
         self.assertIn("could not be added", self.said())
 
     def test_export_then_import(self):

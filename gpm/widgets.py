@@ -109,6 +109,14 @@ def in_background(owner, work, done):
     threading.Thread(target=run, daemon=True).start()
 
 
+def open_on_github(widget, address):
+    """Opens a page whose address comes from the history, and maybe from a file that was imported."""
+    if address.startswith("https://github.com/"):
+        open_page(widget, address)
+    else:
+        say(widget.get_toplevel(), "It was not opened", f"This address does not lead to GitHub: {address}")
+
+
 def open_page(widget, address):
     """Opens a page or a folder with the program that the desktop has chosen for it."""
     window = widget.get_toplevel()

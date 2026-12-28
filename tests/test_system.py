@@ -1,5 +1,6 @@
 """What surrounds the program: daily collection, local clones, editors, terminals, sign-in, notifications."""
 
+import json
 import os
 import subprocess
 import unittest
@@ -20,7 +21,7 @@ class Daily(TestCase):
         self.assertEqual(schedule.state(), schedule.State("systemd", ""))
         self.replace(config, "PROGRAM", Path("/opt/my tools/100% $free"))
         schedule.enable("07:30")
-        self.assertEqual(schedule.state(), schedule.State("systemd", "07:30"))
+        self.assertEqual(schedule.state(), schedule.State("systemd", "07:30", "/opt/my tools/100% $free/collector.py"))
         service = (self.units() / "github-project-monitor.service").read_text()
         self.assertIn('"/opt/my tools/100%% $$free/collector.py" "--once"\n', service)
         schedule.disable()
@@ -35,7 +36,7 @@ class Daily(TestCase):
         table.write_text("# mine\n5 4 * * * backup\n")
         for time in ("07:30", "18:05"):
             schedule.enable(time)
-            self.assertEqual(schedule.state(), schedule.State("cron", time))
+            self.assertEqual(schedule.state(), schedule.State("cron", time, "/opt/my tools/100%/collector.py"))
         lines = table.read_text().splitlines()
         self.assertEqual(lines[:2], ["# mine", "5 4 * * * backup"])
         self.assertEqual(len(lines), 3)
@@ -43,6 +44,31 @@ class Daily(TestCase):
         self.assertIn("'/opt/my tools/100\\%/collector.py' --once", lines[2])
         schedule.disable()
         self.assertEqual(table.read_text(), "# mine\n5 4 * * * backup\n")
+
+    def test_the_daily_collection_of_another_copy(self):  # G1
+        """That of a copy that works is left; that of a copy that was deleted is taken."""
+        copies = [self.folder / name for name in ("app", "app-stable")]
+        for folder in copies:
+            folder.mkdir()
+            (folder / "collector.py").touch()
+        for systemd in ("yes", "no"):
+            os.environ["FAKE_SYSTEMD"] = systemd
+            self.replace(schedule, "_cron_is_running", lambda: True)
+            self.replace(config, "PROGRAM", copies[1])
+            schedule.enable("07:30")
+            self.assertFalse(schedule.state().foreign or schedule.state().broken)
+            self.replace(config, "PROGRAM", copies[0])
+            for change in (schedule.renew, schedule.remove, lambda: schedule.renew(time="09:00")):
+                self.assertTrue(change().foreign)
+                self.assertEqual(schedule.state().program, str(copies[1] / "collector.py"))
+            (copies[1] / "collector.py").unlink()
+            self.assertTrue(schedule.state().broken)
+            schedule.renew()
+            self.assertEqual(
+                schedule.state(), schedule.State(schedule.state().mechanism, "07:30", f"{copies[0]}/collector.py")
+            )
+            (copies[1] / "collector.py").touch()
+            schedule.disable()
 
     def test_crontab_that_cannot_be_read_is_not_replaced(self):
         os.environ["FAKE_SYSTEMD"] = "no"
@@ -125,12 +151,23 @@ class Clones(TestCase):
         git(source, "commit", "--quiet", "--allow-empty", "-m", "Second")
         head = git(source, "rev-parse", "HEAD")
         self.assertEqual(clones.state(copy, "main", head), clones.State("new commits on GitHub", True))
-        Path(copy, "new file").touch()
+        Path(copy, "mine").touch()  # it is in nobody's way
+        found = clones.state(copy, "main", head)
+        self.assertEqual(found, clones.State("new commits on GitHub · 1 untracked file", True))
+        git(copy, "add", "mine")
         found = clones.state(copy, "main", head)
         self.assertEqual(found, clones.State("new commits on GitHub · 1 uncommitted change", False))
-        Path(copy, "new file").unlink()
+        git(copy, "reset", "--quiet")
         self.assertEqual(clones.pull(copy), "")
         self.assertEqual(git(copy, "rev-parse", "HEAD"), head)
+        Path(source, "mine").write_text("theirs")
+        git(source, "add", "mine")
+        git(source, "commit", "--quiet", "-m", "The same name")
+        self.assertIn("Nothing was changed", clones.pull(copy))
+        self.assertEqual(Path(copy, "mine").read_text(), "")
+        Path(copy, "mine").unlink()
+        self.assertEqual(clones.pull(copy), "")
+        head = git(source, "rev-parse", "HEAD")
         git(copy, "commit", "--quiet", "--allow-empty", "-m", "Mine")
         self.assertEqual(clones.state(copy, "main", head).text, "1 commit not pushed")
         git(source, "commit", "--quiet", "--allow-empty", "-m", "Third")
@@ -221,6 +258,28 @@ class SignIn(TestCase):
             signin.keep_in_keyring("secret")
 
 
+class Settings(TestCase):
+    """Whatever the file holds, the program starts, and nothing is lost."""
+
+    def test_values_of_another_kind(self):
+        written = {"ready": True, "accounts": {"octo": "yes", "guild": False}, "columns": ["views", 3], "folders": {}}
+        written.update(clones={"octo/a": None, "octo/b": "/b"}, period=30, fame=1)
+        config.write(config.settings_file(), json.dumps(written))
+        self.assertEqual(config.set_aside_if_damaged(), "")
+        expected = {**config.DEFAULTS, "ready": True, "accounts": {"guild": False}, "columns": ["views"]}
+        self.assertEqual(config.load(), {**expected, "clones": {"octo/b": "/b"}})
+
+    def test_damaged_file(self):
+        self.assertEqual(config.set_aside_if_damaged(), "")  # there is none yet
+        file = config.settings_file()
+        for content in ('{"ready": tr', "[]", ""):
+            config.write(file, content)
+            self.assertIn("could not be read", config.set_aside_if_damaged())
+            self.assertFalse(file.exists())
+            self.assertEqual(file.with_name("settings-damaged.json").read_text(), content)
+            self.assertEqual(config.load(), config.DEFAULTS)
+
+
 class Notifications(TestCase):
     @staticmethod
     def item(url, kind, at="2026-06-01", repository=1, title="It crashes"):
@@ -252,6 +311,19 @@ class Notifications(TestCase):
         title, body = notify.text_of([one] * 6)
         self.assertEqual(title, "6 items need your attention")
         self.assertEqual(body.splitlines()[-1], "and 2 more")
+
+    def test_people_first_and_failures_together(self):  # G13
+        """Sixteen tests that failed must not hide the one person who waits."""
+        items = [self.item(f"f{number}", "failed", "2026-06-05", title="main") for number in range(16)]
+        items.append(self.item("a", "waiting", "2026-06-01", title="commented on “It crashes”"))
+        found = notify.lines(items)
+        self.assertEqual([len(group) for group in found], [1, 16])
+        title, body = notify.text_of(items)
+        self.assertEqual(title, "17 items need your attention")
+        self.assertEqual(
+            body.splitlines(), ["tool: alice commented on “It crashes”", "Tests failed in 16 repositories"]
+        )
+        self.assertEqual(notify.line_text(notify.lines(items[:1])[0]), "Tests failed on main")
 
     def test_without_a_desktop(self):
         self.assertFalse(notify.send("Title", "Body"))

@@ -2,7 +2,7 @@
 
 from . import words
 from .gtk import Gtk
-from .notify import sentence
+from .notify import line_text, lines
 from .widgets import box, button, clear, label, scrolled
 
 ICONS = {
@@ -16,10 +16,12 @@ TALLEST = 260  # pixels, when everything is shown
 
 
 class AttentionList(Gtk.Box):
+    """``open_item(item)`` opens a page; ``set_done(items)`` hides them until something new happens."""
+
     def __init__(self, open_item, set_done):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_start=10, margin_end=10)
         self.open_item, self.set_done = open_item, set_done
-        self.items, self.complete = [], False
+        self.items, self.complete, self.unfolded = [], False, False
         self.title = label(hexpand=True)
         self.toggle = button("", clicked=self._toggle, flat=True, no_show_all=True)
         self.pack_start(box(self.title, self.toggle), False, False, 0)
@@ -35,33 +37,45 @@ class AttentionList(Gtk.Box):
         self.complete = not self.complete
         self._fill()
 
+    def _unfold(self):
+        self.unfolded = not self.unfolded
+        self._fill()
+
     def _fill(self):
-        count = len(self.items)
-        text = f"<b>Needs your attention</b>  ({count})" if count else "Nothing needs your attention"
-        self.title.set_markup(text)
+        count, groups = len(self.items), lines(self.items)
+        self.title.set_markup(f"<b>Needs your attention</b>  ({count})" if count else "Nothing needs your attention")
         self.title.set_sensitive(bool(count))
-        self.toggle.set_visible(count > SHOWN)
+        self.toggle.set_visible(len(groups) > SHOWN)
         self.toggle.set_label("Show fewer" if self.complete else "Show all")
         self.scroll.set_visible(bool(count))
-        needed = Gtk.PolicyType.AUTOMATIC if self.complete else Gtk.PolicyType.NEVER  # a bar needs some height
-        self.scroll.set_policy(Gtk.PolicyType.NEVER, needed)
         clear(self.grid)
-        for row, item in enumerate(self.items if self.complete else self.items[:SHOWN]):
-            text = sentence(item)
-            opening = button(
-                clicked=lambda item=item: self.open_item(item), help=f"{text}\nOpens it on GitHub", flat=True
-            )
-            opening.add(label(text, hexpand=True))
-            opening.get_accessible().set_name(text)
-            done = button("Done", clicked=lambda item=item: self.set_done(item), flat=True)
-            done.set_tooltip_text("Hides it until something new happens")
-            widgets = (
-                Gtk.Image(icon_name=ICONS[item["kind"]], margin_start=4),
-                label(item["name"].split("/")[-1], dim=True, max_width_chars=24, tooltip_text=item["name"]),
-                opening,
-                label(words.ago(item["at"]), dim=True, tooltip_text=words.moment(item["at"])),
-                done,
-            )
+        rows = []
+        for group in groups if self.complete else groups[:SHOWN]:
+            rows.append(self._line(group))
+            if len(group) > 1 and self.unfolded:
+                rows += [self._line([item], inside=True) for item in group]
+        needed = Gtk.PolicyType.AUTOMATIC if len(rows) > SHOWN else Gtk.PolicyType.NEVER  # a bar needs some height
+        self.scroll.set_policy(Gtk.PolicyType.NEVER, needed)
+        for row, widgets in enumerate(rows):
             for column, widget in enumerate(widgets):
                 self.grid.attach(widget, column, row, 1, 1)
         self.grid.show_all()
+
+    def _line(self, group, inside=False):
+        """The widgets of an item, or of several that unfold."""
+        first, text, several = group[0], line_text(group), len(group) > 1
+        help_text = "Shows them one by one" if several else f"{text}\nOpens it on GitHub"
+        opening = button(clicked=self._unfold if several else lambda: self.open_item(first), help=help_text, flat=True)
+        opening.add(label(text, hexpand=True))
+        opening.get_accessible().set_name(text)
+        done = button("Done", clicked=lambda: self.set_done(group), flat=True)
+        done.set_tooltip_text("Hides it until something new happens" if not several else "Hides all of them")
+        icon = "pan-down-symbolic" if self.unfolded else "pan-end-symbolic"
+        name = "" if several else first["name"]
+        return (
+            Gtk.Image(icon_name=icon if several else ICONS[first["kind"]], margin_start=20 if inside else 4),
+            label(name.split("/")[-1], dim=True, max_width_chars=24, tooltip_text=name),
+            opening,
+            label(words.ago(first["at"]), dim=True, tooltip_text=words.moment(first["at"])),
+            done,
+        )

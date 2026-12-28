@@ -1,5 +1,6 @@
 """The local clones: where they are, in what state, and their update. Never asks a question."""
 
+import contextlib
 import json
 import os
 import re
@@ -106,13 +107,15 @@ def _cache():
 
 
 def remember(found):
-    config.write(_cache(), json.dumps(found, indent=1))
+    with contextlib.suppress(OSError):  # it only makes the next start faster
+        config.write(_cache(), json.dumps(found, indent=1))
 
 
 def remembered():
     """The clones of the last search that are still there."""
     kept = {}
     for name, paths in config.read_json(_cache()).items():
+        paths = [path for path in paths if isinstance(path, str)] if isinstance(paths, list) else []
         present = [path for path in paths if os.path.exists(os.path.join(path, ".git"))]
         if present:
             kept[name] = present
@@ -151,7 +154,9 @@ def state(path, branch="", head=""):
     if done.returncode:
         return State(f"Git cannot read it: {done.stderr.strip()}")
     facts = dict(line[2:].split(" ", 1) for line in done.stdout.splitlines() if line.startswith("# "))
-    changes = sum(not line.startswith("#") for line in done.stdout.splitlines())
+    lines = [line for line in done.stdout.splitlines() if not line.startswith("#")]
+    untracked = sum(line.startswith("?") for line in lines)
+    changes = len(lines) - untracked
     upstream = facts.get("branch.upstream", "")
     ahead, behind = (abs(int(number)) for number in facts.get("branch.ab", "+0 -0").split())
     newer = (
@@ -168,6 +173,8 @@ def state(path, branch="", head=""):
         parts.append(f"{_plural(behind, 'commit')} behind GitHub")
     if changes:
         parts.append(_plural(changes, "uncommitted change"))
+    if untracked:  # Git refuses to pull if one of them is in the way, and changes nothing then
+        parts.append(_plural(untracked, "untracked file"))
     if not upstream:
         parts.append(f"the branch {facts.get('branch.head', '?')} does not follow GitHub")
     return State(" · ".join(parts) or "up to date", can_pull=bool(newer or behind) and not ahead and not changes)

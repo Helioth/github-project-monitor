@@ -59,6 +59,39 @@ class Figures(unittest.TestCase):
         self.assertEqual(both.change, "stable")
         self.assertIn("1 of 2 repositories", both.help)
 
+    def test_a_repository_that_arrives_late_is_not_a_growth(self):  # G3
+        old = repository(1, downloads=dict.fromkeys(daily(365), 10))
+        late = repository(2, downloads=daily(3, 5000), views=daily(3, 7))
+        old.series["views"] = daily(365, 10)
+        total = self.figure("downloads", old, late)
+        self.assertEqual((total.value, total.change), ("5,010", ""))
+        self.assertEqual(total.note, "1 of 2 repositories before 12 Jun")
+        views = self.figure("views", old, late)
+        self.assertEqual((views.value, views.note), ("311", "1 of 2 repositories before 12 Jun"))
+        self.assertIn("tool-2 is known since 12 Jun: before, nothing is known of it", views.help)
+        self.assertEqual(self.figure("views", old, repository(3, no_traffic="maintainers only")).note, "")
+        self.assertEqual(self.figure("views", old, repository(3)).note, "1 of 2 repositories")
+        self.assertEqual(self.figure("views", old, repository(3, born="2026-06-12", views=daily(3, 7))).note, "")
+
+    def test_a_repository_that_is_not_read_any_more_is_said(self):
+        old = repository(1, stars=daily(100, 5, TODAY))
+        gone = repository(2, stars=daily(100, 7, TODAY - timedelta(days=20)))
+        found = self.figure("stars", old, gone)
+        self.assertEqual((found.value, found.note), ("12", "1 of 2 repositories since 26 May"))
+        self.assertIn("The last known total of tool-2 is that of 26 May", found.help)
+
+    def test_what_will_never_be_known(self):  # G16
+        other = repository(no_traffic="GitHub shows it to its maintainers only.")
+        found = self.figure("views", other)
+        self.assertEqual((found.value, found.note), (words.UNKNOWN, "maintainers only"))
+        self.assertIn("GitHub shows it to its maintainers only.", found.help)
+        self.assertEqual(self.figure("stars", other).note, "no data yet")
+
+    def test_a_past_that_is_too_long_is_said(self):  # G17
+        busy = repository(issues=daily(3, 9000, TODAY))
+        busy.too_many = {"issues"}
+        self.assertIn("tool-1: there are too many of them to read those of the past", self.figure("issues", busy).help)
+
     def test_incomplete_period_is_said(self):
         self.assertEqual(self.figure("views", repository(views=daily(14, 3))).note, "14 of 30 days")
         self.assertEqual(self.figure("views", repository(views=daily(29, 3))).note, "")
@@ -95,6 +128,23 @@ class Drawings(unittest.TestCase):
         self.assertEqual([bar.value for bar in drawing.bars].count(None), 5)  # with today
         self.assertNotIn(0, [bar.value for bar in drawing.bars])
 
+    def test_a_late_repository_makes_no_jump(self):  # G3
+        old, late = repository(1, stars=daily(365, 10, TODAY)), repository(2, stars=daily(3, 5000, TODAY))
+        drawing = self.draw("stars", old, late)
+        self.assertEqual(set(drawing.line.values()), {5010})
+        self.assertEqual(len(drawing.partial), 27)
+        self.assertNotIn(TODAY, drawing.partial)
+        gains = self.draw("stars", old, late, unit="day")
+        self.assertEqual({bar.value for bar in gains.bars}, {0})
+        self.assertEqual([bar.complete for bar in gains.bars], [False] * 28 + [True, False])
+        views = self.draw("views", repository(1, views=daily(365, 10)), repository(2, views=daily(3, 5)))
+        self.assertEqual([bar.complete for bar in views.bars[:3]], [False] * 3)
+        self.assertEqual([bar.known for bar in views.bars[-4:]], [2, 2, 2, 0])
+
+    def test_the_line_stops_at_the_period(self):  # G9
+        issues = {TODAY - timedelta(days=n): 400 if n > 100 else 5 for n in range(300)}
+        self.assertEqual(max(self.draw("issues", repository(issues=issues)).line.values()), 5)
+
     def test_gains_of_a_total(self):
         stars = {TODAY - timedelta(days=n): 100 - n for n in range(60)}
         self.assertEqual(self.draw("stars", repository(stars=stars)).line[TODAY], 100)
@@ -109,13 +159,22 @@ class Drawings(unittest.TestCase):
 
     def test_curve(self):
         curve = figures.spark([repository(views=daily(10, 1))], "views", "30", TODAY, points=3)
-        self.assertEqual(curve, [None, 1, 1])
+        self.assertEqual([(part.value, part.complete) for part in curve], [(None, False), (1, True), (1, True)])
+        several = [repository(1, stars=daily(60, 10, TODAY)), repository(2, stars=daily(10, 5000, TODAY))]
+        curve = figures.spark(several, "stars", "30", TODAY, points=3)
+        self.assertEqual([(part.value, part.complete) for part in curve], [(5010, False), (5010, False), (5010, True)])
 
     def test_health(self):
         self.assertIn("No day", figures.health([repository()], TODAY))
         self.assertIn("every day is known since 16 May", figures.health([repository(views=daily(30))], TODAY))
         text = figures.health([repository(views=daily(30, skip=range(3, 13)))], TODAY)
         self.assertIn("except 10 days in Jun 2026", text)
+        both = [repository(views=daily(30)), repository(2, views=daily(30, skip=range(3, 5)))]
+        self.assertIn(
+            "except 2 days in Jun 2026", figures.health(both, TODAY), "what one knows does not hide the other"
+        )
+        both[1] = repository(2, views=daily(5))
+        self.assertIn("since 16 May 2026, and for all the repositories since 10 Jun 2026", figures.health(both, TODAY))
 
     def test_days_left(self):
         for day, left in (("2026-06-14", None), ("2026-06-06", None), ("2026-06-05", 4), ("2026-01-01", 0)):

@@ -4,19 +4,21 @@ Only an answer writes data. What could not be read keeps its last known value an
 its reason; it is asked again at the next collection.
 """
 
-from collections import Counter
+import contextlib
+import re
+import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from functools import partial
 
-from . import clones, config, queries, running, signin
+from . import config, past, queries, running, signin
 from .github import Client, Failed, NotFound, NotPermitted, Problem, Stop, dig, graphql_problem
 from .store import open_history, stamp
 
 FIRST_LOOK = timedelta(days=90)  # how far back the issues are read the first time
 OVERLAP = timedelta(minutes=10)  # read twice rather than never
 BATCH = 10  # repositories in one question
-PAST_LIMIT = 5000  # beyond, the past of the issues or of the forks would take too many questions
-NO_SIGN_IN = "You are not signed in to GitHub. See Preferences › Repositories, or run “gh auth login”."
+NO_SIGN_IN = "You are not signed in to GitHub. See Preferences › Account, or run “gh auth login”."
 NOT_YOURS = "GitHub shows the traffic of a repository to its maintainers only."
 
 
@@ -43,17 +45,26 @@ def collect(settings=None):
 
 
 def _collect(store, settings):
+    """Whatever its end, it is recorded with its reason."""
     started = stamp(datetime.now(timezone.utc))
     sign_in = signin.find()
-    if sign_in:
-        collection = Collection(store, Client(sign_in.token), settings, running.report)
+
+    def record(result, login=None):
+        finished, problem = stamp(datetime.now(timezone.utc)), result.problem or None
+        store.save_run(started, finished, login, result.followed, result.collected, problem, result.failures)
+        return result
+
+    if not sign_in:
+        return record(Result(problem=NO_SIGN_IN))
+    collection = Collection(store, Client(sign_in.token), settings, running.report)
+    try:
         collection.run()
-        result, login = collection.result, collection.login
-    else:
-        result, login = Result(problem=NO_SIGN_IN), None
-    finished = stamp(datetime.now(timezone.utc))
-    store.save_run(started, finished, login, result.followed, result.collected, result.problem or None, result.failures)
-    return result
+    except Exception as error:  # of this computer: the disk is full…
+        collection.result.problem = f"The program failed: {error or repr(error)}."
+        with contextlib.suppress(sqlite3.Error):
+            record(collection.result, collection.login)
+        raise
+    return record(collection.result, collection.login)
 
 
 class Collection:
@@ -61,9 +72,10 @@ class Collection:
         self.store, self.client, self.settings, self.report = store, client, settings, report
         self.result = Result()
         self.login = None
+        self.today = []  # (our number, answer of GitHub) of the repositories that were read
 
     def run(self):
-        """Never raises for GitHub: the reasons are in the result."""
+        """GitHub never makes it raise: the reasons are in the result."""
         try:
             self.find_repositories()
             followed = [
@@ -75,11 +87,9 @@ class Collection:
             self._read_requests()
             for first in range(0, len(followed), BATCH):
                 self._read_batch(followed[first : first + BATCH], first)
+            self._read_past()
         except Problem as reason:
             self.result.problem = str(reason)
-
-    def _today(self):
-        return self.client.now.date()
 
     def _attempt(self, name, what, action):
         """What the action returns, or None after having recorded why it failed."""
@@ -88,10 +98,13 @@ class Collection:
         except Stop:
             raise
         except Problem as reason:
-            self.result.failures.append((name, what, str(reason)))
-        except (AttributeError, KeyError, TypeError, ValueError) as error:
-            self.result.failures.append((name, what, f"GitHub gave an unexpected answer ({error!r})."))
+            self._failed(name, what, reason)
+        except (AttributeError, KeyError, TypeError, ValueError, sqlite3.IntegrityError) as error:
+            self._failed(name, what, f"GitHub gave an unexpected answer ({error!r}).")
         return None
+
+    def _failed(self, name, what, reason):
+        self.result.failures.append((name, what, str(reason)))
 
     # ------------------------------------------------------------------------ which repositories
 
@@ -112,25 +125,27 @@ class Collection:
         return organisations
 
     def _list(self, account):
-        path = "repositoryOwner", "repositories"
-        nodes = list(self.client.connection(queries.OWNED, *path, login=account))
+        refused = []
+        nodes = list(
+            self.client.connection(queries.OWNED, "repositoryOwner", "repositories", refused=refused, login=account)
+        )
         with self.store.writing():
-            present = {self.store.save_repository(queries.repository_facts(node)) for node in nodes}
-            for row in self.store.repositories():
-                if (
-                    row["node_id"]
-                    and row["name"].lower().startswith(f"{account.lower()}/")
-                    and row["id"] not in present
-                ):
-                    self.store.mark_gone(row["id"], self._today().isoformat())
+            for node in nodes:
+                self.store.save_repository(queries.repository_facts(node))
+        if refused:
+            raise graphql_problem(refused)
+
+    def _mark_gone(self, row):
+        """Only for what GitHub does not find. Absent from a list, it may have been refused or transferred."""
+        with self.store.writing():
+            self.store.mark_gone(row["id"], self.client.now.date().isoformat())
 
     def _identify(self, row):
         """Finds a repository that is known by its name only, maybe a former one."""
         try:
             node = find_by_name(self.client, row["name"])
         except NotFound:
-            with self.store.writing():
-                self.store.mark_gone(row["id"], self._today().isoformat())
+            self._mark_gone(row)
             return
         with self.store.writing():
             self.store.save_repository(queries.repository_facts(node), asked_as=row["id"])
@@ -144,15 +159,20 @@ class Collection:
             )
 
     def _ask(self, kind, query):
-        found = list(self.client.connection(queries.SEARCH, "search", query=query))
+        refused = []
         items = [
             queries.asked(
                 item, self.login, self.store.find(item["repository"]["databaseId"], item["repository"]["nameWithOwner"])
             )
-            for item in found
+            for item in self.client.connection(queries.SEARCH, "search", refused=refused, query=query)
         ]
         with self.store.writing():
-            self.store.replace_attention(kind, items)
+            if not refused:
+                self.store.replace_attention(kind, items)
+            else:  # those that are missing may still be there
+                self.store.add_attention(kind, items)
+        if refused:
+            raise graphql_problem(refused)
 
     # ------------------------------------------------------------------------ one repository
 
@@ -163,10 +183,12 @@ class Collection:
             nodes = data["nodes"]
         except Stop:
             raise
-        except NotFound:  # none of them exists any more
-            nodes, errors = [None] * len(rows), [{"type": "NOT_FOUND", "path": ["nodes", n]} for n in range(len(rows))]
         except Problem as reason:
-            self.result.failures += [(row["name"], "everything", str(reason)) for row in rows]
+            if len(rows) > 1:  # one of them may be the reason
+                for index, row in enumerate(rows):
+                    self._read_batch([row], position + index)
+            else:
+                self._failed(rows[0]["name"], "everything", reason)
             return
         for index, (row, node) in enumerate(zip(rows, nodes)):
             self.report(position + index, self.result.followed, row["name"].split("/")[-1])
@@ -174,37 +196,44 @@ class Collection:
             if node:
                 self._attempt(row["name"], "everything", lambda row=row, node=node, own=own: self._read(row, node, own))
             elif any(error.get("type") == "NOT_FOUND" for error in own):
-                with self.store.writing():
-                    self.store.mark_gone(row["id"], self._today().isoformat())
+                self._mark_gone(row)
             else:
-                self.result.failures.append((row["name"], "everything", str(graphql_problem(own))))
+                self._failed(row["name"], "everything", graphql_problem(own))
 
     def _read(self, row, node, errors):
         """Reads first, without holding the database, then writes everything in one transaction."""
-        reading = Reading(self, row, node)
+        reading = Reading(self, row, node, {error["path"][2] for error in errors if len(error["path"]) > 2})
         for error in errors:
-            reading.failed(" ".join(map(str, error["path"][2:])), graphql_problem([error]))
+            self._failed(node["nameWithOwner"], " ".join(map(str, error["path"][2:])), graphql_problem([error]))
         try:
             reading.read()
         finally:  # what was read before GitHub asked to stop is kept
             with self.store.writing():
-                reading.save()
+                repository = reading.save()
             self.result.collected += 1
+            self.today.append((repository, node))
+
+    def _read_past(self):
+        """Last, since it may take many requests."""
+        for position, (repository, node) in enumerate(self.today):
+            name = node["nameWithOwner"]
+            self.report(position, len(self.today), f"the past of {name.split('/')[-1]}")
+            past.recover(self.client, self.store, repository, node, partial(self._attempt, name))
 
 
 class Reading:
     """Everything about one repository, before it is written."""
 
-    def __init__(self, collection, row, node):
+    def __init__(self, collection, row, node, refused):
         self.client, self.store, self.login = collection.client, collection.store, collection.login
-        self.attempt = lambda what, action: collection._attempt(node["nameWithOwner"], what, action)
-        self.failed = lambda what, reason: collection.result.failures.append((node["nameWithOwner"], what, str(reason)))
+        self.attempt = partial(collection._attempt, node["nameWithOwner"])
+        self.failed = partial(collection._failed, node["nameWithOwner"])
         self.row, self.node, self.name = row, node, node["nameWithOwner"]
-        self.today = collection._today().isoformat()
+        self.refused = refused  # what GitHub did not tell about it
         self.maintained = node.get("viewerPermission") in queries.CAN_PUSH
         self.no_traffic = "" if self.maintained else NOT_YOURS
-        self.traffic, self.sources, self.activity = {}, {}, {}
-        self.releases = self.past = None
+        self.traffic, self.sources, self.activity, self.lost = {}, {}, {}, []
+        self.releases = None
 
     def read(self):
         if self.maintained:
@@ -218,8 +247,7 @@ class Reading:
         if self.maintained:
             for source in ("issue", "pull"):
                 self.attempt(f"activity of the {source}s", lambda source=source: self._read_activity(source))
-        if self._past_is_missing():
-            self.attempt("past", self._read_past)
+            self.attempt("what waits for an answer", self._look_for_the_lost)
 
     def _read_traffic(self, kind):
         try:
@@ -227,10 +255,8 @@ class Reading:
         except NotPermitted as reason:
             self.no_traffic = str(reason)
             return
-        self.traffic[kind] = {
-            "uniques": answer["uniques"],
-            kind: [{name: line[name] for name in ("timestamp", "count", "uniques")} for line in answer[kind]],
-        }
+        lines = [(line["timestamp"][:10], int(line["count"]), int(line["uniques"])) for line in answer[kind]]
+        self.traffic[kind] = answer["uniques"], lines
 
     def _read_sources(self, kind, path):
         name = {"referrer": "referrer", "page": "path"}[kind]
@@ -249,104 +275,73 @@ class Reading:
         now, cursor = self.client.now, self.store.cursor(self.row["id"], source)
         since = cursor or stamp(now - FIRST_LOOK)
         latest = max((node["updatedAt"] for node in dig(self.node, last, "nodes") or []), default="")
-        events, waiting = [], {}
-        if latest >= since:
+        events, waiting, refused = [], {}, []
+        if latest >= since or last in self.refused:
             variables = {"id": self.node["id"], **({"since": since} if source == "issue" else {})}
-            for item in self.client.connection(query, "node", connection, **variables):
+            for item in self.client.connection(query, "node", connection, refused=refused, **variables):
                 if item["updatedAt"] < since:
                     break
-                self._complete_comments(item, since)
+                self._complete(item, "comments", since)
+                if source == "pull":
+                    self._complete(item, "reviews", since)
+                    for review in filter(None, item["reviews"]["nodes"]):
+                        self._complete(review, "comments", since)
                 events += queries.events(item, source, self.login)
                 waiting[item["url"]] = queries.waiting(item, source, self.login, self.row["id"], self.name)
-        self.activity[source] = events, waiting, stamp(now - OVERLAP)
+        if refused:  # the same days are read again next time
+            self.failed(f"part of the {source}s", graphql_problem(refused))
+        self.activity[source] = events, waiting, None if refused else stamp(now - OVERLAP)
 
-    def _complete_comments(self, item, since):
-        """The question gives the last 100 comments; an issue may have received more since the last time."""
-        comments = item["comments"]
-        while comments["pageInfo"]["hasPreviousPage"] and comments["nodes"][0]["createdAt"] >= since:
-            before = comments["pageInfo"]["startCursor"]
-            data, errors = self.client.graphql(queries.EARLIER_COMMENTS, id=item["id"], before=before)
-            earlier = dig(data, "node", "comments")
+    def _complete(self, item, what, since):
+        """A question gives the last comments or reviews only; there may be more of them since the last time."""
+        part = item[what]
+        while part["pageInfo"]["hasPreviousPage"] and all(word["createdAt"] >= since for word in part["nodes"] if word):
+            before = part["pageInfo"]["startCursor"]
+            data, errors = self.client.graphql(queries.EARLIER[what], id=item["id"], before=before)
+            earlier = dig(data, "node", what)
             if not earlier:
                 raise graphql_problem(errors)
-            comments = {"pageInfo": earlier["pageInfo"], "nodes": earlier["nodes"] + comments["nodes"]}
-        item["comments"] = comments
+            part = {"pageInfo": earlier["pageInfo"], "nodes": earlier["nodes"] + part["nodes"]}
+        item[what] = part
 
-    # ------------------------------------------------------------------------ the past
-
-    def _past_is_missing(self):
-        """At the first collection, and after days without collection."""
-        if not self.row["past_until"]:
-            return True
-        yesterday = (self.client.now - timedelta(days=1)).date().isoformat()
-        last = self.store.value("SELECT max(day) FROM counts WHERE repository = ?", self.row["id"])
-        return max(last or "", self.row["past_until"]) < yesterday
-
-    def _read_past(self):
-        """Stars, forks, issues and pull requests have dates: their totals of any day can be rebuilt.
-
-        Each kind that was recovered has at least the day of the creation; the others stay unknown.
-        """
-        created = self.node["createdAt"][:10]
-        totals = {
-            "stars": self.node.get("stargazerCount"),
-            "forks": self.node.get("forkCount"),
-            "issues": dig(self.node, "everyIssue", "totalCount"),
-            "pulls": dig(self.node, "everyPull", "totalCount"),
-        }
-        past = {}
-        for kind, total in totals.items():
-            if total is None or (total > PAST_LIMIT and kind != "stars"):
-                continue
-            opened, closed = Counter({created: 0}), Counter()
-            if total and kind == "stars":
-                opened.update(self._star_history())
-            elif total:
-                self._count_dates(kind, opened, closed)
-            past |= {kind: opened, f"{kind} closed": closed}
-        self.past = past
-
-    def _star_history(self):
-        given = {}
-        for page in self.client.pages(f"/repos/{self.name}/stargazers/history", per_page=30):
-            for week in page:
-                start = datetime.fromtimestamp(week["week"], timezone.utc).date()
-                for offset, number in enumerate(week["days"]):
-                    if number:
-                        given[(start + timedelta(days=offset)).isoformat()] = number
-            if not page or start.isoformat() < self.node["createdAt"][:10]:
-                break
-        return given
-
-    def _count_dates(self, kind, opened, closed):
-        connection = {"pulls": "pullRequests"}.get(kind, kind)
-        for item in self.client.connection(queries.PAST[kind], "node", connection, id=self.node["id"]):
-            opened[item["createdAt"][:10]] += 1
-            if item.get("closedAt"):
-                closed[item["closedAt"][:10]] += 1
+    def _look_for_the_lost(self):
+        """An issue that was deleted, transferred or made a discussion does not wait any more."""
+        read = {url for _, waiting, _ in self.activity.values() for url in waiting}
+        waiting = {url.rsplit("/", 1)[-1]: url for url in self.store.waiting(self.row["id"]) if url not in read}
+        if waiting:
+            data, errors = self.client.graphql(queries.presence(waiting), id=self.node["id"])
+            absent = {error["path"][-1] for error in errors if error.get("type") == "NOT_FOUND"}
+            for number, url in waiting.items():
+                found = dig(data, "node", f"n{number}", "url")
+                if f"n{number}" in absent or (found and found.rsplit("/", 1)[-1] != number):
+                    self.lost.append(url)
 
     # ------------------------------------------------------------------------ writing
 
     def save(self):
-        store, now = self.store, stamp(self.client.now)
+        """Writes what was read. Returns our number of the repository."""
+        store, now, today = self.store, stamp(self.client.now), self.client.now.date().isoformat()
         facts = {**queries.repository_facts(self.node), "no_traffic": self.no_traffic}
         repository = store.save_repository(facts)
-        for kind, answer in self.traffic.items():
-            store.save_traffic(repository, kind, answer, now)
+        for kind, (people, lines) in self.traffic.items():
+            store.save_traffic(repository, kind, people, lines, now)
         for kind, rows in self.sources.items():
-            store.save_sources(repository, kind, self.today, rows)
+            store.save_sources(repository, kind, today, rows)
         counts = queries.repository_counts(self.node)
         if self.releases is not None:
-            counts["downloads"] = store.save_releases(repository, self.today, self.releases)
+            counts["downloads"] = store.save_releases(repository, today, self.releases)
         elif dig(self.node, "releases", "totalCount") == 0:
-            counts["downloads"] = store.save_releases(repository, self.today, [])
-        store.save_counts(repository, self.today, counts)
-        if self.past is not None:
-            store.save_past(repository, self.past, self.today)
+            counts["downloads"] = store.save_releases(repository, today, [])
+        store.save_counts(repository, today, counts)
         for source, (events, waiting, until) in self.activity.items():
             store.save_activity(repository, source, events, waiting, until)
-        if self.maintained and "statusCheckRollup" in (dig(self.node, "defaultBranchRef", "target") or {}):
-            store.replace_attention("failed", queries.failed_tests(self.node, repository), repository)
+        store.remove_waiting(self.lost)
+        if not self.maintained:  # any more: this is up to others
+            store.replace_attention("waiting", [], repository)
+        if "defaultBranchRef" not in self.refused:
+            failed = queries.failed_tests(self.node, repository) if self.maintained else []
+            store.replace_attention("failed", failed, repository)
+        return repository
 
 
 def find_by_name(client, name):
@@ -403,14 +398,15 @@ def _missing(scopes):
 
 
 def add_by_name(name):
-    """Follows a repository of anyone, given as owner/name or by its address. Returns its exact name."""
-    name = clones.repository_name(name.strip()) or name.strip().strip("/")
-    if name.count("/") != 1:
-        raise Problem("Write it as owner/name, or paste the address of its page.")
+    """Follows a repository of anyone, given as owner/name or by any of its addresses. Returns its exact name."""
+    address = re.sub(r"^(?:[a-z+]+://)?(?:[^@/]+@)?(?:www\.)?github\.com[/:]", "", name.strip(), flags=re.IGNORECASE)
+    found = re.match(r"([\w.-]+/[\w.-]+?)(?:\.git)?(?:[/?#]|$)", address)
+    if not found or (address.count("/") > 1 and address == name.strip()):
+        raise Problem("Write it as owner/name, or paste the address of its page on GitHub.")
     sign_in = signin.find()
     if not sign_in:
         raise Problem(NO_SIGN_IN)
-    node = find_by_name(Client(sign_in.token), name)
+    node = find_by_name(Client(sign_in.token), found[1])
     store = open_history()
     try:
         with store.writing():

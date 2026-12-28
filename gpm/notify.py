@@ -41,13 +41,25 @@ def news(items):
     return [item for item in items if (item["notified"] or "") < item["at"]]
 
 
+def lines(items):
+    """The items as they are shown: what comes from people first, then the tests that failed, in one line."""
+    failed = [item for item in items if item["kind"] == "failed"]
+    alone = [[item] for item in items if item["kind"] != "failed"]
+    return alone + ([failed] if failed else [])
+
+
+def line_text(group):
+    """What a line says, after the name of the repository if there is only one."""
+    return sentence(group[0]) if len(group) == 1 else f"Tests failed in {len(group)} repositories"
+
+
 def text_of(items):
     """Title and body of the notification."""
     title = "1 item needs your attention" if len(items) == 1 else f"{len(items)} items need your attention"
-    lines = [f"{item['name'].split('/')[-1]}: {sentence(item)}" for item in items[:SHOWN]]
-    if len(items) > SHOWN:
-        lines.append(f"and {len(items) - SHOWN} more")
-    return title, "\n".join(lines)
+    shown = lines(items)[:SHOWN]
+    texts = [f"{group[0]['name'].split('/')[-1]}: " * (len(group) == 1) + line_text(group) for group in shown]
+    more = len(items) - sum(map(len, shown))
+    return title, "\n".join(texts + ([f"and {more} more"] if more else []))
 
 
 def send(title, body, wait=WAIT):

@@ -3,6 +3,7 @@
 import contextlib
 import sqlite3
 import sys
+import traceback
 from datetime import datetime, timezone
 
 from . import ID, NAME, PAGE, clones, config, figures, notify, running, schedule, update, words
@@ -16,10 +17,11 @@ from .listing import RepositoryList
 from .panel import Panel
 from .preferences import Preferences
 from .store import TooRecent, open_history
-from .widgets import ICON, box, button, compact_lists, in_background, label, menu, open_page, say
+from .widgets import ICON, box, button, compact_lists, in_background, label, menu, open_on_github, open_page, say
 
 HELP = f"{PAGE}/blob/main/docs/how-it-works.md"
 STALE = 20  # hours after which the figures are collected again, without being asked
+PATIENCE = 1  # hours before trying again after a failure
 NO_DAILY = "The figures are collected only while this window is open. GitHub forgets them after 14 days."
 
 
@@ -27,42 +29,57 @@ class Window(Gtk.ApplicationWindow):
     def __init__(self, application):
         super().__init__(application=application, title=NAME)
         self.set_default_size(1100, 720)
+        self.notes = list(filter(None, [config.set_aside_if_damaged()]))
         self.settings = config.load()
         self.settings["columns"] = [key for key in self.settings["columns"] if key in figures.METRICS]
         if self.settings["period"] not in figures.PERIODS:
             self.settings["period"] = config.DEFAULTS["period"]
         application.show_theme(self.settings["theme"])
         self.actions = Actions(self, self.settings)
+        self.store, self.today = None, datetime.now(timezone.utc).date()
         self.collector, self.following, self.preferences = None, False, None
+        self.tried = None  # when this window last started a collection
+        self.unrecorded = ""  # why it failed, if it could not write it in the history
         self.repositories, self.selected, self.scheduled = [], None, None
-        try:
-            self.store = open_history()
-        except (TooRecent, sqlite3.Error, OSError) as error:
-            self.store = None
-            self.add(label(f"The history cannot be opened.\n\n{error}", wrap=True, selectable=True, margin=30))
-            self.show_all()
-            return
-        self.connect("destroy", lambda *_: self.store.close())
-        if self.store.last_success():
-            self.settings["ready"] = True
         self._build()
         self._make_shortcuts()
-        if self.settings["ready"]:
-            self._show_content()
-        else:
-            self.page = FirstRun(self.store, self.settings, self._first_run_finished)
-            self.stack.add_named(self.page, "first run")
-            self.page.show_all()
-            self.stack.set_visible_child_name("first run")
-            self.toolbar.hide()
-        self._watch_collections()
+        self._open()
+        self.connect("destroy", self._close)
         GLib.timeout_add_seconds(60, self._each_minute)
         self.show()
+
+    def _open(self):
+        """Opens the history. Whatever its state, there is a window, which says what is wrong, and its menu works."""
+        if self.preferences:
+            self.preferences.destroy()  # they are not the same without a history
+        try:
+            self.store = open_history()
+            self.panel.store = self.store
+            if self.store.last_success():
+                self.settings["ready"] = True
+            if self.settings["ready"]:
+                self._show_content()
+            else:
+                self._show_first_run()
+        except Exception as error:
+            if not isinstance(error, (TooRecent, sqlite3.Error, OSError)):
+                traceback.print_exc()
+            self._close(self)
+            self.problem.set_text(f"The history cannot be opened.\n\n{words.reason(error)}")
+            self._show_page("problem")
+            self._show_message()
+            return
+        self._watch_collections()
+
+    def _close(self, _window):
+        if self.store:
+            self.store.close()
+        self.store = None  # a collection that ends later has nothing to show any more
 
     # ------------------------------------------------------------------------ building
 
     def _build(self):
-        self.toolbar = self._make_toolbar()
+        toolbar = self._make_toolbar()
         self.messages = Gtk.InfoBar(no_show_all=True)
         self.message = label(wrap=True, selectable=True, can_focus=False, max_width_chars=200)
         self.message.show()
@@ -70,26 +87,37 @@ class Window(Gtk.ApplicationWindow):
         self.messages.connect("response", self._message_answered)
         self.attention = AttentionList(self._open_item, self._set_done)
         self.list = RepositoryList(self._select, self._menu_of)
-        self.panel = Panel(self.store, self.actions)
+        self.panel = Panel(self.actions)
         self.paned = Gtk.Paned()
         self.paned.pack1(self.list, resize=False, shrink=False)
         self.paned.pack2(self.panel, resize=True, shrink=False)
         content = box(self.attention, vertical=True, spacing=8)
         content.pack_start(self.paned, True, True, 0)
+        self.problem = label(wrap=True, selectable=True, can_focus=False)
         self.stack = Gtk.Stack()
         self.stack.add_named(content, "content")
         self.stack.add_named(
-            box(
+            self._make_page(
                 label("No repository is followed.", halign=Gtk.Align.CENTER),
-                button("Choose the repositories…", clicked=self.show_preferences, halign=Gtk.Align.CENTER),
-                vertical=True, spacing=12, valign=Gtk.Align.CENTER,
+                button("Choose the repositories…", clicked=lambda: self.show_preferences("Repositories")),
             ),
             "nothing",
-        )  # fmt: skip
-        page = box(self.toolbar, self.messages, vertical=True, spacing=6)
+        )
+        self.stack.add_named(self._make_page(self.problem, button("Try again", clicked=self._open)), "problem")
+        page = box(toolbar, self.messages, vertical=True, spacing=6)
         page.pack_start(self.stack, True, True, 0)
         self.add(page)
         page.show_all()
+
+    @staticmethod
+    def _make_page(text, action):
+        action.set_halign(Gtk.Align.CENTER)
+        return box(text, action, vertical=True, spacing=16, margin=30, valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
+
+    def _show_page(self, name):
+        """The search, the periods and the collection are of no use without figures; the menu always is."""
+        self.stack.set_visible_child_name(name)
+        self.tools.set_visible(name in ("content", "nothing"))
 
     def _make_toolbar(self):
         self.search = Gtk.SearchEntry(placeholder_text="Search repositories", width_chars=22)
@@ -111,15 +139,12 @@ class Window(Gtk.ApplicationWindow):
             ("Preferences", self.show_preferences), ("Help", lambda: open_page(self, HELP)), ("About", self.show_about)
         )
         self.menu.set_halign(Gtk.Align.END)
-        toolbar = box(self.search, periods, spacing=8, margin=8, margin_bottom=0)
-        for widget in (
-            Gtk.MenuButton(label="Menu", popup=self.menu),
-            self.refresh,
-            self.updated,
-            self.spinner,
-            self.failures,
-        ):
-            toolbar.pack_end(widget, False, False, 0)
+        self.tools = box(self.search, periods, spacing=8)
+        for widget in (self.refresh, self.updated, self.spinner, self.failures):
+            self.tools.pack_end(widget, False, False, 0)
+        toolbar = box(spacing=8, margin=8, margin_bottom=0)
+        toolbar.pack_end(Gtk.MenuButton(label="Menu", popup=self.menu), False, False, 0)
+        toolbar.pack_start(self.tools, True, True, 0)
         return toolbar
 
     def _make_shortcuts(self):
@@ -135,16 +160,21 @@ class Window(Gtk.ApplicationWindow):
 
     # ------------------------------------------------------------------------ content
 
+    def _show_first_run(self):
+        self.stack.add_named(FirstRun(self.store, self.settings, self._first_run_finished), "first run")
+        self.stack.show_all()
+        self._show_page("first run")
+        self._show_message()
+
     def _first_run_finished(self):
         self.settings["ready"] = True
-        config.save(self.settings)
-        self.toolbar.show()
+        self._save_settings()
         self._show_content()
         self.stack.get_child_by_name("first run").destroy()
 
     def _show_content(self):
         self.actions.clones = clones.remembered()
-        self.notes = self.store.take_notes()
+        self.notes += self.store.take_notes()
         self.reload()
         self.list.view.grab_focus()
         self.find_clones()
@@ -152,10 +182,16 @@ class Window(Gtk.ApplicationWindow):
         in_background(self, update.replace_entry_of_2_0, lambda _: None)
         self._collect_if_stale()
 
+    def _save_settings(self):
+        try:
+            config.save(self.settings)
+        except OSError as error:
+            say(self, "The settings could not be written", words.reason(error))
+
     def reload(self):
         """Reads the history again. The selection and the position are kept."""
-        self.repositories = figures.load(self.store, self.settings)
         self.today = datetime.now(timezone.utc).date()
+        self.repositories = figures.load(self.store, self.settings)
         names = {}
         for row in self.store.rows("SELECT * FROM names"):
             names.setdefault(row["repository"], []).append(row["name"])
@@ -166,7 +202,7 @@ class Window(Gtk.ApplicationWindow):
 
     def _show_list(self):
         self.list.show_repositories(self.repositories, self.settings["columns"], self.settings["period"], self.today)
-        self.stack.set_visible_child_name("content" if self.repositories else "nothing")
+        self._show_page("content" if self.repositories else "nothing")
         self._show_selected()
 
     def _select(self, number):
@@ -184,7 +220,7 @@ class Window(Gtk.ApplicationWindow):
     def _period_chosen(self, choice, period):
         if choice.get_active():
             self.settings["period"] = period
-            config.save(self.settings)
+            self._save_settings()
             self._show_list()
 
     def _menu_of(self, repository):
@@ -208,11 +244,11 @@ class Window(Gtk.ApplicationWindow):
         self.set_title(f"({len(items)}) {NAME}" if items else NAME)
 
     def _open_item(self, item):
-        open_page(self, item["url"])
+        open_on_github(self, item["url"])
 
-    def _set_done(self, item):
+    def _set_done(self, items):
         try:
-            self.store.mark("done", [item])
+            self.store.mark("done", items)
         except sqlite3.OperationalError as error:
             say(self, "It could not be set aside", str(error))
         self._show_attention()
@@ -221,30 +257,38 @@ class Window(Gtk.ApplicationWindow):
 
     def _watch_collections(self):
         """A collection may also be started by the timer."""
-        config.make_folder(config.state_folder())
+        with contextlib.suppress(OSError):
+            config.make_folder(config.state_folder())
         self.monitor = Gio.File.new_for_path(str(running.progress_file())).monitor_file(Gio.FileMonitorFlags.NONE, None)
         self.monitor.connect("changed", lambda *_: self._follow())
         self._follow()
 
     def collect(self):
         """Starts a collection in a process of its own: it goes on even if the window is closed."""
-        if self.following or not self.settings["ready"]:
+        if self.following or not self.store or not self.settings["ready"]:
             return
         command = [sys.executable, str(config.PROGRAM / "collector.py"), "--once", "--no-notification"]
+        self.tried, before = datetime.now(timezone.utc), self._last_run_number()
         self.collector = Gio.Subprocess.new(
             command, Gio.SubprocessFlags.STDERR_PIPE | Gio.SubprocessFlags.STDOUT_SILENCE
         )
-        self.collector.communicate_utf8_async(None, None, self._collected)
+        self.collector.communicate_async(None, None, self._collected, before)
         self._follow()
 
-    def _collected(self, process, result):
-        _, _, errors = process.communicate_utf8_finish(result)
-        self.collector = None
-        if not process.get_successful() and not self.store.last_run():
-            say(self, "The collection failed", errors)
+    def _last_run_number(self):
+        run = self.store.last_run()
+        return run["id"] if run else 0
+
+    def _collected(self, process, result, before):
+        """A collection writes in the history why it stopped, unless this is what failed."""
+        _, _, errors = process.communicate_finish(result)
+        self.collector, self.unrecorded = None, ""
+        if self.store and not process.get_successful() and self._last_run_number() == before:
+            lines = errors.get_data().decode(errors="replace").strip().splitlines()
+            self.unrecorded = lines[-1] if lines else "It was interrupted."
 
     def _follow(self):
-        if not self.following and self.settings["ready"] and (self.collector or running.progress()):
+        if self.store and not self.following and self.settings["ready"] and (self.collector or running.progress()):
             self.following = True
             self.refresh.set_sensitive(False)
             self.spinner.show()
@@ -252,6 +296,8 @@ class Window(Gtk.ApplicationWindow):
             GLib.timeout_add(300, self._show_progress)
 
     def _show_progress(self):
+        if not self.store:
+            return GLib.SOURCE_REMOVE
         progress = running.progress()
         if progress or self.collector:
             text = "Looking at GitHub…"
@@ -267,15 +313,17 @@ class Window(Gtk.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     def _collect_if_stale(self):
+        """Without being asked, but not again and again after a failure."""
+        now, run = datetime.now(timezone.utc), self.store.last_run()
         last = self.store.last_success()
-        run = self.store.last_run()
-        hours = (datetime.now(timezone.utc) - words.parse(last)).total_seconds() / 3600 if last else STALE
-        tried = (datetime.now(timezone.utc) - words.parse(run["finished"])).total_seconds() / 3600 if run else 1
-        if hours >= STALE and tried >= 1:
+        attempts = [moment for moment in (self.tried, run and words.parse(run["finished"])) if moment]
+        hours = [(now - moment).total_seconds() / 3600 for moment in attempts]
+        old = not last or (now - words.parse(last)).total_seconds() / 3600 >= STALE
+        if old and all(abs(age) >= PATIENCE for age in hours):
             self.collect()
 
     def _each_minute(self):
-        if self.settings["ready"] and self.get_visible() and not self.following:
+        if self.store and self.settings["ready"] and self.get_visible() and not self.following:
             self._show_updated()
             self._collect_if_stale()
         return GLib.SOURCE_CONTINUE
@@ -312,26 +360,12 @@ class Window(Gtk.ApplicationWindow):
         self._show_message()
 
     def _show_message(self):
-        """One message at a time, the most important first; nothing if everything is fine."""
-        run, left = self.store.last_run(), figures.days_left(self.store.last_success(), self.today)
-        actions = []
-        if self.notes:
-            text, kind, actions = "\n".join(self.notes), Gtk.MessageType.INFO, [("OK", self._forget_notes)]
-        elif run and run["problem"]:
-            text, kind = f"The last collection stopped. {run['problem']}", Gtk.MessageType.WARNING
-            actions = (
-                [("Preferences", self.show_preferences)] if "sign" in run["problem"] else [("Try again", self.collect)]
-            )
-        elif left is not None:
-            text = "Nothing was collected for a while. "
-            text += f"In {words.plural(left, 'day')}, figures will be lost." if left else "Figures are being lost."
-            kind, actions = Gtk.MessageType.WARNING, [("Collect now", self.collect)]
-        elif self.scheduled and self.scheduled.mechanism and not self.scheduled.time and self.settings["remind_daily"]:
-            text, kind = NO_DAILY, Gtk.MessageType.INFO
-            actions = [("Collect every day", self._enable_daily), ("Not now", self._forget_daily)]
-        else:
-            self.messages.hide()
+        """One message at a time; nothing if everything is fine."""
+        found = self._message()
+        self.messages.set_visible(bool(found))
+        if not found:
             return
+        text, kind, actions = found
         self.message.set_text(text)
         self.messages.set_message_type(kind)
         for child in self.messages.get_action_area().get_children():
@@ -339,7 +373,30 @@ class Window(Gtk.ApplicationWindow):
         self.answers = [action for _, action in actions]
         for number, (name, _) in enumerate(actions):
             self.messages.add_button(name, number)
-        self.messages.show()
+
+    def _message(self):
+        """The most important thing to say: the text, its kind and the buttons."""
+        if self.notes:
+            return "\n".join(self.notes), Gtk.MessageType.INFO, [("OK", self._forget_notes)]
+        if not self.store or not self.settings["ready"]:
+            return None
+        run, left = self.store.last_run(), figures.days_left(self.store.last_success(), self.today)
+        reason = self.unrecorded or (run and run["problem"])
+        if reason:
+            account = "Preferences", lambda: self.show_preferences("Account")
+            action = account if "Preferences › Account" in reason else ("Try again", self.collect)
+            return f"The last collection stopped. {reason}", Gtk.MessageType.WARNING, [action]
+        if left is not None:
+            text = f"In {words.plural(left, 'day')}, figures will be lost." if left else "Figures are being lost."
+            text = f"Nothing was collected for a while. {text}"
+            return text, Gtk.MessageType.WARNING, [("Collect now", self.collect)]
+        if self.scheduled and self.scheduled.broken:
+            text = "The daily collection does not work: the program that it starts is not there any more."
+            return text, Gtk.MessageType.WARNING, [("Repair it", self._enable_daily)]
+        if self.scheduled and self.scheduled.mechanism and not self.scheduled.time and self.settings["remind_daily"]:
+            actions = [("Collect every day", self._enable_daily), ("Not now", self._forget_daily)]
+            return NO_DAILY, Gtk.MessageType.INFO, actions
+        return None
 
     def _message_answered(self, _bar, number):
         if 0 <= number < len(self.answers):
@@ -356,7 +413,7 @@ class Window(Gtk.ApplicationWindow):
 
     def _enable_daily(self):
         try:
-            schedule.enable()
+            schedule.renew(time=schedule.DEFAULT_TIME)
         except schedule.Impossible as reason:
             say(self, "The daily collection could not be set up", str(reason))
         in_background(self, schedule.state, self._schedule_read)
@@ -380,7 +437,7 @@ class Window(Gtk.ApplicationWindow):
 
     def settings_changed(self, key):
         """Called after each change in the preferences: it is saved and applied at once."""
-        config.save(self.settings)
+        self._save_settings()
         if key == "theme":
             self.get_application().show_theme(self.settings["theme"])
         elif key == "folders":
@@ -392,14 +449,15 @@ class Window(Gtk.ApplicationWindow):
             in_background(self, schedule.state, self._schedule_read)
         elif key == "columns":
             self._show_list()
-        elif key in ("repositories", "accounts", "private", "forks", "archived"):
+        elif key in ("repositories", "accounts", "private", "forks", "archived") and self.settings["ready"]:
             self.reload()
 
-    def show_preferences(self):
+    def show_preferences(self, page=""):
         if self.preferences:
+            self.preferences.show_page(page)
             self.preferences.present()
             return
-        self.preferences = Preferences(self)
+        self.preferences = Preferences(self, page)
 
         def closed(*_):
             self.preferences = None
@@ -423,12 +481,24 @@ class Application(Gtk.Application):
         self.restart = False
         self.window = None
         self.appearance = None
+        self.complained = False
 
     def show_theme(self, choice):
         if self.appearance:
             self.appearance.apply(choice)
         else:
             self.appearance = Appearance(choice)
+
+    def failed(self, kind, error, trace):
+        """An error that nobody expected is shown, once: the window may not do what was asked."""
+        traceback.print_exception(kind, error, trace)
+        if not self.complained and issubclass(kind, Exception):
+            self.complained = True
+            text = f"{kind.__name__}: {error}\n\nYou can report it on the page of the project: {PAGE}/issues"
+            dialog = Gtk.MessageDialog(application=self, text="Something unexpected happened", secondary_text=text)
+            dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+            dialog.connect("response", lambda *_: dialog.destroy())
+            dialog.show_all()
 
     def do_activate(self):
         if not self.window:

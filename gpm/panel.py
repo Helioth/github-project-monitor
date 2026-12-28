@@ -1,11 +1,15 @@
 """The right side of the window: figures, chart, origins and activity of one repository or of all."""
 
+from datetime import date, timedelta
+
 from . import clones, figures, words
 from .chart import Chart
-from .gtk import Gtk
-from .widgets import box, button, clear, escape, in_background, label, menu, open_page, say
+from .gtk import Gdk, Gtk
+from .queries import CAN_PUSH
+from .widgets import box, button, clear, escape, in_background, label, menu, open_on_github, say
 
 LISTED = 6  # lines in each list below the chart
+MORE = "More ▾"
 VERBS = {"issue": "opened", "pull": "proposed", "comment": "commented on", "review": "reviewed"}
 
 
@@ -15,24 +19,25 @@ class Tile(Gtk.RadioButton):
     def __init__(self, group, title):
         super().__init__(group=group, draw_indicator=False)
         self.value, self.note = label(), label(dim=True)
-        self.title = label(title, dim=True)
-        self.add(box(self.title, self.value, self.note, vertical=True, spacing=0, margin=2))
+        self.title = label(f"<small>{title}</small>", markup=True, dim=True)
+        self.add(box(self.title, self.value, self.note, vertical=True, spacing=0, margin_top=2, margin_bottom=2))
 
-    def show_figure(self, figure):
+    def show_figure(self, figure, title=""):
+        self.title.set_markup(f"<small>{title or self.title.get_text()}</small>")
         self.value.set_markup(f"<span size='x-large' weight='bold'>{figure.value}</span>")
         self.note.set_markup(f"<small>{escape(' · '.join(filter(None, [figure.change, figure.note])))}</small>")
         self.set_tooltip_text(figure.help)
 
 
 class Panel(Gtk.ScrolledWindow):
-    def __init__(self, store, actions):
+    def __init__(self, actions):
         super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        self.store, self.actions = store, actions
+        self.store, self.actions = None, actions  # the history is given once it is open
         self.repositories, self.period, self.today = [], "30", None
         self.metric, self.unit = "views", None
         self.filling = False
         content = box(vertical=True, spacing=8, margin=10, margin_top=4)
-        for widget in (self._make_heading(), self._make_clone(), self._make_tiles()):
+        for widget in (self._make_heading(), self._make_tiles()):
             content.pack_start(widget, False, False, 0)
         content.pack_start(self._make_chart(), True, True, 0)
         content.pack_start(self._make_lists(), False, False, 0)
@@ -41,22 +46,18 @@ class Panel(Gtk.ScrolledWindow):
     # ------------------------------------------------------------------------ building
 
     def _make_heading(self):
-        self.name, self.about = label(), label(dim=True)
-        return box(self.name, self.about, vertical=True, spacing=2)
-
-    def _make_clone(self):
-        self.clone_text = label(hexpand=True)
-        self.pull = button("Pull", help="Brings the new commits of GitHub into the local clone", clicked=self._pull)
-        self.open_button = button()
-        self.open_menu = Gtk.MenuButton(tooltip_text="Other ways to open it")
+        self.name, self.about = label(hexpand=True), label(dim=True)
+        self.open_button, self.open_menu = button(), Gtk.MenuButton(tooltip_text="Other ways to open it")
         open_box = box(self.open_button, self.open_menu, spacing=0)
         open_box.get_style_context().add_class("linked")
-        github = button("GitHub", help="Opens its page on GitHub", clicked=self._open_page)
-        self.clone = box(Gtk.Image(icon_name="folder-symbolic"), self.clone_text, self.pull, open_box, github)
-        return self.clone
+        self.buttons = box(open_box, button("GitHub", help="Opens its page on GitHub", clicked=self._open_page))
+        self.clone_text = label(hexpand=True)
+        self.pull = button("Pull", help="Brings the new commits of GitHub into the local clone", clicked=self._pull)
+        self.clone = box(Gtk.Image(icon_name="folder-symbolic"), self.clone_text, self.pull)
+        return box(box(self.name, self.buttons), self.about, self.clone, vertical=True, spacing=2)
 
     def _make_tiles(self):
-        row = Gtk.Box(spacing=6, homogeneous=True)
+        row = Gtk.Box(spacing=4, homogeneous=True)
         self.tiles, group = {}, None
         for key in figures.MAIN:
             tile = Tile(group, figures.METRICS[key].name)
@@ -64,31 +65,35 @@ class Panel(Gtk.ScrolledWindow):
             tile.connect("toggled", self._tile_chosen, key)
             self.tiles[key] = tile
             row.pack_start(tile, True, True, 0)
-        self.nothing = Gtk.RadioButton(group=group)  # is active when the metric is one of the others
+        self.others = menu(
+            *((metric.name, lambda key=key: self._choose(key)) for key, metric in figures.METRICS.items()
+              if key not in figures.MAIN)
+        )  # fmt: skip
+        self.others.connect("deactivate", lambda _: self._mark_tile())  # maybe nothing was chosen
+        self.more = Tile(group, MORE)
+        self.more.connect("clicked", self._more_clicked)
+        row.pack_start(self.more, True, True, 0)
         return row
 
     def _make_chart(self):
-        self.metrics = Gtk.ComboBoxText(tooltip_text="What the chart shows")
-        for key, metric in figures.METRICS.items():
-            self.metrics.append(key, metric.name)
-        self.metrics.connect("changed", lambda combo: self._choose(combo.get_active_id()))
+        self.title, self.note = label(), label(dim=True, hexpand=True)
         self.units = Gtk.ComboBoxText(tooltip_text="How the days are grouped")
         self.units.connect("changed", self._unit_chosen)
-        self.summary = label(dim=True)
         self.chart = Chart()
-        return box(box(self.metrics, self.units, self.summary), self.chart, vertical=True, spacing=4)
+        return box(box(self.title, self.note, self.units), self.chart, vertical=True, spacing=4)
 
     def _make_lists(self):
         self.referrers, self.pages, self.activity = (Gtk.Grid(column_spacing=10, row_spacing=3) for _ in range(3))
-        titles = "Where visitors come from", "Popular pages", "Recent activity"
-        sections = [
-            box(label(f"<b>{title}</b>", markup=True), grid, vertical=True, spacing=4)
-            for title, grid in zip(titles, (self.referrers, self.pages, self.activity))
-        ]
         self.traffic = Gtk.Box(spacing=16, homogeneous=True)
-        for section in sections[:2]:
-            self.traffic.pack_start(section, True, True, 0)
-        return box(self.traffic, sections[2], vertical=True, spacing=10)
+        self.dates = {}
+        for title, kind, grid in (
+            ("Referring sites", "referrer", self.referrers), ("Popular pages", "page", self.pages),
+        ):  # fmt: skip
+            self.dates[kind] = label(dim=True)
+            heading = box(label(f"<b>{title}</b>", markup=True), self.dates[kind], spacing=10)
+            self.traffic.pack_start(box(heading, grid, vertical=True, spacing=4), True, True, 0)
+        activity = box(label("<b>Recent activity</b>", markup=True), self.activity, vertical=True, spacing=4)
+        return box(self.traffic, activity, vertical=True, spacing=10)
 
     # ------------------------------------------------------------------------ content
 
@@ -121,6 +126,7 @@ class Panel(Gtk.ScrolledWindow):
     def show_clone(self):
         """The local clone, whose state is read in the background."""
         self.clone.set_visible(bool(self.single))
+        self.buttons.set_visible(bool(self.single))
         if not self.single:
             return
         (text, action), *others = self.actions.open_with(self.single)
@@ -133,8 +139,7 @@ class Panel(Gtk.ScrolledWindow):
         folders = self.actions.folders(self.single)
         self.pull.hide()
         self.folder = folders[0] if folders else None
-        self.clone_text.set_tooltip_text(self.folder)
-        self.clone_text.set_text("Clone: reading its state…" if folders else "No local clone")
+        self._show_clone_text("reading its state…" if folders else "")
         if folders:
             row, folder = self.single.row, self.folder
             in_background(
@@ -143,15 +148,20 @@ class Panel(Gtk.ScrolledWindow):
                 lambda state: self._state_read(folder, state),
             )
 
+    def _show_clone_text(self, text):
+        self.clone_text.set_text(f"Clone: {text}" if text else "No local clone")
+        self.clone_text.set_tooltip_text(f"{self.folder}\n{text}" if text else None)
+
     def _state_read(self, folder, state):
-        if folder == self.folder and isinstance(state, clones.State):
-            self.clone_text.set_text(f"Clone: {state.text}")
-            self.pull.set_visible(state.can_pull)
+        if folder == self.folder:
+            known = isinstance(state, clones.State)
+            self._show_clone_text(state.text if known else f"its state could not be read ({state})")
+            self.pull.set_visible(known and state.can_pull)
 
     def _pull(self):
         folder = self.folder
         self.pull.set_sensitive(False)
-        self.clone_text.set_text("Clone: bringing the new commits…")
+        self._show_clone_text("bringing the new commits…")
 
         def done(problem):
             self.pull.set_sensitive(True)
@@ -171,6 +181,18 @@ class Panel(Gtk.ScrolledWindow):
         if tile.get_active() and not self.filling:
             self._choose(key)
 
+    def _more_clicked(self, tile):
+        """Choosing it by a click opens the list of the other figures; so does another click."""
+        if tile.get_active() and not self.filling:  # GTK also tells it when another tile is chosen
+            event = Gtk.get_current_event()
+            self.others.popup_at_widget(tile, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, event)
+
+    def _mark_tile(self):
+        """The tile of the metric that is drawn; the last one stands for all those that have none."""
+        self.filling = True
+        self.tiles.get(self.metric, self.more).set_active(True)
+        self.filling = False
+
     def _choose(self, key):
         if not self.filling and key != self.metric:
             self.metric, self.unit = key, None
@@ -183,20 +205,24 @@ class Panel(Gtk.ScrolledWindow):
 
     def _show_metric(self):
         drawing = figures.drawing(self.repositories, self.metric, self.period, self.today, self.unit)
+        figure = figures.figure(self.repositories, self.metric, self.period, self.today)
+        self._mark_tile()
+        if self.metric in self.tiles:
+            names = [figures.METRICS[key].name for key in figures.METRICS if key not in figures.MAIN]
+            self.more.show_figure(figures.Figure(None, "", note=", ".join(names), help="\n".join(names)), MORE)
+        else:
+            self.more.show_figure(figure, f"{figures.METRICS[self.metric].name} ▾")
         self.filling = True
-        self.tiles.get(self.metric, self.nothing).set_active(True)
-        self.metrics.set_active_id(self.metric)
         self.units.remove_all()
-        units = figures.units_of(self.metric)
-        for unit, name in units.items():
+        for unit, name in figures.units_of(self.metric).items():
             self.units.append(unit, name)
         self.units.set_active_id("total" if drawing.line else drawing.unit)
         self.units.set_visible(not drawing.empty)
         self.filling = False
-        figure = figures.figure(self.repositories, self.metric, self.period, self.today)
+        self.title.set_markup(f"<b>{escape(drawing.title)}</b>")
+        self.note.set_text("" if drawing.empty else figure.note)
+        self.note.set_tooltip_text(figure.help)
         text = " ".join(filter(None, [figure.value, figure.change, f"({figure.note})" if figure.note else ""]))
-        self.summary.set_text("" if self.metric in self.tiles else text)
-        self.summary.set_tooltip_text(figure.help)
         self.chart.show_drawing(drawing, f"{drawing.title}, {figures.PERIODS[self.period]}: {text}")
 
     # ------------------------------------------------------------------------ lists
@@ -206,19 +232,26 @@ class Panel(Gtk.ScrolledWindow):
         for kind, grid in (("referrer", self.referrers), ("page", self.pages)):
             clear(grid)
             rows = self.store.sources(single.id, kind)[:LISTED] if single else []
+            read = self.store.sources_read(single.id, kind) if single else ""
+            recent = read >= (self.today - timedelta(days=figures.FRESH)).isoformat()
+            period = (
+                "last 14 days" if recent else f"14 days before {words.day(date.fromisoformat(read))}" if read else ""
+            )
+            self.dates[kind].set_text(period)
+            self.dates[kind].set_tooltip_text(f"Read on {words.day(date.fromisoformat(read))}" if read else None)
             for number, row in enumerate(rows):
                 name = row["name"]
                 if kind == "page":
                     name = name[len(single.name) + 1 :] or "/ (first page)"
                 help_text = (
                     f"{row['name']}\n{words.plural(row['views'], 'view')} by {words.plural(row['visitors'], 'visitor')}"
-                    f" in the 14 days before {row['day']}\nFirst seen on {row['since']}"
+                    f" in the {period}\nFirst seen on {row['since']}"
                 )
                 views = label(words.number(row["views"]), dim=True, tooltip_text=help_text, halign=Gtk.Align.END)
                 grid.attach(label(name, hexpand=True, tooltip_text=help_text), 0, number, 1, 1)
                 grid.attach(views, 1, number, 1, 1)
             if not rows:
-                grid.attach(label("Nothing in the last 14 days", dim=True), 0, 0, 1, 1)
+                grid.attach(label(f"Nothing in the {period}" if read else "Not known yet", dim=True), 0, 0, 1, 1)
             grid.show_all()
 
     def _show_activity(self, repositories, single):
@@ -230,15 +263,17 @@ class Panel(Gtk.ScrolledWindow):
             LISTED,
         )
         for number, row in enumerate(rows):
-            text = f"{row['actor']} {VERBS.get(row['kind'], '')} “{row['title']}”"
+            text = f"{row['actor']} {VERBS[row['kind']]} “{row['title']}”"
             if not single:
                 text = f"{row['name'].split('/')[-1]}: {text}"
-            line = button(clicked=lambda url=row["url"]: open_page(self, url), flat=True)
+            line = button(clicked=lambda url=row["url"]: open_on_github(self, url), flat=True)
             line.add(label(text, hexpand=True))
             line.set_tooltip_text("\n".join(filter(None, [row["name"], text, row["text"]])))
             line.get_accessible().set_name(text)
             self.activity.attach(line, 0, number, 1, 1)
             self.activity.attach(label(words.ago(row["at"]), dim=True), 1, number, 1, 1)
         if not rows:
-            self.activity.attach(label("Nothing yet from other people", dim=True), 0, 0, 1, 1)
+            read = any(repository.row["permission"] in (*CAN_PUSH, None) for repository in repositories)
+            text = "Nothing yet from other people" if read else "It is read in the repositories that you maintain only"
+            self.activity.attach(label(text, dim=True), 0, 0, 1, 1)
         self.activity.show_all()

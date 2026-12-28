@@ -3,17 +3,19 @@
 import contextlib
 import io
 import os
+import sqlite3
 import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
-from fake_github import FakeGitHub, issue, release, word
+from fake_github import FakeGitHub, issue, release, review, word
 from helpers import ROOT, TestCase
 
-from gpm import command, config, github, running
-from gpm.collect import NOT_YOURS, collect
-from gpm.store import open_history
+from gpm import command, config, github, past, running
+from gpm.collect import NOT_YOURS, add_by_name, collect
+from gpm.store import Store, open_history
 
 LIMIT = "GitHub allows no more requests until"
 
@@ -124,6 +126,62 @@ class Refusals(Collections):
         self.assertEqual([failure[1] for failure in result.failures], ["issues", "defaultBranchRef"])
         self.assertEqual(self.rows("SELECT issues, pulls, watchers FROM counts"), [(None, 0, 1)])
 
+    def test_one_repository_that_breaks_the_question_does_not_deprive_the_others(self):
+        self.three()
+        answer = self.fake.graphql_details
+
+        def details(errors, ids):
+            if f"R_{self.fake.repositories['octo/r1']['id']}" in ids:
+                raise ValueError("the invented GitHub breaks")
+            return answer(errors, ids)
+
+        self.fake.graphql_details = details
+        self.replace(self.fake, "graphql", self.breaking(self.fake.graphql))
+        result = self.collect(clean=False)
+        self.assertEqual(result.collected, 2)
+        self.assertEqual([failure[:2] for failure in result.failures], [("octo/r1", "everything")])
+
+    @staticmethod
+    def breaking(graphql):
+        def answer(name, variables):
+            try:
+                return graphql(name, variables)
+            except ValueError:
+                return 502, {"message": "Bad gateway"}, {}
+
+        return answer
+
+    def test_a_refusal_inside_a_list_is_not_an_absence(self):  # G12
+        self.three()
+        self.fake.refused = {"octo/r1"}
+        result = self.collect(clean=False)
+        self.assertEqual({failure[1] for failure in result.failures}, {"repositories", "everything"})
+        self.assertIn("GitHub does not allow it: Sign on", result.failures[0][2])
+        self.assertEqual(self.rows("SELECT count(gone) FROM repositories"), [(0,)])
+        self.assertEqual(result.collected, 2)
+
+    def test_the_failures_of_this_computer_are_recorded(self):  # G8
+        self.fake.add("octo/tool")
+        self.replace(Store, "save_counts", mock.Mock(side_effect=sqlite3.OperationalError("database or disk is full")))
+        with self.assertRaises(sqlite3.OperationalError):
+            self.collect()
+        run = self.rows("SELECT collected, problem FROM runs")[0]
+        self.assertEqual(run, (0, "The program failed: database or disk is full."))
+
+    def test_an_answer_out_of_its_domain_is_a_failure(self):
+        self.fake.add("octo/tool", watchers="many")
+        self.fake.add("octo/other")
+        result = self.collect(clean=False)
+        self.assertEqual(result.collected, 1)
+        self.assertIn("unexpected answer", result.failures[0][2])
+        self.assertEqual(self.rows("SELECT count(*) FROM counts"), [(1,)])
+
+    def test_no_answer_at_all_is_not_an_absence(self):
+        self.three()
+        self.fake.failures = {"details": (404, "Not Found")}
+        self.assertEqual(len(self.collect(clean=False).failures), 3)
+        self.assertEqual(self.rows("SELECT count(gone) FROM repositories"), [(0,)])
+
     def test_everything_fails(self):
         self.three()
         self.fake.failures = {"details": (500, "Server error")}
@@ -232,6 +290,19 @@ class Traffic(Collections):
         found = [(row["name"], row["since"]) for row in store.sources(1, "referrer")]
         self.assertEqual(found, [("news.example", "2026-06-15"), ("search.example", "2026-06-17")])
 
+    def test_nobody_came_is_an_answer(self):  # G4
+        tool = self.fake.add("octo/tool", referrers=[{"referrer": "news.example", "count": 9, "uniques": 7}])
+        self.collect()
+        tool["referrers"] = []
+        for _ in range(2):
+            self.fake.advance(days=1)
+            self.collect()
+        store = open_history()
+        self.addCleanup(store.close)
+        self.assertEqual(store.sources(1, "referrer"), [])
+        self.assertEqual(store.sources_read(1, "referrer"), "2026-06-17")
+        self.assertEqual(self.rows("SELECT count(*) FROM sources WHERE kind = 'referrer'"), [(2,)])
+
 
 class Activity(Collections):
     """F6: nothing that happened is lost."""
@@ -280,14 +351,41 @@ class Activity(Collections):
     def test_reviews_and_remarks_on_the_code(self):
         remark = word("alice", self.fake.ago(hours=2))
         reviews = [
-            {**word("alice", self.fake.ago(hours=2), text=""), "state": "COMMENTED", "comments": {"nodes": [remark]}},
-            {**word("bob", self.fake.ago(hours=1), text="Fine"), "state": "APPROVED", "comments": {"nodes": []}},
+            review("alice", self.fake.ago(hours=2), remarks=[remark]),
+            review("bob", self.fake.ago(hours=1), "Fine"),
         ]
         pull = issue("octo", self.fake.ago(hours=3), title="Faster", reviews=reviews, association="OWNER")
         self.fake.add("octo/tool", pulls=[pull])
         self.collect()
         self.assertEqual(self.titles(), ["octo/tool comment Faster", "octo/tool review Faster"])
         self.assertEqual(self.rows("SELECT actor, title FROM attention"), [("bob", "reviewed “Faster”")])
+
+    def test_more_than_thirty_reviews_and_remarks(self):
+        remarks = [word("alice", self.fake.ago(hours=5)) for _ in range(75)]
+        reviews = [review("alice", self.fake.ago(hours=5), "Look", remarks)]
+        reviews += [review("bob", self.fake.ago(minutes=200 - n), "Fine") for n in range(70)]
+        self.fake.add("octo/tool", pulls=[issue("octo", self.fake.ago(days=1), reviews=reviews, association="OWNER")])
+        self.collect()
+        kinds = dict(self.rows("SELECT kind, count(*) FROM events GROUP BY kind"))
+        self.assertEqual(kinds, {"comment": 75, "review": 71})
+
+    def test_what_was_refused_is_asked_again(self):
+        first, second = (issue("alice", self.fake.ago(days=1), title=title) for title in ("One", "Two"))
+        self.fake.add("octo/tool", issues=[first, second])
+        answer = self.fake.graphql_issues_activity
+
+        def partial(errors, **variables):
+            data = answer(errors, **variables)
+            data["node"]["issues"]["nodes"][0] = None
+            errors.append({"type": "FORBIDDEN", "path": ["node", "issues", "nodes", 0], "message": "Sign on"})
+            return data
+
+        self.fake.graphql_issues_activity = partial
+        self.assertEqual([failure[1] for failure in self.collect(clean=False).failures], ["part of the issues"])
+        self.assertEqual(len(self.titles()), 1)
+        self.fake.graphql_issues_activity = answer
+        self.collect()
+        self.assertEqual(len(self.titles()), 2)
 
     def test_quiet_repositories_are_not_asked_again(self):
         self.fake.add("octo/tool", issues=[issue("alice", self.fake.ago(days=5))])
@@ -350,6 +448,35 @@ class Attention(Collections):
         self.collect()
         self.assertEqual(self.attention(), ["others/library review"])
 
+    def test_what_does_not_exist_any_more_does_not_wait(self):  # G11
+        ago = self.fake.ago
+        issues = [issue("alice", ago(days=2), title=title) for title in ("Stays", "Deleted", "Transferred")]
+        tool = self.fake.add("octo/tool", issues=issues, tests="FAILURE")
+        self.collect()
+        self.assertEqual(len(self.attention()), 4)
+        issues[2]["url"] = f"https://github.com/octo/other/issues/{issues[2]['number'] + 1000}"
+        del tool["issues"][1]
+        self.fake.advance(days=1)
+        self.fake.failures = {"presence": (502, "Bad gateway")}
+        self.collect(clean=False)
+        self.assertEqual(len(self.attention()), 4, "a refusal is not an absence")
+        self.fake.failures = {}
+        self.collect()
+        found = [row[0] for row in self.rows("SELECT title FROM attention WHERE kind = 'waiting'")]
+        self.assertEqual(found, ["opened “Stays”"])
+        tool["permission"] = "READ"
+        self.collect()
+        self.assertEqual(self.attention(), [], "nobody expects an answer from you any more")
+
+    def test_nothing_waits_in_a_repository_that_was_deleted(self):
+        self.fake.add("octo/tool", tests="FAILURE", issues=[issue("alice", self.fake.ago(days=2))])
+        self.fake.add("octo/other")
+        self.collect()
+        self.assertEqual(len(self.attention()), 2)
+        del self.fake.repositories["octo/tool"]
+        self.collect()
+        self.assertEqual(self.attention(), [])
+
     def test_failed_tests(self):
         tool = self.fake.add("octo/tool", tests="FAILURE", commit="abc")
         self.collect()
@@ -407,7 +534,7 @@ class Counters(Collections):
             [("forks", "2025-02-01", 2), ("issues", "2025-01-10", 1), ("issues closed", "2025-01-20", 1),
              ("stars", "2025-01-05", 2), ("stars", "2025-03-01", 1)],
         )  # fmt: skip
-        self.assertEqual(self.rows("SELECT past_until FROM repositories"), [("2026-06-15",)])
+        self.assertEqual(self.recovered(), dict.fromkeys(("forks", "issues", "pulls", "stars"), "2026-06-15"))
         self.fake.requests.clear()
         self.fake.advance(days=1)
         self.collect()
@@ -416,14 +543,69 @@ class Counters(Collections):
         self.collect()
         self.assertIn("forks", self.fake.requests, "days without collection were not recovered")
 
-    def test_a_past_that_was_half_read_is_read_again(self):
+    def recovered(self):
+        return dict(self.rows("SELECT kind, until FROM recovered"))
+
+    def test_a_past_that_was_not_read_is_asked_again_until_it_is(self):  # G7
         self.fake.add("octo/tool", stars={"2025-01-05": 2}, forks=["2025-02-01"])
         self.fake.failures = {"^forks$": (502, "Bad gateway")}
-        self.collect(clean=False)
-        self.assertEqual(self.rows("SELECT past_until FROM repositories"), [(None,)])
+        for _ in range(3):
+            self.assertEqual([failure[1] for failure in self.collect(clean=False).failures], ["past of the forks"])
+            self.fake.advance(days=1)
+        self.assertEqual(sorted(self.recovered()), ["issues", "pulls", "stars"], "one kind does not lose the others")
         self.fake.failures = {}
         self.collect()
-        self.assertEqual(self.rows("SELECT past_until FROM repositories"), [("2026-06-15",)])
+        self.assertEqual(sorted(self.recovered()), ["forks", "issues", "pulls", "stars"])
+
+    def test_the_days_without_collection_are_recovered_even_after_a_failure(self):  # G7
+        tool = self.fake.add("octo/tool", stars={"2025-01-05": 2})
+        self.collect()
+        self.fake.advance(days=14)
+        tool["stars"][self.fake.day(7)] = 3
+        self.fake.failures = {"stargazers/history": (502, "Bad gateway")}
+        self.collect(clean=False)
+        self.fake.failures = {}
+        self.fake.advance(days=1)
+        self.collect()
+        self.assertEqual(self.rows("SELECT number FROM past WHERE day = ?", self.fake.day(8)), [(3,)])
+
+    def test_after_an_absence_only_what_is_missing_is_read(self):
+        closed = issue("alice", "2025-01-02T00:00:00Z")
+        old = [issue("alice", "2025-01-03T00:00:00Z") for _ in range(250)]
+        tool = self.fake.add("octo/tool", issues=[closed, *old], forks=["2025-02-01"] * 250)
+        self.collect()
+        self.assertEqual((self.fake.requests.count("issues"), self.fake.requests.count("forks")), (3, 3))
+        self.fake.advance(days=10)
+        closed.update(closedAt=self.fake.ago(days=5), updatedAt=self.fake.ago(days=5))
+        tool["issues"].append(issue("bob", self.fake.ago(days=4)))
+        tool["forks"].append(self.fake.day(3))
+        self.fake.requests.clear()
+        self.collect()
+        self.assertEqual((self.fake.requests.count("issues"), self.fake.requests.count("forks")), (1, 1))
+        found = self.rows("SELECT kind, day, number FROM past WHERE day > '2026' ORDER BY kind")
+        self.assertEqual(
+            found,
+            [("forks", self.fake.day(3), 1), ("issues", self.fake.day(4), 1), ("issues closed", self.fake.day(5), 1)],
+        )
+
+    def test_a_past_that_is_too_long(self):  # G17
+        self.replace(past, "PAST_LIMIT", 5)
+        self.fake.add("octo/tool", forks=["2025-02-01"] * 6, stars={"2025-02-01": 6})
+        self.collect()
+        self.assertEqual(self.rows("SELECT kind, too_many FROM recovered WHERE until IS NULL"), [("forks", 6)])
+        self.replace(past, "PAST_LIMIT", 6)
+        self.collect()
+        self.assertEqual(self.recovered()["forks"], "2026-06-15")
+
+    def test_the_past_leaves_requests_to_the_others(self):
+        self.fake.add("octo/tool", forks=["2025-02-01"] * 300)
+        self.fake.left = past.RESERVE + 2
+        failures = self.collect(clean=False).failures
+        self.assertEqual([failure[1] for failure in failures], ["past of the forks"])
+        self.assertIn("It will be read later", failures[0][2])
+        self.assertEqual(self.rows("SELECT forks FROM counts"), [(300,)])
+        self.fake.left = past.RESERVE + 4
+        self.collect()
 
 
 class Repositories(Collections):
@@ -491,6 +673,22 @@ class Repositories(Collections):
         store.choose(store.find(name="octo/old"), True)
         self.assertEqual(self.followed(), ["guild/site", "octo/old", "octo/private"])
 
+    def test_added_by_any_of_its_addresses(self):
+        self.fake.add("others/lib.js", permission="READ")
+        addresses = (
+            "others/lib.js", " https://github.com/others/lib.js ", "github.com/others/lib.js/issues/3#top",
+            "http://www.github.com/others/lib.js?tab=readme-ov-file", "git@github.com:others/lib.js.git",
+            "https://github.com/others/lib.js/tree/main/src",
+        )  # fmt: skip
+        for address in addresses:
+            with self.subTest(address):
+                self.assertEqual(add_by_name(address), "others/lib.js")
+        for address in ("", "lib.js", "https://github.com/others", "https://gitlab.com/others/lib.js", "a/b/c"):
+            with self.subTest(address), self.assertRaisesRegex(github.Problem, "owner/name"):
+                add_by_name(address)
+        with self.assertRaises(github.NotFound):
+            add_by_name("others/nothing")
+
     def test_many_repositories(self):
         for number in range(23):
             self.fake.add(f"octo/r{number}")
@@ -519,7 +717,8 @@ class Concurrency(Collections):
         self.assertTrue(collect().busy)
         self.assertEqual(self.rows("SELECT count(*) FROM runs"), [(0,)], "reading must not wait")
         output, errors = first.communicate(timeout=30)
-        self.assertEqual((first.returncode, output.strip(), errors), (0, "Collected 3 of 3 repositories.", ""))
+        self.assertEqual((first.returncode, output.strip()), (0, "Collected 3 of 3 repositories."))
+        self.assertIn("as asked by GPM_GITHUB_API", errors)  # it is said where the token goes
         self.assertIsNone(running.progress())
 
     def test_killed_in_the_middle(self):
@@ -547,7 +746,7 @@ class Concurrency(Collections):
         store = open_history()
         self.addCleanup(store.close)
         start = time.monotonic()
-        store.mark("done", [{"url": "https://github.com/x", "at": "2026"}])
+        store.mark("done", [{"url": "https://github.com/x", "at": "2026-06-15T00:00:00Z"}])
         self.assertLess(time.monotonic() - start, 0.2)
         process.communicate(timeout=30)
         self.assertEqual(process.returncode, 0)

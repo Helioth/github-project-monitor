@@ -3,9 +3,9 @@
 from . import exchange, figures, launch, schedule, signin, words
 from .actions import home_relative
 from .appearance import THEMES
-from .choices import RepositoryChoice, SignInBox
-from .collect import add_by_name
+from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
 from .gtk import Gtk
+from .store import open_history
 from .widgets import box, button, clear, in_background, label, say, scrolled
 
 KINDS = {
@@ -23,25 +23,39 @@ MOST_COLUMNS = 4
 
 
 class Preferences(Gtk.Dialog):
-    def __init__(self, main):
+    """Without a history, since it cannot be opened, only what does not need it is shown."""
+
+    def __init__(self, main, page=""):
         super().__init__(title="Preferences", transient_for=main)
         self.main, self.settings, self.store = main, main.settings, main.store
         self.set_default_size(700, 560)
         self.set_border_width(8)
         self.add_button("Close", Gtk.ResponseType.CLOSE)
-        self.connect("response", lambda *_: self.destroy())
+        self.working = False  # an export or an import must not be interrupted
+        self.connect("response", lambda *_: self.working or self.destroy())
+        self.connect("delete-event", lambda *_: self.working)
         self.book = Gtk.Notebook()
-        for title, make in (
-            ("Repositories", self._repositories), ("Local clones", self._clones), ("Collection", self._collection),
-            ("Notifications", self._notifications), ("Appearance", self._appearance), ("Tools", self._tools),
-            ("Data", self._data),
-        ):  # fmt: skip
-            page = box(vertical=True, spacing=8, margin=14)
-            make(page)
-            self.book.append_page(scrolled(page), Gtk.Label(label=title))
+        pages = {
+            "Account": self._account, "Repositories": self._repositories, "Local clones": self._clones,
+            "Collection": self._collection, "Notifications": self._notifications, "Appearance": self._appearance,
+            "Tools": self._tools, "Data": self._data,
+        }  # fmt: skip
+        if not self.store:
+            pages = {name: pages[name] for name in ("Collection", "Notifications", "Appearance", "Tools")}
+        for title, make in pages.items():
+            content = box(vertical=True, spacing=8, margin=14)
+            make(content)
+            whole = title == "Repositories"  # its list has its own bar
+            self.book.append_page(content if whole else scrolled(content), Gtk.Label(label=title))
         self.get_content_area().pack_start(self.book, True, True, 0)
         self.get_content_area().set_spacing(8)
         self.show_all()
+        self.show_page(page)
+
+    def show_page(self, title):
+        for number, child in enumerate(self.book.get_children()):
+            if self.book.get_tab_label_text(child) == title:
+                self.book.set_current_page(number)
 
     # ------------------------------------------------------------------------ pieces
 
@@ -72,15 +86,15 @@ class Preferences(Gtk.Dialog):
     def _setting(self, page, key, text):
         return self._check(page, text, self.settings[key], lambda active: self._change(key, active))
 
-    # ------------------------------------------------------------------------ repositories
+    # ------------------------------------------------------------------------ account and repositories
 
-    def _repositories(self, page):
+    def _account(self, page):
         self._title(page, "Sign-in")
         page.pack_start(SignInBox(self.settings, self._account_found), False, False, 0)
         self.forget_token = button("Remove the token from the keyring", clicked=self._forget_token, no_show_all=True)
         page.pack_start(box(self.forget_token), False, False, 0)
-        self._title(page, "Followed without asking, including the new ones")
-        self.accounts = box(vertical=True)
+        self._title(page, "Follow automatically, new repositories included")
+        self.accounts = AccountChoice(self.settings, self._follow_account)
         page.pack_start(self.accounts, False, False, 0)
         for key, text in (
             ("private", "Private repositories too"),
@@ -88,37 +102,32 @@ class Preferences(Gtk.Dialog):
             ("archived", "Archived repositories too"),
         ):
             self._setting(page, key, text).connect("toggled", lambda *_: self.choice.fill())
+        page.pack_start(label("You can choose them one by one under Repositories.", dim=True), False, False, 0)
+
+    def _repositories(self, page):
+        self._title(page, "Add a repository of someone else")
+        text = "Its stars, forks, issues and releases are followed. GitHub shows its traffic to its maintainers only."
+        page.pack_start(label(text, dim=True, wrap=True), False, False, 0)
+        page.pack_start(OtherRepository(self._other_added), False, False, 0)
         self._title(page, "Followed repositories")
         self.choice = RepositoryChoice(self.store, self.settings, lambda: self.main.settings_changed("repositories"))
         page.pack_start(self.choice, True, True, 0)
-        self.other = Gtk.Entry(placeholder_text="owner/name", hexpand=True)
-        self.other.connect("activate", lambda *_: self._add_other())
-        self.add_other = button("Add", clicked=self._add_other)
-        line = box(self.other, self.add_other)
-        page.pack_start(
-            label("A repository of someone else: stars, forks, issues and releases, not its traffic.", wrap=True),
-            False,
-            False,
-            0,
-        )
-        page.pack_start(line, False, False, 0)
 
     def _account_found(self, account):
-        clear(self.accounts)
-        for login in filter(None, [account.login, *account.organisations]):
-            active = self.settings["accounts"].get(login, login == account.login)
-            text = f"The repositories of {login}"
-            self._check(self.accounts, text, active, lambda active, login=login: self._follow_account(login, active))
-        self.accounts.show_all()
+        self.accounts.show_account(account)
         self.forget_token.set_visible("keyring" in account.origin)
         self.choice.fill(account.login)
 
-    def _follow_account(self, login, active):
-        self.settings["accounts"][login] = active
+    def _follow_account(self, _login, followed):
         self.main.settings_changed("accounts")
         self.choice.fill()
-        if active:  # its repositories may never have been listed
+        if followed:  # its repositories may never have been listed
             self.main.collect()
+
+    def _other_added(self):
+        self.choice.fill()
+        self.main.settings_changed("repositories")
+        self.main.collect()
 
     def _forget_token(self):
         try:
@@ -126,22 +135,6 @@ class Preferences(Gtk.Dialog):
         except signin.NoKeyring as reason:
             say(self, "The token could not be removed", str(reason))
         self.forget_token.hide()
-
-    def _add_other(self):
-        name = self.other.get_text()
-        self.add_other.set_sensitive(False)
-
-        def added(result):
-            self.add_other.set_sensitive(True)
-            if isinstance(result, Exception):
-                say(self, "The repository could not be added", str(result))
-                return
-            self.other.set_text("")
-            self.choice.fill()
-            self.main.settings_changed("repositories")
-            self.main.collect()
-
-        in_background(self, lambda: add_by_name(name), added)
 
     # ------------------------------------------------------------------------ local clones
 
@@ -216,12 +209,15 @@ class Preferences(Gtk.Dialog):
         for hour in range(24):
             self.time.append(f"{hour:02}:00", f"{hour:02}:00")
         self.mechanism = label(dim=True, wrap=True)
+        self.take = button("Use this copy", clicked=self._take_daily, no_show_all=True)
         self._line(page, "Collect every day, even when the window is closed", self.daily)
         self._line(page, "Time", self.time)
         page.pack_start(self.mechanism, False, False, 0)
+        page.pack_start(box(self.take), False, False, 0)
         page.pack_start(Gtk.Separator(margin_top=6), False, False, 0)
         page.pack_start(label(self._collection_state(), wrap=True, selectable=True, can_focus=False), False, False, 0)
-        page.pack_start(box(button("Collect now", clicked=self.main.collect)), False, False, 0)
+        collect = button("Collect now", clicked=self.main.collect, sensitive=bool(self.store))
+        page.pack_start(box(collect), False, False, 0)
         self.daily.set_sensitive(False)
         self.time.set_sensitive(False)
         self.reading = True
@@ -230,6 +226,8 @@ class Preferences(Gtk.Dialog):
         in_background(self, schedule.state, self._schedule_read)
 
     def _collection_state(self):
+        if not self.store:
+            return "The history cannot be opened: nothing can be collected."
         last, run = self.store.last_success(), self.store.last_run()
         lines = [f"Last collection: {words.moment(last)}." if last else "Nothing was collected yet."]
         if run and run["problem"]:
@@ -245,11 +243,16 @@ class Preferences(Gtk.Dialog):
                 self.time.append(time, time)
             self.time.set_active_id(time)
             self.daily.set_active(bool(state.time))
-            self.daily.set_sensitive(bool(state.mechanism))
-            self.time.set_sensitive(bool(state.time))
+            self.daily.set_sensitive(bool(state.mechanism) and not state.foreign)
+            self.time.set_sensitive(bool(state.time) and not state.foreign)
             text = MECHANISMS[state.mechanism]
             if state.time:
                 text += f"\nNext one: {words.day(state.next())}, {state.next():%H:%M}."
+            if state.broken:
+                text = f"It does not work: its program is not there any more ({state.program or 'unknown'})."
+            elif state.foreign:
+                text += f"\nIt is that of another copy of the program: {home_relative(state.program)}"
+            self.take.set_visible(state.broken or state.foreign)
             self.mechanism.set_text(text)
         else:
             self.mechanism.set_text(str(state))
@@ -259,12 +262,15 @@ class Preferences(Gtk.Dialog):
         if self.reading:
             return
         active, time = self.daily.get_active(), self.time.get_active_id()
+        self._change_daily(lambda: schedule.enable(time) if active else schedule.disable())
 
+    def _take_daily(self):
+        """That of a copy that is not there any more, or that you do not want to use."""
+        self._change_daily(lambda: schedule.renew(replace=True))
+
+    def _change_daily(self, change):
         def work():
-            if active:
-                schedule.enable(time)
-            else:
-                schedule.disable()
+            change()
             return schedule.state()
 
         def done(state):
@@ -377,6 +383,8 @@ class Preferences(Gtk.Dialog):
             button("Import…", clicked=self._import),
             "Adds an export, or the database of another computer or of version 2.0. Nothing is counted twice.",
         )
+        self.progress = label(dim=True)
+        page.pack_start(self.progress, False, False, 0)
         self._title(page, "Forget a repository")
         self.forgotten = Gtk.ComboBoxText(hexpand=True)
         self.forget = button("Forget…", clicked=self._forget)
@@ -404,12 +412,38 @@ class Preferences(Gtk.Dialog):
         chooser.set_do_overwrite_confirmation(True)
         if chooser.run() != Gtk.ResponseType.ACCEPT:
             return
-        try:
-            exchange.export(self.store, chooser.get_filename())
-        except OSError as error:
-            say(self, "The history was not exported", str(error))
-        else:
-            say(self, "The history was exported", home_relative(chooser.get_filename()))
+        path = chooser.get_filename()
+
+        def written(problem):
+            if problem:
+                say(self, "The history was not exported", words.reason(problem))
+            else:
+                say(self, "The history was exported", home_relative(path))
+
+        self._with_history("Writing the file…", lambda store: exchange.export(store, path), written)
+
+    def _with_history(self, text, action, done):
+        """Runs ``action(store)`` without blocking the window, then ``done(result)``: an exception is a result too."""
+        self._set_working(text)
+
+        def work():
+            store = open_history()  # each thread has its own connection
+            try:
+                return action(store)
+            finally:
+                store.close()
+
+        def finished(result):
+            self._set_working("")
+            done(result)
+
+        in_background(self, work, finished)
+
+    def _set_working(self, text):
+        self.working = bool(text)
+        self.progress.set_text(text)
+        self.book.set_sensitive(not text)
+        self.set_response_sensitive(Gtk.ResponseType.CLOSE, not text)
 
     def _import(self):
         chooser = Gtk.FileChooserNative.new("Import a history", self, Gtk.FileChooserAction.OPEN, "Open", "Cancel")
@@ -418,18 +452,25 @@ class Preferences(Gtk.Dialog):
 
     def import_file(self, path):
         """Says what the file would add, then adds it if you agree."""
-        try:
-            found = exchange.preview(self.store, path)
-            if not found.days:
+
+        def read(found):
+            if isinstance(found, Exception):
+                say(self, "The file was not imported", words.reason(found))
+            elif not found:
                 say(self, "Nothing to import", str(found))
             elif self._agree(str(found), "A copy of your history is made before.", "Import"):
-                _, copy = exchange.merge(self.store, path)
-                self.main.reload()
-                self.choice.fill()
-                self._show_data()
-                say(self, "The history was imported", f"The copy made before is {home_relative(copy)}")
-        except (exchange.Unusable, OSError) as error:
-            say(self, "The file was not imported", str(error))
+                self._with_history("Importing…", lambda store: exchange.merge(store, path), merged)
+
+        def merged(result):
+            if isinstance(result, Exception):
+                say(self, "The file was not imported", words.reason(result))
+                return
+            self.main.reload()
+            self.choice.fill()
+            self._show_data()
+            say(self, "The history was imported", f"The copy made before is {home_relative(result[1])}")
+
+        self._with_history("Reading the file…", lambda store: exchange.preview(store, path), read)
 
     def _forget(self):
         name, number = self.forgotten.get_active_text(), int(self.forgotten.get_active_id())

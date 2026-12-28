@@ -1,11 +1,13 @@
 """The command line: collection without a window, for a timer or a script."""
 
 import argparse
+import os
 import sqlite3
 import sys
 
-from . import NAME, VERSION, config, exchange, notify, schedule
+from . import NAME, VERSION, config, exchange, notify, schedule, words
 from .collect import collect
+from .github import elsewhere
 from .store import TooRecent, open_history
 
 
@@ -18,7 +20,10 @@ def main(arguments=None):
     action.add_argument("--export", metavar="FILE", help="write the whole history to a .zip file")
     action.add_argument("--import", metavar="FILE", dest="source", help="add the history of a file to this one")
     action.add_argument("--daily", metavar="HH:MM", help="collect every day at this time; “off” stops it")
-    action.add_argument("--renew-daily", action="store_true", help=argparse.SUPPRESS)  # for install.sh
+    # For install.sh: they tell the folder of another copy, whose daily collection was left as it is
+    action.add_argument("--renew-daily", action="store_true", help=argparse.SUPPRESS)
+    action.add_argument("--remove-daily", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--replace", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--no-notification", action="store_true", help="with --once: no desktop notification")
     options = parser.parse_args(arguments)
     try:
@@ -32,12 +37,14 @@ def main(arguments=None):
             return _with_history(lambda store: str(exchange.merge(store, options.source)[0]))
         if options.daily:
             return _daily(options.daily)
-        if options.renew_daily:
-            schedule.renew()
+        if options.renew_daily or options.remove_daily:
+            found = schedule.renew(options.replace) if options.renew_daily else schedule.remove()
+            if found.foreign and not options.replace:
+                print(os.path.dirname(found.program))
             return 0
         return _once(notifying=not options.no_notification)
     except (exchange.Unusable, schedule.Impossible, TooRecent, sqlite3.Error, OSError) as error:
-        print(error, file=sys.stderr)
+        print(words.reason(error), file=sys.stderr)
         return 1
 
 
@@ -62,6 +69,8 @@ def _daily(time):
 
 def _once(notifying):
     settings = config.load()
+    if elsewhere():
+        print(elsewhere(), file=sys.stderr)
     result = collect(settings)
     if result.busy:
         print("Another collection is already running.")
@@ -101,15 +110,17 @@ def _status():
             " sum(views) AS views, sum(clones) AS clones"
             " FROM traffic JOIN repositories ON id = repository GROUP BY repository ORDER BY name"
         ):
-            print(
-                f"{row['name']}: {row['days']} days from {row['first']} to {row['last']}, "
-                f"{row['views'] or 0:,} views, {row['clones'] or 0:,} clones"
-            )
-        print(f"Last collection: {success or 'never'} (UTC)")
+            views, clones = words.plural(row["views"], "view"), words.plural(row["clones"], "clone")
+            print(f"{row['name']}: {row['days']} days from {row['first']} to {row['last']}, {views}, {clones}")
+        print(f"Last collection: {f'{success} (UTC)' if success else 'never'}")
         if run and run["problem"]:
             print(f"The last one stopped: {run['problem']}")
-        time = schedule.state().time
-        print(f"Daily collection: {'every day at ' + time if time else 'off'}")
+        daily = schedule.state()
+        print(f"Daily collection: {f'every day at {daily.time}' if daily.time else 'off'}")
+        if daily.broken:
+            print(f"It does not work: its program is not there any more ({daily.program or 'unknown'}).")
+        elif daily.foreign:
+            print(f"It is that of another copy of the program: {daily.program}")
     finally:
         store.close()
     return 0

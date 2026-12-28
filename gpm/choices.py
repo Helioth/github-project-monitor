@@ -1,9 +1,10 @@
 """Sign-in and choice of the repositories, for the first-run page and for the preferences."""
 
-from . import config, launch, signin
-from .collect import look_at_account
+from . import config, launch, signin, words
+from .collect import add_by_name, look_at_account
+from .github import elsewhere
 from .gtk import Gdk, Gtk, Pango
-from .widgets import box, button, in_background, label, say, trying
+from .widgets import box, button, clear, in_background, label, say, trying
 
 COMMAND = "gh auth login"
 NEW_TOKEN = "https://github.com/settings/tokens/new?scopes=repo,read:org&description=GitHub%20Project%20Monitor"
@@ -74,10 +75,10 @@ class SignInBox(Gtk.Box):
         self.spinner.hide()
         self.again.set_sensitive(True)
         if isinstance(account, Exception):
-            self.state.set_text(f"The history cannot be opened: {account}")
+            self.state.set_text(f"The history cannot be opened. {words.reason(account)}")
             return
         signed_in = f"Signed in as {account.login}, with {account.origin}." if account.login else ""
-        self.state.set_text("\n".join(filter(None, [signed_in, account.missing, account.problem])))
+        self.state.set_text("\n".join(filter(None, [signed_in, account.missing, account.problem, elsewhere()])))
         self.ways.set_visible(not account.login)
         self.again.set_label("Check again")
         self.found(account)
@@ -100,6 +101,55 @@ class SignInBox(Gtk.Box):
             say(self.get_toplevel(), "The token could not be kept", str(reason))
             return
         self.look()
+
+
+class AccountChoice(Gtk.Box):
+    """A tick for you and for each of your organisations. ``changed(login, followed)`` is called after a click."""
+
+    def __init__(self, settings, changed):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.settings, self.changed = settings, changed
+
+    def show_account(self, account):
+        clear(self)
+        for login in filter(None, [account.login, *account.organisations]):
+            active = self.settings["accounts"].get(login, login == account.login)
+            check = Gtk.CheckButton(label=f"The repositories of {login}", active=active)
+            check.connect("toggled", self._toggled, login)
+            self.add(check)
+        self.show_all()
+
+    def _toggled(self, check, login):
+        self.settings["accounts"][login] = check.get_active()
+        self.changed(login, check.get_active())
+
+
+class OtherRepository(Gtk.Box):
+    """Adds a repository of anyone. ``added()`` is called once it is followed."""
+
+    def __init__(self, added):
+        super().__init__(spacing=6)
+        self.added = added
+        self.entry = Gtk.Entry(placeholder_text="owner/name, or the address of its page", hexpand=True)
+        self.entry.get_accessible().set_name("Another repository")
+        self.entry.connect("activate", lambda *_: self.add_it())
+        self.button = button("Add", clicked=self.add_it)
+        self.pack_start(self.entry, True, True, 0)
+        self.pack_start(self.button, False, False, 0)
+
+    def add_it(self):
+        name = self.entry.get_text()
+        self.button.set_sensitive(False)
+
+        def done(result):
+            self.button.set_sensitive(True)
+            if isinstance(result, Exception):
+                say(self.get_toplevel(), "The repository could not be added", str(result))
+                return
+            self.entry.set_text("")
+            self.added()
+
+        in_background(self, lambda: add_by_name(name), done)
 
 
 class RepositoryChoice(Gtk.ScrolledWindow):

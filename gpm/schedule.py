@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import NAME, config
 
+PROGRAM = "collector.py"
 UNIT = "github-project-monitor"  # the same name as in version 2.0, whose timer is thus replaced
 MARK = f"# {UNIT}"
 DEFAULT_TIME = "09:00"
@@ -26,6 +27,17 @@ class Impossible(Exception):
 class State:
     mechanism: str  # what this computer offers: SYSTEMD, CRON or NOTHING
     time: str  # HH:MM, or empty if there is no daily collection
+    program: str = ""  # the file that it starts, which may be that of another copy of the program
+
+    @property
+    def broken(self):
+        """The copy of the program that it starts was moved or deleted."""
+        return bool(self.time) and not os.path.exists(self.program)
+
+    @property
+    def foreign(self):
+        """It is the daily collection of another copy, which works."""
+        return bool(self.time) and not self.broken and not config.is_ours(self.program)
 
     def next(self, now=None):
         """The next daily collection, in local time."""
@@ -71,17 +83,27 @@ def state():
     if kind == SYSTEMD and _run("systemctl", "--user", "is-enabled", f"{UNIT}.timer").returncode == 0:
         timer = _run("systemctl", "--user", "cat", f"{UNIT}.timer").stdout
         found = re.search(r"^OnCalendar=.*?(\d\d:\d\d)", timer, re.M)
-        return State(kind, found[1] if found else DEFAULT_TIME)
+        command = re.search(r"^ExecStart=(.*)$", _read(_units() / f"{UNIT}.service"), re.M)
+        command = command[1].replace("%%", "%").replace("$$", "$") if command else ""
+        return State(kind, found[1] if found else DEFAULT_TIME, config.program_in(command, PROGRAM))
     if kind == CRON:
         for line in _crontab():
-            found = re.match(rf"(\d+) (\d+) \* \* \* .*{MARK}$", line)
+            found = re.match(rf"(\d+) (\d+) \* \* \* (.*) {MARK}$", line)
             if found:
-                return State(kind, f"{int(found[2]):02}:{int(found[1]):02}")
+                program = config.program_in(found[3].replace("\\%", "%"), PROGRAM)
+                return State(kind, f"{int(found[2]):02}:{int(found[1]):02}", program)
     return State(kind, "")
 
 
+def _read(path):
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def _command():
-    return [sys.executable, str(config.PROGRAM / "collector.py"), "--once"]
+    return [sys.executable, str(config.PROGRAM / PROGRAM), "--once"]
 
 
 def enable(time=DEFAULT_TIME):
@@ -109,11 +131,24 @@ def disable():
         _write_crontab([])
 
 
-def renew():
-    """After the program moved: the daily collection, if there is one, follows it."""
-    time = state().time
-    if time:
-        enable(time)
+def renew(replace=False, time=""):
+    """Writes the daily collection again if it is that of this copy, or of one that is not there any more.
+
+    With a time, begins it if there is none. That of another copy is only changed with ``replace``.
+    Returns the State that was found.
+    """
+    found = state()
+    if (found.time or time) and (replace or not found.foreign):
+        enable(found.time or time)
+    return found
+
+
+def remove():
+    """Stops the daily collection, unless it is that of another copy. Returns the State that was found."""
+    found = state()
+    if not found.foreign:
+        disable()
+    return found
 
 
 def _enable_systemd(time):
