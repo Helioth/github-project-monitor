@@ -4,7 +4,8 @@
 
 Once a day, `collector.py --once` asks GitHub about each repository that you follow, then writes the answers in the history. The window starts the same program when you press ⟳ (F5), and by itself when the figures are older than 20 hours; after a failure, it waits for an hour before it tries again. Two collections never run at the same time.
 
-- **Only an answer writes data.** When GitHub refuses or does not answer, the last known figures stay, the reason is kept, and the window says how many repositories are incomplete. The next collection asks again.
+- **Only an answer writes data.** When GitHub refuses or does not answer, the last known figures stay, the reason is kept, and the window says how many repositories are incomplete: click it for the reasons. The next collection asks again.
+- **A right that is missing is never a normal state.** If GitHub does not let your sign-in read something in a repository that you maintain, this repository is incomplete too, every day, and the reason says what to do. If its traffic was known before, a message on top of the window also says that it is refused now, because the days that nobody reads within two weeks are lost. Once the right is given, the days that GitHub still has come back. The traffic of other people's repositories is another matter: GitHub shows it to their maintainers only, and nothing is incomplete there.
 - **A better answer completes a former one, never the opposite.** GitHub publishes the traffic of a day little by little: the highest number read for a day is kept.
 - An interruption, even a power cut, leaves the repositories already read complete, and the others as they were.
 - If GitHub asks to slow down, the collection stops and tells when it can go on. If this computer is the reason, a full disk for example, the window says it too.
@@ -62,7 +63,7 @@ After the daily collection, a notification tells what is new. If the computer wa
 
 - **Export** (Preferences › Data) writes one archive: the database, and CSV tables that any spreadsheet opens. An unknown number is an empty cell.
 - **Import** adds an export of another computer, or the database of version 2.0. It first says what it would add, then makes a copy of your history. For each day the best known figures are kept, so nothing is counted twice, whatever the order and the number of imports. An export that is damaged, or that holds an impossible value, is refused as a whole, and your history does not change. Of a database of version 2.0, what cannot be used is left out, and the window says it before anything is added.
-- A repository that was renamed or transferred keeps its history. If GitHub does not find a repository any more, its history is kept and it is shown crossed out.
+- A repository that was renamed or transferred keeps its history. If GitHub does not find a repository any more, its history is kept and it is shown crossed out. For a private repository, it may be that your sign-in does not see it any more: GitHub gives the same answer.
 - **A copy is made once a day**, after a collection, and it is read again before it is kept. There are two or three of them: the last one, one that is between one and two weeks old, and the one that will take its place.
 - If the history is damaged or missing, whoever finds it, the window or the daily collection, puts the last good copy in its place, and the window says so. The damaged file is renamed, never deleted: Preferences › Data tells where it is. The next collection reads again what is missing since the copy: the traffic of the last 14 days, the stars, forks, issues, pull requests, releases and messages. The downloads, the watchers and the referring sites of the days between are lost, and what you did since the copy, such as **Done** or the choice of a repository, may have to be done again.
 - Without any good copy, a new history is started, and the window says that too. Settings that are damaged are renamed as well.
@@ -86,6 +87,7 @@ The folders of the XDG variables are used if they are set. To remove everything,
 
 - **“You are not signed in”**: run `gh auth status`, then `gh auth login`.
 - **“cannot be read with this sign-in”**: run `gh auth refresh --scopes repo,read:org`.
+- **“GitHub does not allow it”**: your sign-in lacks a right, or an organisation refuses it. The reason names the right to give to a fine-grained token, and [the security policy](../SECURITY.md) lists them all. For a classic token, run the command above. Then **Check again**, in Preferences › Account, tries the traffic of one repository, one that was refused if there is any.
 - **“The daily collection does not work”**: its program was moved or deleted. Press **Repair it**, and the copy of the program that you are using takes over, at the same time of the day.
 - **The program was moved, or there are two copies of it**: run `install.sh` in the one that you want to use. If the other one is still there, it asks first; `--replace` answers yes.
 - **“The history was made by a later version”**: Menu › About updates the program. The history is not changed.
