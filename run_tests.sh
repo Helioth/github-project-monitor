@@ -8,6 +8,7 @@ memory=/dev/shm # where the files of the tests cost less than on the disk
 [[ -w $memory ]] || memory="${TMPDIR:-/tmp}"
 logs="$(mktemp -d -p "$memory")"
 export TMPDIR="$logs" PYTHONPYCACHEPREFIX="$logs/bytecode" PYTHONWARNINGS=error::DeprecationWarning NO_AT_BRIDGE=1
+export MESA_SHADER_CACHE_DISABLE=true # written by the invisible screen while the folder is removed at the end
 trap 'rm -rf "$logs"' EXIT
 # Each test has a home of its own (helpers.py). This one is for a test that would forget it: without it, the
 # daily collection of the person who runs the tests could be changed.
