@@ -1,5 +1,7 @@
 """The page of the first start: sign in, choose the repositories, collect every day."""
 
+import os
+
 from . import NAME, schedule
 from .actions import home_relative
 from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
@@ -68,7 +70,8 @@ class FirstRun(Gtk.Box):
         if isinstance(state, schedule.State) and state.mechanism:
             text = f"With {state.mechanism}, at {state.time or schedule.DEFAULT_TIME}."
             if state.foreign:
-                text += f" Another copy of the program already does it: {home_relative(state.program)}"
+                folder = home_relative(os.path.dirname(state.program))
+                text += f" Another copy of the program already does it, in {folder}."
             self.daily_note.set_text(f"{text} You can change it in the preferences.")
         else:
             self.daily.set_active(False)

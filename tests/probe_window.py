@@ -121,7 +121,8 @@ class FirstStart(Windows):
         window = self.open()
         page = window.stack.get_visible_child()
         wait(page.start.get_sensitive)
-        wait(lambda: "at 06:40. Another copy of the program already does it" in page.daily_note.get_text())
+        already = "at 06:40. Another copy of the program already does it, in ~/other. You can change it"
+        wait(lambda: already in page.daily_note.get_text())
         page.start.clicked()
         wait(lambda: not window.following)
         found = schedule.state()

@@ -142,6 +142,8 @@ class Damaged(sqlite3.DatabaseError):
 
 def is_damaged(error):
     """Whether the file itself is unreadable, and not only busy or out of reach."""
+    if type(error) is sqlite3.OperationalError:  # what a copy says of an unreadable file, with Python 3.9
+        return str(error).endswith(("malformed", "is not a database"))
     return type(error) in (sqlite3.DatabaseError, Damaged)
 
 

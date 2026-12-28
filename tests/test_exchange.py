@@ -350,6 +350,14 @@ class Domains(unittest.TestCase):
                     old.execute(f"INSERT INTO traffic(repository, {column}) VALUES(1, ?)", (value,))
             old.execute("INSERT INTO traffic(repository, day, views_read) VALUES(1, '2026-02-28', ?)", (READ,))
 
+    def test_damage_is_recognised_whatever_the_version_of_python(self):
+        for text, damaged in (
+            ("database disk image is malformed", True), ("file is not a database", True),
+            ("database is locked", False), ("database or disk is full", False),
+        ):  # fmt: skip
+            with self.subTest(text):
+                self.assertEqual(store.is_damaged(sqlite3.OperationalError(text)), damaged)
+
 
 class Files(Histories):
     def test_empty_file(self):  # F3: what version 2.0 left after a click
