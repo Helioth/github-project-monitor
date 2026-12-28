@@ -1,4 +1,4 @@
-"""The real program updates itself from its menu and starts again. Needs a display and a bus: see run_tests.sh.
+"""The real program updates itself from its menu and starts again. Needs a display: see run_tests.sh.
 
 The program is a copy that follows a repository on the disk. The version that it installs only writes
 its number in a file: this proves that it was started.
@@ -10,13 +10,12 @@ import sys
 import unittest
 
 import invented
-from helpers import TestCase
+from helpers import BUS, TestCase
 from published import Published
 
 from gpm import config
 from gpm.opening import open_history
 
-BUS = os.environ["DBUS_SESSION_BUS_ADDRESS"]
 # Runs inside the copy, in place of the user. Each “yield” waits for its condition
 USER = """
 import os, runpy, sys, time
@@ -70,7 +69,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
 class Update(TestCase):
     def test_from_the_menu(self):
-        os.environ["DBUS_SESSION_BUS_ADDRESS"] = BUS
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = BUS or os.environ["DBUS_SESSION_BUS_ADDRESS"]
         github, marker = Published(self.folder), self.folder / "started"
         launcher = f"from gpm import VERSION\nopen({str(marker)!r}, 'w').write(VERSION)\n"
         (github.source / "github_project_monitor.py").write_text(launcher)

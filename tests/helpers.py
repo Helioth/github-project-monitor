@@ -15,6 +15,9 @@ sys.path.insert(0, str(ROOT))
 from gpm import config  # noqa: E402
 
 SECRETS = "GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR"
+# That of run_tests.sh. A file that is run alone has none: it would be the one of a real desktop, with its keyring
+BUS = os.environ["DBUS_SESSION_BUS_ADDRESS"] if "BUS_OF_THE_TESTS" in os.environ else ""
+os.environ["DBUS_SESSION_BUS_ADDRESS"] = BUS or "disabled:"
 
 
 def private_home(folder):

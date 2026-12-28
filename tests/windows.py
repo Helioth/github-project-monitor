@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import cairo
 import invented
 from fake_github import FakeGitHub
-from helpers import ROOT, TestCase
+from helpers import BUS, ROOT, TestCase
 
 from gpm import actions, config, github, widgets
 from gpm import window as module
@@ -19,7 +19,6 @@ from gpm.gtk import Gdk, Gio, GLib, Gtk
 from gpm.opening import open_history
 from gpm.store import stamp, utc_now
 
-BUS = os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")  # optional: without it, the desktop cannot be followed
 APPLICATION = module.Application()
 APPLICATION.register(None)
 PICTURES = os.environ.get("PICTURES")
@@ -97,7 +96,7 @@ def dialogs():
     return [w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.Dialog) and w.get_visible()]
 
 
-DESKTOP = Desktop() if BUS else None
+DESKTOP = Desktop() if BUS else None  # without a bus, the desktop cannot be followed
 
 
 def setUpModule():
