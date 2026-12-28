@@ -2,8 +2,10 @@
 
 import os
 import sys
+import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import cairo
 import invented
@@ -111,6 +113,10 @@ class Windows(TestCase):
         super().setUp()
         os.environ["DBUS_SESSION_BUS_ADDRESS"] = BUS or os.environ["DBUS_SESSION_BUS_ADDRESS"]
         self.replace(config, "PROGRAM", ROOT)
+        # What a window still asks when it is closed would write in the folder of the test while this one is removed
+        self.threads = []
+        self.addCleanup(lambda: [thread.join(20) for thread in self.threads])
+        self.replace(widgets, "threading", SimpleNamespace(Thread=self.thread))
         self.fake = FakeGitHub(now=stamp(utc_now()))
         self.addCleanup(self.fake.close)
         os.environ["GPM_GITHUB_API"] = self.fake.address
@@ -123,6 +129,10 @@ class Windows(TestCase):
             self.replace(owner, "open_page", lambda _widget, address: self.opened.append(address))
         self.settings = config.load()
         self.settings.update(ready=True, remind_daily=False)
+
+    def thread(self, **given):
+        self.threads.append(threading.Thread(**given))
+        return self.threads[-1]
 
     def history(self, *arguments, **options):
         store = open_history()
