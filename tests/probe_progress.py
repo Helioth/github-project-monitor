@@ -6,13 +6,14 @@ import sys
 import time
 from unittest import mock
 
+import cairo
 import gi
 import invented
 from fake_github import issue
 from helpers import ROOT
 from windows import Windows, dialogs, find_button, settle, setUpModule, wait  # noqa: F401
 
-from gpm import clones, exchange, running, update
+from gpm import clones, exchange, running, scale, update
 from gpm import window as module
 from gpm.gtk import Gtk
 from gpm.opening import open_history
@@ -62,6 +63,16 @@ class Collecting(Windows):
         wait(ended, 40)
         self.assertEqual(window.following, bool(text))
         return found
+
+    def drawn(self, bar):
+        """The colours of its two ends."""
+        settle()
+        width, height = bar.get_allocated_width(), bar.get_allocated_height()
+        surface = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
+        bar.draw(cairo.Context(surface))
+        surface.flush()
+        points = [height // 2 * surface.get_stride() + 4 * x for x in (2, width - 3)]
+        return [[part / 255 for part in reversed(bytes(surface.get_data()[n : n + 3]))] for n in points]
 
     def check(self, found):
         """It pulses first, then only grows, to its end."""
@@ -129,6 +140,7 @@ class Bar(Collecting):
                 self.assertTrue(window.progress.bar.get_visible() and not window.refresh.get_sensitive())
                 found = self.follow(window, "small-forge/traffic/clones", "3 of 4")
                 self.assertEqual(places(), before)
+                self.assertGreaterEqual(scale.contrast(*self.drawn(window.progress.bar)), scale.CONTRAST)
                 self.picture(window, f"progress-{theme}-{size[0]}")
                 self.assertTrue(line.is_focus(), "the keyboard stays where it was")
                 found += self.follow(window)

@@ -5,15 +5,11 @@ import math
 from . import scale, words
 from .gtk import Gdk, Gtk, Pango, PangoCairo
 from .history import ONE_DAY, days
+from .widgets import colours
 
 LEFT, RIGHT, TOP, BOTTOM = 48, 12, 18, 24  # margins, pixels
 WIDEST_BAR = 24
 LABEL = 64  # pixels for a date
-DEFAULT_ACCENT = 0.21, 0.52, 0.89
-
-
-def rgb(colour):
-    return colour.red, colour.green, colour.blue
 
 
 class Chart(Gtk.DrawingArea):
@@ -97,13 +93,7 @@ class Chart(Gtk.DrawingArea):
         )
 
     def _choose_colours(self):
-        style = self.get_style_context()
-        self.ink = rgb(style.get_color(style.get_state()))
-        found, background = style.lookup_color("theme_bg_color")
-        light = scale.luminance(self.ink) < 0.5
-        self.background = rgb(background) if found else (1, 1, 1) if light else (0.15, 0.15, 0.15)
-        found, accent = style.lookup_color("theme_selected_bg_color")
-        self.accent = scale.readable(rgb(accent) if found else DEFAULT_ACCENT, self.background, self.ink)
+        self.ink, self.background, self.accent = colours(self, "theme_bg_color", self.get_state_flags())
 
     def _text(self, text, bold=False, size=0.85, width=None):
         layout = self.create_pango_layout(text)

@@ -1,9 +1,8 @@
 """The list of the repositories, with their figures of the period."""
 
-from . import figures, scale, words
-from .chart import DEFAULT_ACCENT, rgb
+from . import figures, words
 from .gtk import Gdk, GLib, Gtk, Pango
-from .widgets import label, scrolled
+from .widgets import colours, label, rgb, scrolled
 
 NAME, FIGURE = 150, 80  # smallest widths of the columns, pixels
 EVERYTHING = 0  # the number of the first row, “All repositories”
@@ -29,12 +28,10 @@ class Curve(Gtk.CellRenderer):
         highest = max((part.value for part in self.parts if part.value), default=0)
         if not highest:
             return
-        style = widget.get_style_context()
-        ink = rgb(style.get_color(Gtk.StateFlags.SELECTED if flags & Gtk.CellRendererState.SELECTED else 0))
-        found, accent = style.lookup_color("theme_selected_bg_color")
-        _, background = style.lookup_color("theme_base_color")
-        if not flags & Gtk.CellRendererState.SELECTED:
-            ink = scale.readable(rgb(accent) if found else DEFAULT_ACCENT, rgb(background) if found else (1, 1, 1), ink)
+        if flags & Gtk.CellRendererState.SELECTED:
+            ink = rgb(widget.get_style_context().get_color(Gtk.StateFlags.SELECTED))
+        else:
+            ink = colours(widget, "theme_base_color")[2]
         for number, part in enumerate(self.parts):
             if part.value:
                 height = max(1, (area.height - 4) * part.value / highest)

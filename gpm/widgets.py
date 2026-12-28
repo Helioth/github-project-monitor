@@ -3,17 +3,22 @@
 import threading
 from pathlib import Path
 
-from . import launch
+from . import launch, scale
 from .gtk import Gdk, GLib, Gtk, Pango
 
 ICON = Path(__file__).resolve().parent.parent / "assets" / "github-project-monitor.svg"
 WIDE = 80  # characters in a line, to read easily
+DEFAULT_ACCENT = 0.21, 0.52, 0.89
 escape = GLib.markup_escape_text
 
 
 STYLE = b"""
 button.compact { padding: 1px 8px; min-height: 22px; }
 progressbar.thin trough, progressbar.thin progress { min-height: 6px; margin: 0; border-width: 0; border-radius: 0; }
+"""
+PROGRESS = """
+progressbar trough {{ background: {}; }}
+progressbar progress {{ background: {}; }}
 """
 
 
@@ -22,6 +27,20 @@ def add_style():
     style = Gtk.CssProvider()
     style.load_from_data(STYLE)
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+def rgb(colour):
+    return colour.red, colour.green, colour.blue
+
+
+def colours(widget, behind, state=Gtk.StateFlags.NORMAL):
+    """Those of the theme: its text, its background of this name, and its accent, made visible on this background."""
+    style = widget.get_style_context()
+    ink = rgb(style.get_color(state))
+    found, colour = style.lookup_color(behind)
+    background = rgb(colour) if found else (1, 1, 1) if scale.luminance(ink) < 0.5 else (0.15, 0.15, 0.15)
+    found, colour = style.lookup_color("theme_selected_bg_color")
+    return ink, background, scale.readable(rgb(colour) if found else DEFAULT_ACCENT, background, ink)
 
 
 def label(text="", dim=False, markup=False, **properties):
@@ -77,6 +96,9 @@ class Progress(Gtk.Box):
         super().__init__(height_request=6)
         self.bar = Gtk.ProgressBar(pulse_step=0.02, no_show_all=True)
         self.bar.get_style_context().add_class("thin")
+        self.style, self.drawn = Gtk.CssProvider(), None
+        self.bar.get_style_context().add_provider(self.style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.bar.connect("style-updated", lambda *_: self._choose_colours())
         self.pack_start(self.bar, True, True, 0)
         self.pulsing, self.timer = False, 0  # it moves the bar while its share is not known, or hides it
         self.connect("destroy", lambda *_: self._wait(0))
@@ -101,6 +123,16 @@ class Progress(Gtk.Box):
             self._wait(400, self.stop)
         else:
             self.bar.hide()
+
+    def _choose_colours(self):
+        """The accent of a dark theme is often too dark for a thin line: it is the one of the chart."""
+        ink, background, accent = colours(self.bar, "theme_bg_color")
+        trough = scale.mixed(background, (0, 0, 0), 0.05)
+        drawn = trough, scale.readable(accent, trough, ink)
+        if drawn != self.drawn:  # changing them calls this again
+            self.drawn = drawn
+            parts = [f"rgb({','.join(str(round(part * 255)) for part in colour)})" for colour in drawn]
+            self.style.load_from_data(PROGRESS.format(*parts).encode())
 
     def _wait(self, delay, action=None):
         if self.timer:
