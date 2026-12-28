@@ -6,7 +6,7 @@ from .appearance import THEMES
 from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
 from .gtk import Gtk
 from .opening import open_history
-from .widgets import box, button, clear, in_background, label, say, scrolled
+from .widgets import Progress, box, button, clear, in_background, label, say, scrolled
 
 KINDS = {
     "review": "Someone asks for your review",
@@ -26,7 +26,7 @@ class Preferences(Gtk.Dialog):
     """Without a history, since it cannot be opened, only what does not need it is shown."""
 
     def __init__(self, main, page=""):
-        super().__init__(title="Preferences", transient_for=main)
+        super().__init__(title="Preferences", transient_for=main, destroy_with_parent=True)
         self.main, self.settings, self.store = main, main.settings, main.store
         self.set_default_size(700, 560)
         self.set_border_width(8)
@@ -35,6 +35,7 @@ class Preferences(Gtk.Dialog):
         self.connect("response", lambda *_: self.working or self.destroy())
         self.connect("delete-event", lambda *_: self.working)
         self.book = Gtk.Notebook()
+        self.progress, self.doing = Progress(), label(dim=True)
         pages = {
             "Account": self._account, "Repositories": self._repositories, "Local clones": self._clones,
             "Collection": self._collection, "Notifications": self._notifications, "Appearance": self._appearance,
@@ -48,6 +49,7 @@ class Preferences(Gtk.Dialog):
             whole = title == "Repositories"  # its list has its own bar
             self.book.append_page(content if whole else scrolled(content), Gtk.Label(label=title))
         self.get_content_area().pack_start(self.book, True, True, 0)
+        self.get_content_area().pack_start(box(self.doing, self.progress, vertical=True, spacing=4), False, False, 0)
         self.get_content_area().set_spacing(8)
         self.show_all()
         self.show_page(page)
@@ -215,15 +217,32 @@ class Preferences(Gtk.Dialog):
         page.pack_start(self.mechanism, False, False, 0)
         page.pack_start(box(self.take), False, False, 0)
         page.pack_start(Gtk.Separator(margin_top=6), False, False, 0)
-        page.pack_start(label(self._collection_state(), wrap=True, selectable=True, can_focus=False), False, False, 0)
-        collect = button("Collect now", clicked=self.main.collect, sensitive=bool(self.store))
-        page.pack_start(box(collect), False, False, 0)
+        self.state = label(wrap=True, selectable=True, can_focus=False)
+        page.pack_start(self.state, False, False, 0)
+        self.collect = button("Collect now", clicked=self.main.collect)
+        page.pack_start(box(self.collect), False, False, 0)
+        self.show_collection("")
         self.daily.set_sensitive(False)
         self.time.set_sensitive(False)
         self.reading = True
         self.daily.connect("notify::active", lambda *_: self._daily_changed())
         self.time.connect("changed", lambda *_: self._daily_changed())
         in_background(self, schedule.state, self._schedule_read)
+
+    def show_collection(self, text, share=None):
+        """Called by the window while it follows a collection, whoever started it, then with no text at its end."""
+        self.collect.set_sensitive(bool(self.store) and not text)
+        if not text:
+            self.state.set_text(self._collection_state())
+        if not self.working:
+            self._show_doing(text, share)
+
+    def _show_doing(self, text, share=None):
+        self.doing.set_text(text)
+        if text:
+            self.progress.show_share(text, share)
+        else:
+            self.progress.stop(complete=bool(share))
 
     def _collection_state(self):
         if not self.store:
@@ -383,8 +402,6 @@ class Preferences(Gtk.Dialog):
             button("Import…", clicked=self._import),
             "Adds an export, or the database of another computer or of version 2.0. Nothing is counted twice.",
         )
-        self.progress = label(dim=True)
-        page.pack_start(self.progress, False, False, 0)
         self._title(page, "Forget a repository")
         self.forgotten = Gtk.ComboBoxText(hexpand=True)
         self.forget = button("Forget…", clicked=self._forget)
@@ -445,7 +462,7 @@ class Preferences(Gtk.Dialog):
 
     def _set_working(self, text):
         self.working = bool(text)
-        self.progress.set_text(text)
+        self._show_doing(text)
         self.book.set_sensitive(not text)
         self.set_response_sensitive(Gtk.ResponseType.CLOSE, not text)
 

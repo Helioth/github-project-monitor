@@ -28,7 +28,7 @@ class FirstRun(Gtk.Box):
 
     def __init__(self, store, settings, finished):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
-        self.finished = finished
+        self.settings, self.finished, self.login = settings, finished, ""
         self.sign_in = SignInBox(settings, self._account_found)
         self.accounts = AccountChoice(settings, lambda *_: self.sign_in.look())
         self.choice = RepositoryChoice(store, settings, lambda: None)
@@ -79,6 +79,7 @@ class FirstRun(Gtk.Box):
         self.start.set_sensitive(bool(account.login))
         self.choices.set_visible(bool(account.login))
         if account.login:
+            self.login = account.login
             self.accounts.show_account(account)
             self._show_choice(account.login)
 
@@ -94,4 +95,5 @@ class FirstRun(Gtk.Box):
                 schedule.renew(time=schedule.DEFAULT_TIME)
             except schedule.Impossible as reason:
                 say(self.get_toplevel(), "The daily collection could not be set up", str(reason))
+        self.settings["accounts"].setdefault(self.login, True)  # they are shown before the end of the first collection
         self.finished()

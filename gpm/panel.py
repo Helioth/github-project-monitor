@@ -6,7 +6,7 @@ from . import clones, figures, words
 from .chart import Chart
 from .gtk import Gdk, Gtk
 from .queries import CAN_PUSH
-from .widgets import box, button, clear, escape, in_background, label, menu, open_on_github, say
+from .widgets import box, button, changed, clear, escape, in_background, label, menu, open_on_github, say
 
 LISTED = 6  # lines in each list below the chart
 MORE = "More ▾"
@@ -35,6 +35,7 @@ class Panel(Gtk.ScrolledWindow):
         self.store, self.actions = None, actions  # the history is given once it is open
         self.repositories, self.period, self.today = [], "30", None
         self.metric, self.unit = "views", None
+        self.folder = self.pulling = None  # the clone that is shown, and the one that is being updated
         self.filling = False
         content = box(vertical=True, spacing=8, margin=10, margin_top=4)
         for widget in (self._make_heading(), self._make_tiles()):
@@ -53,7 +54,8 @@ class Panel(Gtk.ScrolledWindow):
         self.buttons = box(open_box, button("GitHub", help="Opens its page on GitHub", clicked=self._open_page))
         self.clone_text = label(hexpand=True)
         self.pull = button("Pull", help="Brings the new commits of GitHub into the local clone", clicked=self._pull)
-        self.clone = box(Gtk.Image(icon_name="folder-symbolic"), self.clone_text, self.pull)
+        self.spinner = Gtk.Spinner(active=True, no_show_all=True)
+        self.clone = box(Gtk.Image(icon_name="folder-symbolic"), self.clone_text, self.spinner, self.pull)
         return box(box(self.name, self.buttons), self.about, self.clone, vertical=True, spacing=2)
 
     def _make_tiles(self):
@@ -131,17 +133,21 @@ class Panel(Gtk.ScrolledWindow):
         if not self.single:
             return
         (text, action), *others = self.actions.open_with(self.single)
-        self.open_button.set_label(text)
-        if getattr(self, "opening", None):
-            self.open_button.disconnect(self.opening)
-        self.opening = self.open_button.connect("clicked", lambda *_: action())
-        self.open_menu.set_popup(menu(*others))
-        self.open_menu.set_visible(bool(others))
         folders = self.actions.folders(self.single)
-        self.pull.hide()
         self.folder = folders[0] if folders else None
-        self._show_clone_text("reading its state…" if folders else "")
-        if folders:
+        if changed(self.clone, [self.single.name, folders, text, [name for name, _ in others]]):
+            self.open_button.set_label(text)
+            if getattr(self, "opening", None):
+                self.open_button.disconnect(self.opening)
+            self.opening = self.open_button.connect("clicked", lambda *_: action())
+            self.open_menu.set_popup(menu(*others))
+            self.open_menu.set_visible(bool(others))
+            self.pull.hide()
+            self._show_clone_text("reading its state…" if folders else "")
+        self.spinner.set_visible(bool(folders) and self.folder == self.pulling)
+        if folders and self.folder == self.pulling:
+            self._show_clone_text("bringing the new commits…")
+        elif folders:
             row, folder = self.single.row, self.folder
             in_background(
                 self,
@@ -154,17 +160,18 @@ class Panel(Gtk.ScrolledWindow):
         self.clone_text.set_tooltip_text(f"{self.folder}\n{text}" if text else None)
 
     def _state_read(self, folder, state):
-        if folder == self.folder:
+        if folder == self.folder and folder != self.pulling:
             known = isinstance(state, clones.State)
             self._show_clone_text(state.text if known else f"its state could not be read ({state})")
             self.pull.set_visible(known and state.can_pull)
 
     def _pull(self):
-        folder = self.folder
+        folder = self.pulling = self.folder
         self.pull.set_sensitive(False)
-        self._show_clone_text("bringing the new commits…")
+        self.show_clone()
 
         def done(problem):
+            self.pulling = None
             self.pull.set_sensitive(True)
             if problem:
                 say(self.get_toplevel(), "The clone was not updated", str(problem))
@@ -214,9 +221,11 @@ class Panel(Gtk.ScrolledWindow):
         else:
             self.more.show_figure(figure, f"{figures.METRICS[self.metric].name} ▾")
         self.filling = True
-        self.units.remove_all()
-        for unit, name in figures.units_of(self.metric).items():
-            self.units.append(unit, name)
+        units = figures.units_of(self.metric)
+        if changed(self.units, units):
+            self.units.remove_all()
+            for unit, name in units.items():
+                self.units.append(unit, name)
         self.units.set_active_id("total" if drawing.line else drawing.unit)
         self.units.set_visible(not drawing.empty)
         self.filling = False
@@ -256,13 +265,16 @@ class Panel(Gtk.ScrolledWindow):
             grid.show_all()
 
     def _show_activity(self, repositories, single):
-        clear(self.activity)
         numbers = ",".join(str(repository.id) for repository in repositories)
         rows = self.store.rows(
             f"SELECT events.*, name FROM events JOIN repositories ON id = repository WHERE repository IN ({numbers})"
             " ORDER BY at DESC LIMIT ?",
             LISTED,
         )
+        read = any(repository.row["permission"] in (*CAN_PUSH, None) for repository in repositories)
+        if not changed(self.activity, [bool(single), read, [(tuple(row), words.ago(row["at"])) for row in rows]]):
+            return
+        clear(self.activity)
         for number, row in enumerate(rows):
             text = f"{row['actor']} {VERBS[row['kind']]} “{row['title']}”"
             if not single:
@@ -274,7 +286,6 @@ class Panel(Gtk.ScrolledWindow):
             self.activity.attach(line, 0, number, 1, 1)
             self.activity.attach(label(words.ago(row["at"]), dim=True), 1, number, 1, 1)
         if not rows:
-            read = any(repository.row["permission"] in (*CAN_PUSH, None) for repository in repositories)
             text = "Nothing yet from other people" if read else "It is read in the repositories that you maintain only"
             self.activity.attach(label(text, dim=True), 0, 0, 1, 1)
         self.activity.show_all()

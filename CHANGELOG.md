@@ -8,6 +8,7 @@ New:
 
 - What needs your attention, on top of the window: reviews, assignments, failed tests, messages without an answer. A notification after the daily collection, only if something is new.
 - The past that GitHub still knows is recovered: stars, forks, issues and pull requests since the creation of each repository.
+- A progress bar while the figures are read, and those of each repository as soon as they are there.
 - Totals by day, week, month and year, comparison with the period before, all repositories together, releases on the chart, origins of the visitors, popular pages.
 - First start in three steps, and preferences: accounts, organisations, private repositories, forks, archived ones, repositories of other people, folders of the clones, time of the daily collection, notifications, columns, theme, editor and terminal.
 - Export and import of the whole history, without counting twice. A damaged export is refused and changes nothing.

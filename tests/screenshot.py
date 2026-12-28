@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix="gpm-screenshot-") as home:
     def wait(seconds):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
-            Gtk.main_iteration_do(False) or time.sleep(0.002)
+            Gtk.main_iteration() if Gtk.events_pending() else time.sleep(0.002)
 
     def picture(name, theme, period, metric, repository=None):
         config.save({**config.load(), "ready": True, "theme": theme, "period": period, "remind_daily": False})

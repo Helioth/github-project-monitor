@@ -3,7 +3,7 @@
 from . import words
 from .gtk import Gtk
 from .notify import line_text, lines
-from .widgets import box, button, clear, label, scrolled
+from .widgets import box, button, changed, clear, label, scrolled
 
 ICONS = {
     "review": "document-edit-symbolic",
@@ -31,7 +31,8 @@ class AttentionList(Gtk.Box):
 
     def show_items(self, items):
         self.items = items
-        self._fill()
+        if changed(self.grid, [(tuple(item), words.ago(item["at"])) for item in items]):
+            self._fill()
 
     def _toggle(self):
         self.complete = not self.complete

@@ -815,6 +815,69 @@ class Repositories(Collections):
         self.assertEqual((result.followed, result.collected), (23, 23))
 
 
+class Progress(Collections):
+    """What the bar of the window shows: it only grows, at each answer of GitHub, and reaches its end."""
+
+    def setUp(self):
+        super().setUp()
+        self.told = []
+        tell = running.Progress.tell
+        self.replace(running.Progress, "tell", lambda told: (tell(told), self.told.append(running.progress())))
+
+    def check(self, repositories):
+        self.told.clear()
+        self.fake.requests.clear()
+        self.collect()
+        shares = [told["share"] for told in self.told]
+        known = shares[shares.count(None) :]
+        self.assertEqual(shares[: shares.count(None)], [None] * shares.count(None), "it goes back")
+        self.assertEqual((known[0], known[-1], known), (0, 1, sorted(known)))
+        self.assertGreater(len(set(known)), len(self.fake.requests) - 6 - repositories // 5)
+        self.assertLess(max(after - before for before, after in zip(known, known[1:])), 0.4 / repositories**0.5)
+        return [told for told in self.told if told["name"]]
+
+    def test_one_repository_with_a_long_past(self):
+        issues = [issue("alice", self.fake.ago(days=n % 300), closed=self.fake.ago()) for n in range(720)]
+        self.fake.add("octo/tool", issues=issues, forks=["2026-01-01"], stars={"2026-01-01": 5})
+        told = self.check(1)
+        self.assertEqual({(one["name"], one["position"], one["total"]) for one in told},
+                         {("tool", 1, 1), ("the past of tool", 1, 1)})  # fmt: skip
+        day = max(one["share"] for one in told if one["name"] == "tool")
+        self.assertGreater(1 - day, 0.4, "eight pages of issues weigh more than a single request")
+        self.fake.advance(days=1)
+        self.assertEqual({one["name"] for one in self.check(1)}, {"tool"})
+
+    def test_forty_repositories(self):
+        for number in range(40):
+            values = {"permission": "READ"} if number % 9 == 8 else {"releases": [release("v1", "2026-02-01", 3)]}
+            self.fake.add(f"octo/r{number:02}", stars={"2026-01-01": number}, **values)
+        told = self.check(40)
+        positions = [one["position"] for one in told if "past" not in one["name"]]
+        self.assertEqual((sorted(set(positions)), positions), (list(range(1, 41)), sorted(positions)))
+        self.assertTrue(all(one["total"] == 40 for one in told if "past" not in one["name"]))
+
+    def test_what_fails_does_not_make_it_go_back(self):
+        for number in range(4):
+            self.fake.add(f"octo/r{number}", issues=[issue("alice", self.fake.ago(days=3), name=f"octo/r{number}")])
+        self.collect()
+        self.fake.advance(days=3)
+        self.fake.repositories.pop("octo/r1")
+        self.fake.refused.add("octo/r2")
+        self.fake.failures = {"octo/r0/traffic": (500, "broken"), "^issues$": (500, "broken")}
+        self.told.clear()
+        self.collect(clean=False)
+        known = [told["share"] for told in self.told if told["share"] is not None]
+        self.assertEqual((known[-1], known), (1, sorted(known)))
+
+    def test_what_a_killed_collection_told_is_not_shown_again(self):
+        self.fake.add("octo/tool")
+        config.write(running.progress_file(), '{"share": 0.9, "name": "tool"}')
+        self.assertIsNone(running.progress())
+        with running.collection():
+            self.assertIsNone(running.progress())
+        self.assertFalse(running.progress_file().exists())
+
+
 class Concurrency(Collections):
     """F11: one collection at a time, and an interruption damages nothing."""
 

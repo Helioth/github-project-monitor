@@ -9,7 +9,7 @@ Once a day, `collector.py --once` asks GitHub about each repository that you fol
 - An interruption, even a power cut, leaves the repositories already read complete, and the others as they were.
 - If GitHub asks to slow down, the collection stops and tells when it can go on. If this computer is the reason, a full disk for example, the window says it too.
 
-A collection takes four or five seconds for each repository, and a few requests: far from the limit of GitHub, 5,000 requests an hour. The first one takes longer, since it reads the past.
+A collection takes four or five seconds for each repository, and a few requests: far from the limit of GitHub, 5,000 requests an hour. The first one takes longer, since it reads the past. A bar under the search shows how far it is, whoever started it, and the figures of a repository are shown as soon as they are read. The bar grows at each answer; it only moves to and fro while the list of your repositories is not known yet.
 
 ### If the computer was off
 

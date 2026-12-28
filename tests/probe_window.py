@@ -9,165 +9,38 @@ import itertools
 import os
 import shutil
 import sqlite3
-import sys
-import time
 import unittest
 import zipfile
 from datetime import timedelta
-from pathlib import Path
 from unittest import mock
 
-import invented
-from fake_github import FakeGitHub, release
-from helpers import ROOT, TestCase
+from fake_github import release
+from helpers import ROOT
+from windows import APPLICATION, DESKTOP, Windows, dialogs, every, find_button, settle, setUpModule, wait  # noqa: F401
 
 from gpm import (
     about,
-    actions,
     choices,
     clones,
     config,
     exchange,
     figures,
     first_run,
-    github,
     launch,
     notify,
     opening,
     running,
     schedule,
     update,
-    widgets,
     words,
 )
 from gpm import window as module
-from gpm.appearance import KEY, PORTAL, READER, is_dark
-from gpm.gtk import Gdk, Gio, GLib, Gtk
+from gpm.appearance import is_dark
+from gpm.gtk import Gdk, Gtk
 from gpm.listing import EVERYTHING
 from gpm.opening import open_history
 from gpm.preferences import Preferences
 from gpm.store import stamp, utc_now
-
-BUS = os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")  # optional: without it, the desktop cannot be followed
-APPLICATION = module.Application()
-APPLICATION.register(None)
-PICTURES = os.environ.get("PICTURES")
-PORTAL_INTERFACE = f"""<node><interface name="{READER}">
-<method name="Read"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
-<signal name="SettingChanged"><arg type="s"/><arg type="s"/><arg type="v"/></signal></interface></node>"""
-
-
-class Desktop:
-    """A desktop that asks for a dark appearance, then for what the tests decide."""
-
-    DARK, LIGHT = 1, 2
-
-    def __init__(self):
-        self.scheme = self.DARK
-        self.connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        interface = Gio.DBusNodeInfo.new_for_xml(PORTAL_INTERFACE).interfaces[0]
-        self.connection.register_object(PORTAL[1], interface, self._answer, None, None)
-        Gio.bus_own_name_on_connection(self.connection, PORTAL[0], 0, None, None)
-
-    def _answer(self, _connection, _sender, _path, _interface, _method, _parameters, invocation):
-        invocation.return_value(GLib.Variant("(v)", (GLib.Variant("v", GLib.Variant("u", self.scheme)),)))
-
-    def ask_for(self, scheme):
-        self.scheme = scheme
-        change = GLib.Variant("(ssv)", (*KEY, GLib.Variant("u", scheme)))
-        self.connection.emit_signal(None, PORTAL[1], READER, "SettingChanged", change)
-        wait(lambda: APPLICATION.appearance.desktop == scheme)
-
-
-def wait(condition, limit=20):
-    end = time.monotonic() + limit
-    while not condition():
-        assert time.monotonic() < end, "nothing happens any more"
-        Gtk.main_iteration_do(False) or time.sleep(0.002)
-
-
-def settle(seconds=0.15):
-    end = time.monotonic() + seconds
-    wait(lambda: time.monotonic() > end)
-
-
-def every(widget, kind):
-    """All the widgets of a kind inside another one."""
-    found = [widget] if isinstance(widget, kind) else []
-    children = widget.get_children() if isinstance(widget, Gtk.Container) else []
-    return found + [one for child in children for one in every(child, kind)]
-
-
-def find_button(widget, text):
-    return next(
-        b for b in every(widget, Gtk.Button) if b.get_visible() and text in (b.get_label(), b.get_tooltip_text())
-    )
-
-
-def dialogs():
-    return [w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.Dialog) and w.get_visible()]
-
-
-DESKTOP = Desktop() if BUS else None
-
-
-def setUpModule():
-    """The desktop is dark when the program starts: this is read, then followed."""
-    APPLICATION.show_theme("system")
-    if DESKTOP:
-        wait(lambda: APPLICATION.appearance.desktop == DESKTOP.DARK)
-        DESKTOP.ask_for(DESKTOP.LIGHT)
-
-
-class Windows(TestCase):
-    def setUp(self):
-        super().setUp()
-        os.environ["DBUS_SESSION_BUS_ADDRESS"] = BUS or os.environ["DBUS_SESSION_BUS_ADDRESS"]
-        self.replace(config, "PROGRAM", ROOT)
-        self.fake = FakeGitHub(now=stamp(utc_now()))
-        self.addCleanup(self.fake.close)
-        os.environ["GPM_GITHUB_API"] = self.fake.address
-        self.replace(github, "API", self.fake.address)
-        self.replace(sys, "excepthook", lambda *error: (errors.append(error), sys.__excepthook__(*error)))
-        errors = []  # those of the callbacks, which GTK does not pass on
-        self.addCleanup(lambda: self.assertEqual(errors, []))
-        self.opened = []
-        for owner in (module, actions, widgets):
-            self.replace(owner, "open_page", lambda _widget, address: self.opened.append(address))
-        self.settings = config.load()
-        self.settings.update(ready=True, remind_daily=False)
-
-    def history(self, *arguments, **options):
-        store = open_history()
-        invented.fill(store, *arguments, **options)
-        store.close()
-
-    def open(self, width=1100, height=720):
-        config.save(self.settings)
-        APPLICATION.restart, APPLICATION.window = False, None
-        APPLICATION.activate()
-        window = APPLICATION.window
-        self.addCleanup(lambda: window.destroy() if window.get_window() else None)
-        window.resize(width, height)
-        wait(window.get_mapped)
-        settle()
-        return window
-
-    def picture(self, widget, name):
-        settle()
-        if PICTURES:
-            surface = widget.get_window()
-            pixels = Gdk.pixbuf_get_from_window(surface, 0, 0, surface.get_width(), surface.get_height())
-            pixels.savev(str(Path(PICTURES, f"{name}.png")), "png", [], [])
-
-    def said(self):
-        """The last message, which is closed."""
-        wait(lambda: any(isinstance(dialog, Gtk.MessageDialog) for dialog in dialogs()))
-        dialog = next(dialog for dialog in dialogs() if isinstance(dialog, Gtk.MessageDialog))
-        text = f"{dialog.props.text}\n{dialog.props.secondary_text}"
-        dialog.response(Gtk.ResponseType.CLOSE)
-        settle(0.02)
-        return text
 
 
 class FirstStart(Windows):
@@ -282,7 +155,7 @@ class FirstStart(Windows):
         self.assertNotIn("ghp_invented", config.settings_file().read_text())
 
 
-class Main(Windows):
+class Figures(Windows):
     def test_periods_metrics_search_and_columns(self):
         self.history(5, 730)
         window = self.open()
@@ -338,33 +211,6 @@ class Main(Windows):
         self.assertEqual(window.get_size(), (900, 600))
         self.picture(window, "main-long-names")
 
-    def test_attention(self):
-        self.history(9, 30)
-        window = self.open()
-        items = list(window.attention.items)
-        self.assertIn("(4)", window.get_title())
-        shown = {item["url"] for item in items}
-        seen = [item for item in window.store.attention() if item["url"] in shown]
-        self.assertEqual((len(seen), notify.news(seen)), (4, []))  # no notification for what was seen here
-        people = [item for item in items if item["kind"] == "waiting"]
-        grid = window.attention.grid
-        grid.get_child_at(2, 0).clicked()
-        self.assertEqual(self.opened, [people[0]["url"]])
-        self.assertEqual(grid.get_child_at(2, 2).get_child().get_text(), "Tests failed in 2 repositories")
-        self.assertIsNone(grid.get_child_at(2, 3))
-        grid.get_child_at(2, 2).clicked()  # it unfolds
-        self.assertEqual(grid.get_child_at(2, 4).get_child().get_text(), "Tests failed on main")
-        self.picture(window, "main-attention")
-        grid.get_child_at(4, 0).clicked()  # Done
-        rest = [item["url"] for item in items if item is not people[0]]
-        self.assertEqual([item["url"] for item in window.attention.items], rest)
-        window.reload()
-        self.assertEqual([item["url"] for item in window.attention.items], rest)
-        grid.get_child_at(4, 1).clicked()  # the line of the tests, with all that it holds
-        self.assertEqual([item["url"] for item in window.attention.items], [people[1]["url"]])
-        grid.get_child_at(4, 0).clicked()
-        self.assertIn("Nothing needs your attention", window.attention.title.get_text())
-
     def test_more_figures(self):
         self.history(2, 60)
         window = self.open()
@@ -398,6 +244,35 @@ class Main(Windows):
             )
             self.picture(window, f"main-no-percentage-{theme}-{size[0]}")
             window.destroy()
+
+
+class Lists(Windows):
+    def test_attention(self):
+        self.history(9, 30)
+        window = self.open()
+        items = list(window.attention.items)
+        self.assertIn("(4)", window.get_title())
+        shown = {item["url"] for item in items}
+        seen = [item for item in window.store.attention() if item["url"] in shown]
+        self.assertEqual((len(seen), notify.news(seen)), (4, []))  # no notification for what was seen here
+        people = [item for item in items if item["kind"] == "waiting"]
+        grid = window.attention.grid
+        grid.get_child_at(2, 0).clicked()
+        self.assertEqual(self.opened, [people[0]["url"]])
+        self.assertEqual(grid.get_child_at(2, 2).get_child().get_text(), "Tests failed in 2 repositories")
+        self.assertIsNone(grid.get_child_at(2, 3))
+        grid.get_child_at(2, 2).clicked()  # it unfolds
+        self.assertEqual(grid.get_child_at(2, 4).get_child().get_text(), "Tests failed on main")
+        self.picture(window, "main-attention")
+        grid.get_child_at(4, 0).clicked()  # Done
+        rest = [item["url"] for item in items if item is not people[0]]
+        self.assertEqual([item["url"] for item in window.attention.items], rest)
+        window.reload()
+        self.assertEqual([item["url"] for item in window.attention.items], rest)
+        grid.get_child_at(4, 1).clicked()  # the line of the tests, with all that it holds
+        self.assertEqual([item["url"] for item in window.attention.items], [people[1]["url"]])
+        grid.get_child_at(4, 0).clicked()
+        self.assertIn("Nothing needs your attention", window.attention.title.get_text())
 
     def test_search_without_result(self):
         self.history(2, 30)
@@ -442,6 +317,37 @@ class Main(Windows):
         self.assertEqual(text, "It is read in the repositories that you maintain only")
         self.picture(window, "main-not-mine")
 
+    def test_right_click_and_hide(self):
+        self.history(3, 30)
+        window = self.open()
+        repository = window.repositories[1]
+        menu = window.list.menu_of(repository)
+        entries = menu.get_children()
+        entries[1].activate()
+        self.assertEqual(self.opened, [f"https://github.com/{repository.name}/issues"])
+        entries[-1].activate()
+        self.assertEqual(len(window.repositories), 2)
+
+    def test_local_clone(self):
+        self.history(1, 30)
+        folder = str(self.folder / "code" / "paper-lantern")
+        text = "2 commits behind GitHub · 1 untracked file"
+        self.replace(clones, "find", lambda _folders: {"octo/paper-lantern": [folder]})
+        self.replace(clones, "state", lambda *_: clones.State(text, can_pull=True))
+        pulled = []
+        self.replace(clones, "pull", pulled.append)
+        window = self.open(900, 600)
+        panel = window.panel
+        wait(panel.pull.get_visible)
+        self.assertIn(text, panel.clone_text.get_text())
+        self.assertIn(text, panel.clone_text.get_tooltip_text())
+        self.assertFalse(panel.clone_text.get_layout().is_ellipsized())
+        self.picture(window, "main-clone")
+        panel.pull.clicked()
+        wait(lambda: pulled == [folder])
+
+
+class State(Windows):
     def test_collection_keeps_the_selection_and_the_order(self):
         os.environ["GH_TOKEN"] = "invented"
         for name in ("octo/b", "octo/a", "octo/c"):
@@ -456,7 +362,7 @@ class Main(Windows):
         window.refresh.clicked()
         self.assertTrue(window.following)
         self.assertFalse(window.refresh.get_sensitive())
-        wait(lambda: " of 3)" in window.updated.get_text())
+        wait(lambda: " of 3" in window.updated.get_text())
         self.picture(window, "main-collecting")
         wait(lambda: not window.following)
         self.assertEqual((window.list.current(), window.selected), (chosen, chosen))
@@ -467,9 +373,9 @@ class Main(Windows):
         self.history(2, 30)
         window = self.open()
         with running.collection():
-            running.report(0, 2, "octo/tool")
+            running.Progress("2026-06-15T08:00:00Z").begin(1, name="tool", position=1, total=2)
             wait(lambda: window.following)
-            wait(lambda: "(1 of 2)" in window.updated.get_text())
+            wait(lambda: window.updated.get_text() == "Reading tool, 1 of 2")
         wait(lambda: not window.following)
 
     def test_problems_are_said(self):
@@ -507,35 +413,6 @@ class Main(Windows):
         find_button(window.messages, "Collect every day").clicked()
         self.assertEqual(schedule.state().time, schedule.DEFAULT_TIME)
         self.assertFalse(window.messages.get_visible())
-
-    def test_right_click_and_hide(self):
-        self.history(3, 30)
-        window = self.open()
-        repository = window.repositories[1]
-        menu = window.list.menu_of(repository)
-        entries = menu.get_children()
-        entries[1].activate()
-        self.assertEqual(self.opened, [f"https://github.com/{repository.name}/issues"])
-        entries[-1].activate()
-        self.assertEqual(len(window.repositories), 2)
-
-    def test_local_clone(self):
-        self.history(1, 30)
-        folder = str(self.folder / "code" / "paper-lantern")
-        text = "2 commits behind GitHub · 1 untracked file"
-        self.replace(clones, "find", lambda _folders: {"octo/paper-lantern": [folder]})
-        self.replace(clones, "state", lambda *_: clones.State(text, can_pull=True))
-        pulled = []
-        self.replace(clones, "pull", pulled.append)
-        window = self.open(900, 600)
-        panel = window.panel
-        wait(panel.pull.get_visible)
-        self.assertIn(text, panel.clone_text.get_text())
-        self.assertIn(text, panel.clone_text.get_tooltip_text())
-        self.assertFalse(panel.clone_text.get_layout().is_ellipsized())
-        self.picture(window, "main-clone")
-        panel.pull.clicked()
-        wait(lambda: pulled == [folder])
 
     def test_collection_that_breaks(self):
         """What the history could not keep is said all the same, and it does not begin again at once."""

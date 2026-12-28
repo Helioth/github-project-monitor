@@ -11,10 +11,16 @@ WIDE = 80  # characters in a line, to read easily
 escape = GLib.markup_escape_text
 
 
-def compact_lists():
-    """The buttons that are lines of a list take no more room than a text."""
+STYLE = b"""
+button.compact { padding: 1px 8px; min-height: 22px; }
+progressbar.thin trough, progressbar.thin progress { min-height: 6px; margin: 0; border-width: 0; border-radius: 0; }
+"""
+
+
+def add_style():
+    """The buttons that are lines of a list take no more room than a text, and the progress is a thin line."""
     style = Gtk.CssProvider()
-    style.load_from_data(b"button.compact { padding: 1px 8px; min-height: 22px; }")
+    style.load_from_data(STYLE)
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
@@ -64,6 +70,44 @@ def box(*children, vertical=False, spacing=6, **properties):
     return widget
 
 
+class Progress(Gtk.Box):
+    """A thin bar in the colours of the theme. Its room is always kept, so that nothing moves around it."""
+
+    def __init__(self):
+        super().__init__(height_request=6)
+        self.bar = Gtk.ProgressBar(pulse_step=0.02, no_show_all=True)
+        self.bar.get_style_context().add_class("thin")
+        self.pack_start(self.bar, True, True, 0)
+        self.pulsing, self.timer = False, 0  # it moves the bar while its share is not known, or hides it
+        self.connect("destroy", lambda *_: self._wait(0))
+
+    def show_share(self, text, share=None):
+        """What is going on, for a screen reader too."""
+        self.bar.get_accessible().set_name(text)
+        self.bar.show()
+        if share is not None:
+            self._wait(0)
+            self.bar.set_fraction(share)
+        elif not self.pulsing:
+            self._wait(40, lambda: self.bar.pulse() or GLib.SOURCE_CONTINUE)
+        self.pulsing = share is None
+
+    def stop(self, complete=False):
+        """What reached its end is shown so for a moment."""
+        self.pulsing = False
+        self._wait(0)
+        if complete:
+            self.bar.set_fraction(1)
+            self._wait(400, self.stop)
+        else:
+            self.bar.hide()
+
+    def _wait(self, delay, action=None):
+        if self.timer:
+            GLib.source_remove(self.timer)
+        self.timer = GLib.timeout_add(delay, action) if delay else 0
+
+
 def scrolled(child, **properties):
     widget = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, **properties)
     widget.add(child)
@@ -85,6 +129,12 @@ def menu(*entries):
 def clear(container):
     for child in container.get_children():
         child.destroy()
+
+
+def changed(widget, content):
+    """Whether a widget must be filled again. For nothing, it would take a click or the keyboard from the user."""
+    before, widget.content = getattr(widget, "content", None), content
+    return content != before
 
 
 def in_background(owner, work, done):

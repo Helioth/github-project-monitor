@@ -102,6 +102,7 @@ class Client:
         self.now = datetime.now(timezone.utc)  # then the clock of GitHub, after each answer
         self.scopes = None  # rights of the token, when GitHub tells them
         self.left = {}  # requests that are still allowed, for “core” (REST) and “graphql”
+        self.answered = lambda: None  # called after each answer
         self._open = urllib.request.build_opener(_NoRedirection).open
         self._headers = {
             "Accept": "application/vnd.github+json",
@@ -132,6 +133,7 @@ class Client:
             reason = getattr(error, "reason", None) or error
             raise Unreachable(f"GitHub could not be reached ({reason}).") from None
         self._listen(headers)
+        self.answered()
         try:
             return (json.loads(content) if content else None), headers
         except ValueError:

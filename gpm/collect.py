@@ -19,6 +19,7 @@ from .store import stamp
 FIRST_LOOK = timedelta(days=90)  # how far back the issues are read the first time
 OVERLAP = timedelta(minutes=10)  # read twice rather than never
 BATCH = 10  # repositories in one question
+STEPS = 8  # what is read of a repository each day, a request each if nothing much happened
 NO_SIGN_IN = "You are not signed in to GitHub. See Preferences › Account, or run “gh auth login”."
 NOT_YOURS = "GitHub shows the traffic of a repository to its maintainers only."
 
@@ -37,18 +38,18 @@ def collect(settings=None):
     with running.collection() as mine:
         if not mine:
             return Result(busy=True)
-        running.report(0, 0, "")
+        progress = running.Progress(stamp(datetime.now(timezone.utc)))
+        progress.tell()
         store = open_history(thorough=True)
         try:
-            return _collect(store, settings or config.load())
+            return _collect(store, settings or config.load(), progress)
         finally:
             store.close()
 
 
-def _collect(store, settings):
+def _collect(store, settings, progress):
     """Whatever its end, it is recorded with its reason."""
-    started = stamp(datetime.now(timezone.utc))
-    sign_in = signin.find()
+    started, sign_in = progress.told["started"], signin.find()
 
     def record(result, login=None):
         finished, problem = stamp(datetime.now(timezone.utc)), result.problem or None
@@ -57,7 +58,7 @@ def _collect(store, settings):
 
     if not sign_in:
         return record(Result(problem=NO_SIGN_IN))
-    collection = Collection(store, Client(sign_in.token), settings, running.report)
+    collection = Collection(store, Client(sign_in.token), settings, progress)
     try:
         collection.run()
     except Exception as error:  # of this computer: the disk is full…
@@ -69,11 +70,14 @@ def _collect(store, settings):
 
 
 class Collection:
-    def __init__(self, store, client, settings, report=lambda *_: None):
-        self.store, self.client, self.settings, self.report = store, client, settings, report
+    def __init__(self, store, client, settings, progress=None):
+        self.store, self.client, self.settings = store, client, settings
+        self.progress = progress or running.Progress()
+        client.answered = self.progress.answered
         self.result = Result()
         self.login = None
         self.today = []  # (our number, answer of GitHub) of the repositories that were read
+        self.past = {}  # position of a repository: number of requests for its past
 
     def run(self):
         """GitHub never makes it raise: the reasons are in the result."""
@@ -89,6 +93,7 @@ class Collection:
             for first in range(0, len(followed), BATCH):
                 self._read_batch(followed[first : first + BATCH], first)
             self._read_past()
+            self.progress.end()
         except Problem as reason:
             self.result.problem = str(reason)
         if self.result.collected:
@@ -182,8 +187,16 @@ class Collection:
 
     # ------------------------------------------------------------------------ one repository
 
+    def _begin(self, row, position):
+        """One repository. Those that GitHub did not describe yet are supposed to have as much past as the others."""
+        followed = self.result.followed
+        unread = sum(self.past.values()) * followed / max(len(self.past), 1)
+        self.progress.plan(STEPS * (followed - position) + unread)
+        name = row["name"].split("/")[-1]
+        self.progress.begin(0, name=name, repository=row["id"], position=position + 1, total=followed)
+
     def _read_batch(self, rows, position):
-        self.report(position, self.result.followed, rows[0]["name"].split("/")[-1])
+        self._begin(rows[0], position)
         try:
             data, errors = self.client.graphql(queries.DETAILS, ids=[row["node_id"] for row in rows])
             nodes = data["nodes"]
@@ -196,11 +209,15 @@ class Collection:
             else:
                 self._failed(rows[0]["name"], "everything", reason)
             return
+        now = self.client.now
         for index, (row, node) in enumerate(zip(rows, nodes)):
-            self.report(position + index, self.result.followed, row["name"].split("/")[-1])
+            parts = past.work(self.store, row["id"], node, now) if node else []
+            self.past[position + index] = sum(part.requests(now) for part in parts)
+        for index, (row, node) in enumerate(zip(rows, nodes)):
+            self._begin(row, position + index)
             own = [error for error in errors if (error.get("path") or [])[:2] == ["nodes", index]]
             if node:
-                self._attempt(row["name"], "everything", lambda row=row, node=node, own=own: self._read(row, node, own))
+                self._attempt(row["name"], "everything", partial(self._read, row, node, own))
             elif any(error.get("type") == "NOT_FOUND" for error in own):
                 self._mark_gone(row)
             else:
@@ -212,7 +229,7 @@ class Collection:
         for error in errors:
             self._failed(node["nameWithOwner"], " ".join(map(str, error["path"][2:])), graphql_problem([error]))
         try:
-            reading.read()
+            reading.read(self.progress)
         finally:  # what was read before GitHub asked to stop is kept
             with self.store.writing():
                 repository = reading.save()
@@ -221,10 +238,15 @@ class Collection:
 
     def _read_past(self):
         """Last, since it may take many requests."""
-        for position, (repository, node) in enumerate(self.today):
-            name = node["nameWithOwner"]
-            self.report(position, len(self.today), f"the past of {name.split('/')[-1]}")
-            past.recover(self.client, self.store, repository, node, partial(self._attempt, name))
+        now = self.client.now
+        found = list(filter(None, (past.work(self.store, number, node, now) for number, node in self.today)))
+        self.progress.plan(sum(part.requests(now) for parts in found for part in parts))
+        for position, parts in enumerate(found, 1):
+            name, number = parts[0].node["nameWithOwner"], parts[0].repository
+            what = {"name": f"the past of {name.split('/')[-1]}", "repository": number, "position": position}
+            for part in parts:
+                self.progress.begin(part.requests(now), part.requests(now), **what, total=len(found))
+                self._attempt(name, f"past of the {past.KINDS[part.kind]}", partial(part.read, self.client, self.store))
 
 
 class Reading:
@@ -241,19 +263,24 @@ class Reading:
         self.traffic, self.sources, self.activity, self.lost = {}, {}, {}, []
         self.releases = None
 
-    def read(self):
+    def read(self, progress):
+        """Each step goes on even if another one failed."""
+        steps = []
         if self.maintained:
-            for kind in ("views", "clones"):
-                self.attempt(kind, lambda kind=kind: self._read_traffic(kind))
-        if self.maintained and not self.no_traffic:
-            for kind, path in (("referrer", "referrers"), ("page", "paths")):
-                self.attempt(f"{path} of the traffic", lambda kind=kind, path=path: self._read_sources(kind, path))
+            steps += [
+                ("views", partial(self._read_traffic, "views")),
+                ("clones", partial(self._read_traffic, "clones")),
+                ("referrers of the traffic", partial(self._read_sources, "referrer", "referrers")),
+                ("paths of the traffic", partial(self._read_sources, "page", "paths")),
+                ("activity of the issues", partial(self._read_activity, "issue")),
+                ("activity of the pulls", partial(self._read_activity, "pull")),
+                ("what waits for an answer", self._look_for_the_lost),
+            ]
         if dig(self.node, "releases", "totalCount"):
-            self.attempt("releases", self._read_releases)
-        if self.maintained:
-            for source in ("issue", "pull"):
-                self.attempt(f"activity of the {source}s", lambda source=source: self._read_activity(source))
-            self.attempt("what waits for an answer", self._look_for_the_lost)
+            steps.append(("releases", self._read_releases))
+        for what, action in steps:
+            progress.begin(STEPS / len(steps))
+            self.attempt(what, action)
 
     def _read_traffic(self, kind):
         try:
@@ -265,6 +292,8 @@ class Reading:
         self.traffic[kind] = answer["uniques"], lines
 
     def _read_sources(self, kind, path):
+        if self.no_traffic:
+            return
         name = {"referrer": "referrer", "page": "path"}[kind]
         rows = self.client.get(f"/repos/{self.name}/traffic/popular/{path}") or []
         self.sources[kind] = [(row[name], row["count"], row["uniques"]) for row in rows]

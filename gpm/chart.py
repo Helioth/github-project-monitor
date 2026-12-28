@@ -22,7 +22,7 @@ class Chart(Gtk.DrawingArea):
     def __init__(self):
         super().__init__(can_focus=True, hexpand=True, vexpand=True)
         self.set_size_request(300, 190)
-        self.drawing = None
+        self.drawing, self.slots = None, []
         self.pointed = None  # number of the bar or of the day that is looked at
         self.add_events(
             Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK | Gdk.EventMask.BUTTON_PRESS_MASK
@@ -36,10 +36,12 @@ class Chart(Gtk.DrawingArea):
         self.connect("style-updated", lambda *_: self.queue_draw())
 
     def show_drawing(self, drawing, description):
-        self.drawing, self.pointed = drawing, None
+        self.drawing, before = drawing, self.slots
         self.slots = [(bar.first, bar.last) for bar in drawing.bars] or [
             (day, day) for day in days(drawing.first, drawing.last)
         ]
+        if self.slots != before:
+            self.pointed = None
         self.releases = {}
         for day, name in drawing.marks:
             self.releases.setdefault(day, []).append(name)

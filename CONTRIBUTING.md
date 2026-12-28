@@ -28,7 +28,7 @@ Python 3.9 or later, with its standard library, PyGObject and pycairo. Nothing e
 | Files in `gpm/` | Role |
 | --- | --- |
 | `github.py`, `queries.py`, `signin.py` | GitHub: requests, questions and answers, sign-in |
-| `collect.py`, `past.py`, `running.py` | one collection, the past that GitHub still knows; never two collections at once |
+| `collect.py`, `past.py`, `running.py` | one collection, the past that GitHub still knows; never two collections at once, and how far it is |
 | `store.py`, `opening.py` | the history: tables, what they accept and merge rules; daily copies, damaged files |
 | `exchange.py`, `legacy.py`, `rewriting.py` | export and import, version 2.0 |
 | `history.py`, `figures.py`, `scale.py`, `words.py` | calculations: totals, comparisons, charts, texts. No window, no file, no network |

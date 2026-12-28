@@ -3,6 +3,7 @@
 import contextlib
 import sqlite3
 import sys
+import time
 import traceback
 from datetime import datetime, timezone
 
@@ -18,11 +19,14 @@ from .opening import open_history
 from .panel import Panel
 from .preferences import Preferences
 from .store import TooRecent, is_damaged
-from .widgets import ICON, box, button, compact_lists, in_background, label, menu, open_on_github, open_page, say
+from .widgets import ICON, Progress, add_style, box, button, in_background, label, menu, open_on_github, open_page, say
 
 HELP = f"{PAGE}/blob/main/docs/how-it-works.md"
 STALE = 20  # hours after which the figures are collected again, without being asked
 PATIENCE = 1  # hours before trying again after a failure
+INTERRUPTED = "It was interrupted."
+SLOW = 8  # seconds without an answer before saying that GitHub is waited for
+FIRST = "The first collection also reads the past of your repositories. It takes longer this time only."
 NO_DAILY = "The figures are collected only while this window is open. GitHub forgets them after 14 days."
 
 
@@ -38,9 +42,9 @@ class Window(Gtk.ApplicationWindow):
         application.show_theme(self.settings["theme"])
         self.actions = Actions(self, self.settings)
         self.store, self.today = None, datetime.now(timezone.utc).date()
-        self.collector, self.following, self.preferences = None, False, None
+        self.collector, self.following, self.first, self.preferences = None, False, False, None
         self.tried = None  # when this window last started a collection
-        self.unrecorded = ""  # why it failed, if it could not write it in the history
+        self.failure = self.unrecorded = ""  # why it failed, if it could not write it in the history
         self.repositories, self.selected, self.scheduled = [], None, None
         self._build()
         self._make_shortcuts()
@@ -93,7 +97,7 @@ class Window(Gtk.ApplicationWindow):
 
     def _build(self):
         toolbar = self._make_toolbar()
-        self.messages = Gtk.InfoBar(no_show_all=True)
+        self.messages = Gtk.InfoBar(no_show_all=True, margin_bottom=6)
         self.message = label(wrap=True, selectable=True, can_focus=False, max_width_chars=200)
         self.message.show()
         self.messages.get_content_area().add(self.message)
@@ -104,7 +108,7 @@ class Window(Gtk.ApplicationWindow):
         self.paned = Gtk.Paned()
         self.paned.pack1(self.list, resize=False, shrink=False)
         self.paned.pack2(self.panel, resize=True, shrink=False)
-        content = box(self.attention, vertical=True, spacing=8)
+        content = box(self.attention, vertical=True, spacing=8, margin_top=4)
         content.pack_start(self.paned, True, True, 0)
         self.problem = label(wrap=True, selectable=True, can_focus=False)
         self.stack = Gtk.Stack()
@@ -117,7 +121,8 @@ class Window(Gtk.ApplicationWindow):
             "nothing",
         )
         self.stack.add_named(self._make_page(self.problem, button("Try again", clicked=self._open)), "problem")
-        page = box(toolbar, self.messages, vertical=True, spacing=6)
+        self.progress = Progress()
+        page = box(toolbar, self.progress, self.messages, vertical=True, spacing=0)
         page.pack_start(self.stack, True, True, 0)
         self.add(page)
         page.show_all()
@@ -146,14 +151,14 @@ class Window(Gtk.ApplicationWindow):
             self.periods[period] = choice
             periods.pack_start(choice, False, False, 0)
         self.failures = button(clicked=self._show_failures, flat=True, no_show_all=True)
-        self.updated, self.spinner = label(dim=True), Gtk.Spinner(no_show_all=True)
+        self.updated = label(dim=True)
         self.refresh = button(icon="view-refresh-symbolic", help="Collect now (F5)", clicked=self.collect)
         self.menu = menu(
             ("Preferences", self.show_preferences), ("Help", lambda: open_page(self, HELP)), ("About", self.show_about)
         )
         self.menu.set_halign(Gtk.Align.END)
         self.tools = box(self.search, periods, spacing=8)
-        for widget in (self.refresh, self.updated, self.spinner, self.failures):
+        for widget in (self.refresh, self.updated, self.failures):
             self.tools.pack_end(widget, False, False, 0)
         toolbar = box(spacing=8, margin=8, margin_bottom=0)
         toolbar.pack_end(Gtk.MenuButton(label="Menu", popup=self.menu), False, False, 0)
@@ -200,13 +205,15 @@ class Window(Gtk.ApplicationWindow):
         except OSError as error:
             say(self, "The settings could not be written", words.reason(error))
 
-    def reload(self):
-        """Reads the history again. The selection and the position are kept."""
+    def reload(self, only=None):
+        """Reads the history again, or that of one repository. The selection and the position are kept."""
         if not self.store.is_current():
             self._open()
             return
         self.today = datetime.now(timezone.utc).date()
-        self.repositories = figures.load(self.store, self.settings)
+        read = {row["id"]: figures.read(self.store, row) for row in self.store.repositories() if row["id"] == only}
+        known = [read.get(repository.id, repository) for repository in self.repositories]
+        self.repositories = known if read else figures.load(self.store, self.settings)
         names = {}
         for row in self.store.rows("SELECT * FROM names"):
             names.setdefault(row["repository"], []).append(row["name"])
@@ -283,32 +290,33 @@ class Window(Gtk.ApplicationWindow):
         if self.following or not self.store or not self.settings["ready"]:
             return
         command = [sys.executable, str(config.PROGRAM / "collector.py"), "--once", "--no-notification"]
-        self.tried, before = datetime.now(timezone.utc), self._last_run_number()
+        self.tried = datetime.now(timezone.utc)
         self.collector = Gio.Subprocess.new(
             command, Gio.SubprocessFlags.STDERR_PIPE | Gio.SubprocessFlags.STDOUT_SILENCE
         )
-        self.collector.communicate_async(None, None, self._collected, before)
+        self.collector.communicate_async(None, None, self._collected)
         self._follow()
 
-    def _last_run_number(self):
-        run = self.store.last_run()
-        return run["id"] if run else 0
-
-    def _collected(self, process, result, before):
-        """A collection writes in the history why it stopped, unless this is what failed."""
+    def _collected(self, process, result):
         _, _, errors = process.communicate_finish(result)
-        self.collector, self.unrecorded = None, ""
-        if self.store and not process.get_successful() and self._last_run_number() == before:
-            lines = errors.get_data().decode(errors="replace").strip().splitlines()
-            self.unrecorded = lines[-1] if lines else "It was interrupted."
+        lines = errors.get_data().decode(errors="replace").strip().splitlines()
+        if process.get_successful():
+            self.failure = ""
+        elif lines and not process.get_if_signaled():
+            self.failure = lines[-1]
+        self.collector = None
 
     def _follow(self):
         if self.store and not self.following and self.settings["ready"] and (self.collector or running.progress()):
-            self.following = True
+            self.following, self.failure = True, INTERRUPTED
+            self.first = not self.store.value("SELECT count(*) FROM recovered")
+            self.run, self.before = None, self.store.last_run()
+            self.told, self.moved = {}, time.monotonic()
             self.refresh.set_sensitive(False)
-            self.spinner.show()
-            self.spinner.start()
-            GLib.timeout_add(300, self._show_progress)
+            self.updated.get_style_context().remove_class("dim-label")
+            self._show_message()
+            self._show_progress()
+            GLib.timeout_add(100, self._show_progress)
 
     def _show_progress(self):
         if self.store and not self.store.is_current():  # the collector found it damaged and replaced it
@@ -316,19 +324,41 @@ class Window(Gtk.ApplicationWindow):
         if not self.store:
             self.following = False
             return GLib.SOURCE_REMOVE
-        progress = running.progress()
-        if progress or self.collector:
-            text = "Looking at GitHub…"
-            if progress and progress["total"]:
-                text = f"Reading {progress['name']} ({progress['done'] + 1} of {progress['total']})…"
-            self.updated.set_text(text)
+        told = running.progress()
+        if told or self.collector:
+            self._tell_progress(told or self.told)
             return GLib.SOURCE_CONTINUE
         self.following = False
-        self.spinner.stop()
-        self.spinner.hide()
+        complete = self.told.get("share") == 1
+        self.progress.stop(complete)
         self.refresh.set_sensitive(True)
+        self.updated.get_style_context().add_class("dim-label")
+        # A collection writes in the history why it stopped, unless this is what failed
+        run = self.store.last_run()
+        written = run and (not self.before or run["id"] > self.before["id"] or run["started"] == self.run)
+        self.unrecorded = "" if written else self.failure
         self.reload()
+        if self.preferences:
+            self.preferences.show_collection("", complete)
         return GLib.SOURCE_REMOVE
+
+    def _tell_progress(self, told):
+        """The figures of a repository are shown as soon as the next one is being read."""
+        text, share, step = "Looking at GitHub…", told.get("share"), told.get("name")
+        if step:
+            text = f"Reading {step}, {told['position']} of {told['total']}"
+        if told != self.told:
+            self.run, self.moved = told.get("started"), time.monotonic()
+        elif time.monotonic() - self.moved > SLOW:
+            text = "Waiting for GitHub…"
+        former, self.told = self.told, told
+        self.progress.show_share(text, share)
+        self.updated.set_text(text)
+        self.updated.set_tooltip_text(text)
+        if self.preferences:
+            self.preferences.show_collection(text, share)
+        if step and step != former.get("name"):
+            self.reload(only=former.get("repository"))
 
     def _collect_if_stale(self):
         """Without being asked, but not again and again after a failure."""
@@ -361,6 +391,8 @@ class Window(Gtk.ApplicationWindow):
         self._show_message()
 
     def _show_updated(self):
+        if self.following:
+            return
         last = self.store.last_success()
         self.updated.set_text(f"Updated {words.ago(last)}" if last else "Nothing collected yet")
         health = figures.health(self.repositories, self.today)
@@ -399,13 +431,15 @@ class Window(Gtk.ApplicationWindow):
             return "\n".join(self.notes), Gtk.MessageType.INFO, [("OK", self._forget_notes)]
         if not self.store or not self.settings["ready"]:
             return None
+        if self.following and self.first and self.repositories:
+            return FIRST, Gtk.MessageType.INFO, []
         run, left = self.store.last_run(), figures.days_left(self.store.last_success(), self.today)
         reason = self.unrecorded or (run and run["problem"])
-        if reason:
+        if reason and not self.following:
             account = "Preferences", lambda: self.show_preferences("Account")
             action = account if "Preferences › Account" in reason else ("Try again", self.collect)
             return f"The last collection stopped. {reason}", Gtk.MessageType.WARNING, [action]
-        if left is not None:
+        if left is not None and not self.following:
             text = f"In {words.plural(left, 'day')}, figures will be lost." if left else "Figures are being lost."
             text = f"Nothing was collected for a while. {text}"
             return text, Gtk.MessageType.WARNING, [("Collect now", self.collect)]
@@ -526,6 +560,6 @@ class Application(Gtk.Application):
         if not self.window:
             with contextlib.suppress(GLib.Error):  # a system that cannot read SVG pictures
                 Gtk.Window.set_default_icon_from_file(str(ICON))
-            compact_lists()
+            add_style()
             self.window = Window(self)
         self.window.present_with_time(Gdk.CURRENT_TIME)
