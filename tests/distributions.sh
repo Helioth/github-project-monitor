@@ -8,11 +8,8 @@ images=("$@")
     debian:12 ubuntu:22.04 fedora:latest almalinux:9 opensuse/tumbleweed archlinux:latest alpine:latest
 )
 logs="$(mktemp -d)"
-number=90
-while [[ -e /tmp/.X11-unix/X$number ]]; do ((number++)); done
-Xvfb ":$number" -screen 0 1366x900x24 -ac -nolisten tcp >/dev/null 2>&1 &
-screen=$!
-trap 'kill $screen; rm -rf "$logs"' EXIT
+number=90 screens=()
+trap 'kill "${screens[@]}"; rm -rf "$logs"' EXIT
 
 # shellcheck disable=SC2016
 STEPS='
@@ -35,17 +32,22 @@ export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin NO_AT_BRIDGE=1
 sh $program/install.sh --uninstall
 test ! -e $entry && test ! -e $program && echo INSTALLED, TESTED AND REMOVED
 '
-one() {
+one() { # image, its index, its screen
     local image="$1" log="$logs/$2" known=0
     docker image inspect "$image" >/dev/null 2>&1 && known=1
-    timeout 900 docker run --rm --network host -e DISPLAY=":$number" -e PYTHONDONTWRITEBYTECODE=1 \
+    timeout 900 docker run --rm --network host -e DISPLAY=":$3" -e PYTHONDONTWRITEBYTECODE=1 \
         -v /tmp/.X11-unix:/tmp/.X11-unix -v "$PWD:/program:ro" "$image" sh -c "$STEPS" >"$log" 2>&1
     echo $? >"$log.status"
     ((known)) || docker image rm "$image" >/dev/null 2>&1
 }
 for index in "${!images[@]}"; do
-    one "${images[index]}" "$index" &
+    # a screen for each: a theme chosen on a screen changes all the programs on it
+    while [[ -e /tmp/.X11-unix/X$number ]]; do ((number++)); done
+    Xvfb ":$number" -screen 0 1366x900x24 -ac -nolisten tcp >/dev/null 2>&1 &
+    screens+=($!)
+    one "${images[index]}" "$index" "$number" &
     jobs+=($!)
+    ((number++))
 done
 wait "${jobs[@]}"
 failed=0

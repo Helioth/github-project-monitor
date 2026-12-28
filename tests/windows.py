@@ -101,7 +101,7 @@ DESKTOP = Desktop() if BUS else None
 def setUpModule():
     """The desktop is dark when the program starts: this is read, then followed."""
     APPLICATION.show_theme("system")
-    if DESKTOP:
+    if DESKTOP and DESKTOP.scheme == DESKTOP.DARK:  # not again for the next file of tests
         wait(lambda: APPLICATION.appearance.desktop == DESKTOP.DARK)
         DESKTOP.ask_for(DESKTOP.LIGHT)
 
