@@ -1,6 +1,6 @@
 """The preferences. Each change applies at once."""
 
-from . import exchange, figures, launch, opening, schedule, signin, words
+from . import exchange, figures, launch, opening, running, schedule, signin, words
 from .actions import home_relative
 from .appearance import THEMES
 from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
@@ -124,12 +124,12 @@ class Preferences(Gtk.Dialog):
         self.choice.fill()
         self.main.settings_changed("accounts")
         if followed:  # its repositories may never have been listed
-            self.main.collect()
+            self.main.collect_new()
 
     def _other_added(self):
         self.choice.fill()
         self.main.settings_changed("repositories")
-        self.main.collect()
+        self.main.collect_new()
 
     def _forget_token(self):
         try:
@@ -495,23 +495,29 @@ class Preferences(Gtk.Dialog):
 
     def _forget(self):
         name, number = self.forgotten.get_active_text(), int(self.forgotten.get_active_id())
-        if not self._agree(
+        if not running.is_running() and not self._agree(
             f"Forget {name}?",
             "Its history is erased, and GitHub cannot give it back. The copies made before still hold it.",
             "Forget",
         ):
             return
-        with self.store.writing():
-            facts = self.store.repository(number)
-            self.store.forget(number)
-            if facts["github_id"]:
-                kept = {
-                    key: facts[key] for key in ("github_id", "node_id", "name", "private", "fork", "archived", "gone")
-                }
-                self.store.save_repository({**kept, "choice": 0})
+        with running.collection(patience=0) as mine:  # else what it has read of this repository would come back
+            if mine:
+                self._erase(number)
+        if not mine:
+            say(self, f"{name} was not forgotten", running.BUSY)
+            return
         self.choice.fill()
         self._show_data()
         self.main.settings_changed("repositories")
+
+    def _erase(self, number):
+        with self.store.writing():
+            facts = self.store.repository(number)
+            self.store.forget(number)
+            if facts["github_id"]:  # it is still known, to be no longer followed
+                kept = "github_id", "node_id", "name", "private", "fork", "archived", "gone"
+                self.store.save_repository({**{key: facts[key] for key in kept}, "choice": 0})
 
     def _agree(self, title, text, yes):
         dialog = Gtk.MessageDialog(transient_for=self, modal=True, text=title, secondary_text=text)

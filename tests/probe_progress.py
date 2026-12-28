@@ -10,10 +10,11 @@ import gi
 import invented
 from fake_github import issue
 from helpers import ROOT
-from windows import Windows, dialogs, find_button, pixels, settle, setUpModule, wait  # noqa: F401
+from windows import Windows, dialogs, every, find_button, pixels, settle, setUpModule, wait  # noqa: F401
 
 from gpm import clones, exchange, running, scale, update
 from gpm import window as module
+from gpm.choices import OtherRepository
 from gpm.gtk import Gtk
 from gpm.opening import open_history
 
@@ -228,6 +229,63 @@ class Elsewhere(Collecting):
         self.assertTrue(preferences.collect.get_sensitive())
         self.assertFalse(window.unrecorded)
         preferences.destroy()
+
+    def test_forget_waits_for_the_end(self):  # I2
+        """What the collection reads of a repository would come back, or have no place any more."""
+        self.history(2, 30)
+        window = self.open()
+        window.show_preferences("Data")
+        preferences, asked = window.preferences, []
+        self.replace(preferences, "_agree", lambda title, *_: asked.append(title) or True)
+        name = preferences.forgotten.get_active_text()
+        days = f"SELECT count(*) FROM traffic JOIN repositories ON id = repository WHERE name = '{name}'"
+        with running.collection():
+            preferences.forget.clicked()
+            self.assertEqual(self.said(), f"{name} was not forgotten\n{running.BUSY}")
+            self.assertEqual(asked, [], "nothing is asked for nothing")
+        with running.collection(), mock.patch.object(running, "is_running", lambda: False):  # it starts just after
+            preferences.forget.clicked()
+            self.assertEqual(self.said(), f"{name} was not forgotten\n{running.BUSY}")
+        self.assertEqual(window.store.value(days), 30)
+        preferences.forget.clicked()
+        self.assertEqual((len(asked), window.store.value(days), len(window.repositories)), (2, 0, 1))
+        preferences.destroy()
+
+    def test_what_is_added_meanwhile_is_read_too(self):
+        """The collection that is running has already listed what it reads: another one follows it."""
+        self.invented(2)
+        self.add("guild/great-tool", permission="READ")
+        self.fake.organisations = {"octo-guild": None}
+        self.add("octo-guild/bell")
+        window = self.open()
+        for add, name in (
+            (self.add_by_hand, "guild/great-tool"),
+            (self.follow_the_guild, "octo-guild/bell"),
+        ):
+            with self.subTest(name):
+                window.collect()
+                self.follow(window, "tide-clock/traffic/clones", "Reading tide-clock")
+                window.show_preferences()
+                add(window)
+                find = lambda name=name: next((r for r in window.repositories if r.name == name), None)  # noqa: E731
+                self.assertTrue(window.following)
+                self.fake.held = lambda _name: False
+                wait(lambda find=find: find() and find().series["stars"])
+                wait(lambda: not window.following)
+                settle()
+                self.assertFalse(window.following, "one more is enough")
+                window.preferences.destroy()
+
+    def add_by_hand(self, window):
+        other = every(window.preferences, OtherRepository)[0]
+        other.entry.set_text("guild/great-tool")
+        other.button.clicked()
+        wait(other.button.get_sensitive)
+
+    def follow_the_guild(self, window):
+        wait(window.preferences.accounts.get_children)
+        boxes = every(window.preferences.accounts, Gtk.CheckButton)
+        next(check for check in boxes if "octo-guild" in check.get_label()).set_active(True)
 
     def test_import_and_export(self):
         self.history(2, 30)

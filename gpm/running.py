@@ -8,6 +8,7 @@ import time
 from . import config
 
 PATIENCE = 2  # seconds: someone may just be looking whether a collection is running
+BUSY = "A collection is running. Try again when it is finished."
 
 
 def lock_file():

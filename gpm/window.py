@@ -44,6 +44,7 @@ class Window(Gtk.ApplicationWindow):
         self.store, self.today = None, datetime.now(timezone.utc).date()
         self.collector, self.following, self.first, self.preferences = None, False, False, None
         self.tried = None  # when this window last started a collection
+        self.again = False  # whether another one must follow it
         self.failure = self.unrecorded = ""  # why it failed, if it could not write it in the history
         self.repositories, self.selected, self.scheduled = [], None, None
         self._build()
@@ -298,6 +299,11 @@ class Window(Gtk.ApplicationWindow):
         self.collector.communicate_async(None, None, self._collected)
         self._follow()
 
+    def collect_new(self):
+        """Something more is followed. A collection that is running has already listed what it reads."""
+        self.again = self.following
+        self.collect()
+
     def _collected(self, process, result):
         _, _, errors = process.communicate_finish(result)
         lines = errors.get_data().decode(errors="replace").strip().splitlines()
@@ -341,6 +347,9 @@ class Window(Gtk.ApplicationWindow):
         self.reload()
         if self.preferences:
             self.preferences.show_collection("", complete)
+        if self.again:
+            self.again = False
+            self.collect()
         return GLib.SOURCE_REMOVE
 
     def _tell_progress(self, told):

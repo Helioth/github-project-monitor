@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import legacy, opening, running
 from .rewriting import Rewriting, copy_file, is_impossible
-from .store import HISTORY, VERSION, Damaged, TooRecent, expected, greatest, is_damaged, utc_now
+from .store import HISTORY, VERSION, Damaged, Store, TooRecent, expected, greatest, is_damaged, utc_now
 from .words import plural, reason
 
 DATABASE = "history.sqlite3"
@@ -70,8 +70,9 @@ def export(store, path):
             store.copy_to(copy)
             with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
                 archive.write(copy, DATABASE)
-                for name, query in TABLES.items():
-                    archive.writestr(name, _csv(store, query))
+                with contextlib.closing(Store(copy)) as same:  # a collection may be writing in the other one
+                    for name, query in TABLES.items():
+                        archive.writestr(name, _csv(same, query))
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -102,7 +103,7 @@ def merge(store, path):
     """Joins the history of a file to this one, after a copy of the present one. Returns (Merge, copy)."""
     with _readable(path) as (file, left_out), running.collection(patience=0) as mine:
         if not mine:
-            raise Unusable("A collection is running. Try again when it is finished.")
+            raise Unusable(running.BUSY)
         backup = store.path.parent / opening.FOLDER / f"before-import-{utc_now():%Y%m%d-%H%M%S-%f}.sqlite3"
         backup.parent.mkdir(exist_ok=True)
         store.copy_to(backup)

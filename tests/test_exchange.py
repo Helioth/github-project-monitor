@@ -97,6 +97,17 @@ class Version2(Histories):
         )
         self.assertEqual(history.find(name="octo/old"), history.find(name="octo/new"))
 
+    def test_two_programs_join_them_at_once(self):
+        """The preferences look at the account during a collection: the second one finds it already done."""
+        history = self.open()
+        facts = {"github_id": 5, "node_id": "R_5", "name": "octo/new", "created": "2025-01-01"}
+        with history.writing():
+            history.save_repository(facts)
+            number = history.find(name="octo/old")
+            for _program in "window", "collector":
+                history.save_repository(facts, asked_as=number)
+        self.assertEqual([row["name"] for row in history.repositories()], ["octo/new"])
+
     def test_downloads_of_files_that_version_2_did_not_name(self):
         history = self.open()
         number = history.find(name="octo/new")
@@ -201,6 +212,20 @@ class Exchange(Histories):
         self.assertEqual(other.repositories(), [], "the preview wrote something")
         exchange.merge(other, file)
         self.assertEqual(self.content(other), self.content(history))
+
+    def test_an_export_during_a_collection_is_of_one_moment(self):
+        """The tables say the same as the database, whatever is written meanwhile."""
+        history, copy_to = self.open(), store.Store.copy_to
+        self.fill(history, 5, "octo/tool", {"2026-06-10": 12})
+        self.replace(
+            store.Store, "copy_to",
+            lambda self_, path: (copy_to(self_, path), self.fill(history, 5, "octo/tool", {"2026-06-11": 7})),
+        )  # fmt: skip
+        file = self.folder / "export.zip"
+        exchange.export(history, file)
+        with zipfile.ZipFile(file) as archive:
+            days = [row["day"] for row in csv.DictReader(io.StringIO(archive.read("traffic.csv").decode()))]
+        self.assertEqual(days, ["2026-06-10"])
 
     def test_two_computers(self):
         here, there = self.open(), self.other()

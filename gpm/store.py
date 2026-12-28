@@ -285,6 +285,8 @@ class Store:
         ``asked_as`` is the row that was known by its name only: it may be a former name of a
         repository that is already here, and then both histories are joined.
         """
+        if not self.value("SELECT 1 FROM repositories WHERE id = ?", asked_as):
+            asked_as = None  # or another program has just joined them
         identifier = self.find(facts["github_id"], facts["name"]) or asked_as
         if identifier is None:
             identifier = self.connection.execute("INSERT INTO repositories(name) VALUES(?)", (facts["name"],)).lastrowid
