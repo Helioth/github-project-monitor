@@ -32,6 +32,11 @@ signin.from_keyring, signin.keyring_can_be_read = keyring, lambda: os.environ[en
 """
 
 
+def as_cron(line):
+    """The command that cron gives to the shell: it ends at the first %, except if this one is written \\%."""
+    return re.split(r"(?<!\\)%", line)[0].replace("\\%", "%")
+
+
 class Around(TestCase):
     """A computer with one user, whose session may be open: its bus is a real socket."""
 
@@ -113,7 +118,7 @@ class Folders(Around):
         table = self.folder / "crontab"
         if os.environ.get("FAKE_SYSTEMD") == "no":
             line = table.read_text().splitlines()[-1].split(" ", 5)[5]
-            read = line.replace("\\%", "%"), line  # that of BusyBox leaves it to the shell
+            read = as_cron(line), line  # that of BusyBox leaves it to the shell
             shown = [
                 subprocess.run(["sh", "-c", re.sub(r" \S*python\S* .*", "", one)], capture_output=True, env={}).stdout
                 for one in read
@@ -312,8 +317,8 @@ class EveryStart(Around):
     def start(self, kind):
         """What the daily collection says, and the places of the histories."""
         if kind == "cron":
-            line = (self.folder / "crontab").read_text().splitlines()[-1].split(" ", 5)[5].replace("\\%", "%")
-            words, given = ["/bin/sh", "-c", line], self.nothing_else
+            line = (self.folder / "crontab").read_text().splitlines()[-1].split(" ", 5)[5]
+            words, given = ["/bin/sh", "-c", as_cron(line)], self.nothing_else
         else:
             unit = (schedule._units() / f"{schedule.UNIT}.service").read_text()
             words = shlex.split(re.search("^ExecStart=(.*)$", unit, re.M)[1].replace("%%", "%"))
