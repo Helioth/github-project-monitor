@@ -145,6 +145,19 @@ def latest(column):
     return f"{column} = coalesce(excluded.{column}, {column})"
 
 
+def structure(connection):
+    """{table: its columns}"""
+    names = [name for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()]
+    return {name: [row[1] for row in connection.execute(f"PRAGMA table_info({name})")] for name in names}
+
+
+def expected():
+    """The structure of a history of this version."""
+    with contextlib.closing(sqlite3.connect(":memory:")) as model:
+        model.executescript(SCHEMA)
+        return structure(model)
+
+
 class Store:
     """The open file. Rows are read by the name of their columns."""
 
@@ -171,6 +184,9 @@ class Store:
         self.connection.execute("PRAGMA synchronous = NORMAL")
         if version == 0:
             self.connection.executescript(f"BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {VERSION}; COMMIT;")
+        present = structure(self.connection)
+        if any(set(columns) - set(present.get(table, ())) for table, columns in expected().items()):
+            raise sqlite3.DatabaseError("malformed")
 
     def close(self):
         self.connection.close()

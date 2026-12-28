@@ -11,7 +11,9 @@ import tempfile
 from datetime import timedelta
 from pathlib import Path
 
-from .store import VERSION, Store, TooRecent, is_damaged, utc_now
+from .store import VERSION, Store, TooRecent, expected, is_damaged, utc_now
+
+ESSENTIAL = "id", "github_id", "node_id", "name"  # the first columns of a repository
 
 
 class Rewriting:
@@ -22,6 +24,8 @@ class Rewriting:
 
     def __init__(self, source, path, strict=False):
         self.new, self.old, self.strict = Store(path), sqlite3.connect(source), strict
+        if not strict:  # else SQLite refuses to read anything in a file that was cut
+            self.old.execute("PRAGMA writable_schema = ON")
         self.old.text_factory = lambda text: text.decode(errors="replace").replace("\0", "")
         self.rows = self.left_out = 0
 
@@ -66,7 +70,7 @@ class Rewriting:
     def _drop_the_future(self):
         """One day in the year 9999 would make millions of days to draw."""
         tomorrow = (utc_now() + timedelta(days=1)).date().isoformat()
-        for table, columns in tables(self.new).items():
+        for table, columns in expected().items():
             for column in {"day", "until", "created", "gone"} & set(columns):
                 late = self.new.connection.execute(f"DELETE FROM {table} WHERE {column} > ?", (tomorrow,)).rowcount
                 if late and self.strict:
@@ -79,18 +83,12 @@ def is_impossible(error):
     return isinstance(error, sqlite3.IntegrityError) or "non-deterministic" in str(error)
 
 
-def tables(store):
-    """{table: its columns}"""
-    names = [row["name"] for row in store.rows("SELECT name FROM sqlite_master WHERE sql IS NOT NULL")]
-    return {name: [row["name"] for row in store.rows(f"PRAGMA table_info({name})")] for name in names}
-
-
 def rewrite(source, path, strict=False):
     """Writes every row of a file of this version in a new history. Returns (rows, how many were left out)."""
     with Rewriting(source, path, strict) as copy:
         if strict and copy.old.execute("PRAGMA user_version").fetchone()[0] > VERSION:
             raise TooRecent
-        for table, columns in tables(copy.new).items():
+        for table, columns in expected().items():
             question = f"INSERT INTO {table} VALUES({', '.join('?' * len(columns))})"
             if strict:
                 try:
@@ -103,6 +101,13 @@ def rewrite(source, path, strict=False):
             for row in copy.read(table, columns):
                 with copy.one_row():
                     copy.new.connection.execute(question, row)
+                    continue
+                if table == "repositories":  # its figures are worth more than what is said about it
+                    essential = (
+                        f"INSERT INTO repositories({', '.join(ESSENTIAL)}) VALUES({', '.join('?' * len(ESSENTIAL))})"
+                    )
+                    with copy.one_row():
+                        copy.new.connection.execute(essential, row[: len(ESSENTIAL)])
     return copy.rows, copy.left_out
 
 

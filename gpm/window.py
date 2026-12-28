@@ -55,6 +55,7 @@ class Window(Gtk.ApplicationWindow):
         try:
             self.store = open_history()
             self.panel.store = self.store
+            self.notes += self.store.take_notes()
             if self.store.last_success():
                 self.settings["ready"] = True
             if self.settings["ready"]:
@@ -65,7 +66,10 @@ class Window(Gtk.ApplicationWindow):
             if not isinstance(error, (TooRecent, sqlite3.Error, OSError)):
                 traceback.print_exc()
             self._close(self)
-            self.problem.set_text(f"The history cannot be opened.\n\n{words.reason(error)}")
+            reason = words.reason(error)
+            if str(config.data_folder()) not in reason:
+                reason = f"{reason}: {config.history_file()}"
+            self.problem.set_text(f"The history cannot be opened.\n\n{reason}")
             self._show_page("problem")
             self._show_message()
             return
@@ -174,7 +178,6 @@ class Window(Gtk.ApplicationWindow):
 
     def _show_content(self):
         self.actions.clones = clones.remembered()
-        self.notes += self.store.take_notes()
         self.reload()
         self.list.view.grab_focus()
         self.find_clones()

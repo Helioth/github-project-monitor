@@ -328,6 +328,37 @@ class Files(Histories):
         self.assertIn("The history was damaged", again.take_notes()[0])
         self.assertEqual(self.open().take_notes(), [], "it is said once")
 
+    def test_a_repository_is_kept_without_what_is_wrong_about_it(self):
+        history = self.open()
+        self.fill(history, 5, "octo/tool", {"2026-06-10": 12})
+        history.connection.execute("PRAGMA ignore_check_constraints = ON")
+        history.connection.execute("UPDATE repositories SET created = 'soon'")
+        history.close()
+        [row] = self.open().repositories()
+        self.assertEqual((row["github_id"], row["name"], row["created"]), (5, "octo/tool", None))
+
+    def test_a_file_that_was_cut(self):
+        history = self.open()
+        for number in range(1, 40):
+            self.fill(history, number, f"octo/tool-{number}", {f"2026-06-{day:02}": day for day in range(1, 31)})
+        history.close()
+        content = config.history_file().read_bytes()
+        config.history_file().write_bytes(content[: len(content) * 3 // 4])
+        again = self.open()
+        self.assertIn("The history was damaged", again.take_notes()[0])
+        self.assertGreater(again.value("SELECT count(*) FROM traffic"), 300)
+
+    def test_a_table_that_is_missing(self):
+        history = self.open()
+        self.fill(history, 5, "octo/tool", {"2026-06-10": 12})
+        history.connection.execute("DROP TABLE events")
+        history.connection.execute("ALTER TABLE counts RENAME COLUMN forks TO copies")
+        history.close()
+        again = self.open()
+        self.assertEqual(again.value("SELECT sum(views) FROM traffic"), 12)
+        self.assertEqual(again.rows("SELECT * FROM events"), [])
+        self.assertIn("The history was damaged", again.take_notes()[0])
+
     def test_empty_file(self):  # F3: what version 2.0 left after a click
         config.make_folder(config.data_folder())
         config.history_file().touch()

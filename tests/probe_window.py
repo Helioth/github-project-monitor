@@ -7,6 +7,7 @@ import contextlib
 import io
 import itertools
 import os
+import shutil
 import sqlite3
 import sys
 import time
@@ -613,6 +614,25 @@ class Damaged(Windows):
         window = self.open()
         self.picture(window, "damaged-no-folder")
         self.check_that_the_menu_works(window)
+
+    def test_history_that_cannot_be_read(self):
+        """A new one is started: this is said on the page of the first start too."""
+        self.settings["ready"] = False
+        config.write(config.history_file(), "garbage" * 1000)
+        window = self.open()
+        self.assertEqual(window.stack.get_visible_child_name(), "first run")
+        self.assertIn("could not be read any more. A new one was started", window.message.get_text())
+        self.picture(window, "damaged-new-history")
+
+    def test_collection_that_cannot_start(self):
+        """The folder of its lock is a file: nothing can be written in the history about it."""
+        self.history(1, 3)
+        window = self.open()
+        shutil.rmtree(config.state_folder(), ignore_errors=True)
+        config.state_folder().write_text("a file where a folder should be")
+        window.collect()
+        wait(lambda: not window.following)
+        self.assertIn("The last collection stopped. File exists", window.message.get_text())
 
     def test_unexpected_error(self):
         self.history(1, 3)
