@@ -487,7 +487,8 @@ def look_at_account(settings):
         client = Client(sign_in.token)
         collection = Collection(store, client, settings, sign_in)
         organisations = collection.find_repositories()
-        collection.try_traffic()
+        if client.scopes is None or client.scopes & {"repo", "public_repo"}:  # else it is known, and said below
+            collection.try_traffic()
         missing = _missing(client.scopes, sign_in)
         if collection.unlisted and not missing:
             missing = f"Your organisations cannot be listed with this sign-in. {collection.unlisted}"

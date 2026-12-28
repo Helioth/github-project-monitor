@@ -324,6 +324,10 @@ class Rights(Collections):
                 account = look_at_account(self.settings)
                 missing = "Private repositories cannot be read with this sign-in. "
                 self.assertEqual((account.origin, account.missing), (origin, missing + to_allow.format("repo")))
+                self.fake.scopes = "read:org"
+                account = look_at_account(self.settings)
+                self.assertIn("The traffic of the repositories cannot be read with this sign-in.", account.missing)
+                self.assertEqual(account.problem, "", "what to do is said once")
                 self.fake.scopes = "repo"
                 missing = "Your organisations cannot be listed with this sign-in. "
                 self.assertEqual(look_at_account(self.settings).missing, missing + to_allow.format("read:org"))
