@@ -5,7 +5,7 @@ import os
 import sqlite3
 import sys
 
-from . import NAME, VERSION, config, exchange, notify, schedule, words
+from . import NAME, VERSION, config, exchange, notify, schedule, signin, words
 from .collect import collect
 from .github import elsewhere
 from .opening import open_history
@@ -64,7 +64,7 @@ def _daily(time):
         print("The daily collection is off.")
     else:
         schedule.enable(time)
-        print(f"The figures are now collected every day at {time}.")
+        print(f"The figures are now collected every day at {time}. {signin.for_the_daily_collection()}".strip())
     return 0
 
 

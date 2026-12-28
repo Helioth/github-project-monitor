@@ -77,8 +77,10 @@ class SignInBox(Gtk.Box):
         if isinstance(account, Exception):
             self.state.set_text(f"The history cannot be opened. {words.reason(account)}")
             return
-        signed_in = f"Signed in as {account.login}, with {account.origin}." if account.login else ""
-        self.state.set_text("\n".join(filter(None, [signed_in, account.missing, account.problem, elsewhere()])))
+        signed_in = [f"Signed in as {account.login}, with {account.origin}."] if account.login else []
+        if signed_in:
+            signed_in.append(signin.for_the_daily_collection())
+        self.state.set_text("\n".join(filter(None, [*signed_in, account.missing, account.problem, elsewhere()])))
         # Only the ways that would be used: a variable comes first, then GitHub CLI, then a token of the keyring
         self.ways.set_visible(not account.login and not account.origin.startswith("the variable"))
         self.by_token.set_visible(account.origin != signin.GITHUB_CLI)

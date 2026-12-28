@@ -181,9 +181,13 @@ class FirstStart(Windows):
         self.picture(window, "first-refused")
         os.environ["GH_TOKEN"] = "invented"
         self.assertEqual(look("the variable GH_TOKEN"), (False, False))
+        self.assertNotIn("daily collection", sign_in.state.get_text())
+        self.fake.failures = {}
+        sign_in.again.clicked()
+        wait(lambda: "The daily collection does not see the variable GH_TOKEN if" in sign_in.state.get_text())
+        self.picture(window, "first-variable")
 
         del os.environ["GH_TOKEN"], os.environ["FAKE_GH"]
-        self.fake.failures = {}
         window.show_preferences("Account")
         preferences = window.preferences
         wait(preferences.forget_token.get_mapped)

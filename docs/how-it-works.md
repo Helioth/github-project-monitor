@@ -86,6 +86,7 @@ The folders of the XDG variables are used if they are set. To remove everything,
 ## If something goes wrong
 
 - **“You are not signed in”**: run `gh auth status`, then `gh auth login`.
+- **“You are not signed in”, but only in the daily collection**: your token is in the variable `GH_TOKEN` or `GITHUB_TOKEN`, set for the terminals only, in `~/.bashrc` for example. systemd and cron do not read this file. Remove the variable from there, open a new terminal, then run `gh auth login`.
 - **“cannot be read with this sign-in”**, or **“cannot be listed”**: your token lacks a right. What to do depends on where it comes from, which Preferences › Account says. The first of these that exists is used:
   - the variable `GH_TOKEN`, then `GITHUB_TOKEN`: put a token with the rights `repo` and `read:org` in it, or remove it. As long as it is there, GitHub CLI refuses to change its own sign-in;
   - GitHub CLI: run `gh auth refresh --scopes repo,read:org`;

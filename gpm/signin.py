@@ -66,11 +66,25 @@ def find_program(name):
     return shutil.which(name) or shutil.which(name, path=os.pathsep.join(places))
 
 
+def _variable():
+    return next((name for name in VARIABLES if os.environ.get(name)), "")
+
+
+def for_the_daily_collection():
+    """What to know when the sign-in is a variable: a timer does not have those of a terminal."""
+    if not _variable():
+        return ""
+    return (
+        f"The daily collection does not see the variable {_variable()} if it is only set for the terminals, in"
+        " ~/.bashrc for example. To be sure, remove it from there, then sign in with “gh auth login”."
+    )
+
+
 def find():
     """The present sign-in, or None."""
-    for name in VARIABLES:  # GitHub CLI would give them as if they were its own
-        if os.environ.get(name):
-            return SignIn(os.environ[name].strip(), f"the variable {name}")
+    name = _variable()  # GitHub CLI would give it as if it were its own
+    if name:
+        return SignIn(os.environ[name].strip(), f"the variable {name}")
     token = _from_github_cli()
     if token:
         return SignIn(token, GITHUB_CLI)
