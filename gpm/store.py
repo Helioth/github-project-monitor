@@ -549,6 +549,10 @@ class Store:
         found = self.rows("SELECT * FROM runs ORDER BY id DESC LIMIT 1")
         return found[0] if found else None
 
+    def last_failures(self):
+        """What the last collection could not read, as (name, what, reason)."""
+        return self.rows("SELECT name, what, reason FROM failures WHERE run = (SELECT max(id) FROM runs)")
+
     def last_success(self):
         """When something was last collected."""
         return self.value("SELECT finished FROM runs WHERE collected > 0 ORDER BY id DESC LIMIT 1")

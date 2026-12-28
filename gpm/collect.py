@@ -22,6 +22,14 @@ BATCH = 10  # repositories in one question
 STEPS = 8  # what is read of a repository each day, a request each if nothing much happened
 NO_SIGN_IN = "You are not signed in to GitHub. See Preferences › Account, or run “gh auth login”."
 NOT_YOURS = "GitHub shows the traffic of a repository to its maintainers only."
+# The right that a fine-grained token needs for each thing. For a classic one, it is always “repo”
+RIGHTS = {
+    "traffic": "Administration",
+    "releases": "Contents",
+    "issues": "Issues",
+    "pull requests": "Pull requests",
+    "tests of the branch": "Commit statuses",
+}
 
 
 @dataclass
@@ -75,7 +83,7 @@ class Collection:
         self.progress = progress or running.Progress()
         client.answered = self.progress.answered
         self.result = Result()
-        self.login = None
+        self.login, self.unlisted = None, ""  # why your organisations could not be listed
         self.today = []  # (our number, answer of GitHub) of the repositories that were read
         self.past = {}  # position of a repository: number of requests for its past
 
@@ -115,18 +123,43 @@ class Collection:
         return None
 
     def _failed(self, name, what, reason):
-        self.result.failures.append((name, what, str(reason)))
+        """Records once why something could not be read, and what to do about it. Returns this text."""
+        text = str(reason)
+        if isinstance(reason, NotPermitted):
+            text = f"{text.rstrip('.')}. {self._how_to_allow(what, text)}".strip()
+        if (name, what, text) not in self.result.failures:
+            self.result.failures.append((name, what, text))
+        return text
+
+    def _how_to_allow(self, what, reason):
+        """The right that the sign-in lacks, or nothing if this is not the reason."""
+        right = next((right for part, right in RIGHTS.items() if what.endswith(part)), "")
+        scopes = self.client.scopes
+        if not right or "organization" in reason or scopes and "repo" in scopes:  # GitHub says what its owners decided
+            return ""
+        if scopes is None:  # a fine-grained token does not tell its rights
+            return (
+                f"Give the token access to the repository, with the right to read “{right}”,"
+                " or sign in with “gh auth login”."
+            )
+        return "To allow it: gh auth refresh --scopes repo"
 
     # ------------------------------------------------------------------------ which repositories
 
     def find_repositories(self):
         """Lists the repositories of your accounts. Returns the names of your organisations."""
-        viewer = self.client.graphql(queries.VIEWER)[0].get("viewer")
+        try:
+            data, errors = self.client.graphql(queries.VIEWER)
+            self.unlisted = str(graphql_problem(errors)) if errors else ""
+        except NotPermitted as reason:
+            data, self.unlisted = self.client.graphql(queries.LOGIN)[0], str(reason)
+        viewer, accounts = data.get("viewer"), self.settings["accounts"]
         if not viewer:
             raise Failed("GitHub did not tell which account is signed in.")
         self.login = viewer["login"]
         organisations = [node["login"] for node in dig(viewer, "organizations", "nodes") or [] if node]
-        accounts = self.settings["accounts"]
+        if self.unlisted:  # those that you follow are read all the same
+            organisations += sorted({name for name in accounts if accounts[name]} - {self.login, *organisations})
         for account in (self.login, *organisations):
             if accounts.get(account, account == self.login):
                 self._attempt(account, "repositories", lambda account=account: self._list(account))
@@ -161,13 +194,24 @@ class Collection:
         with self.store.writing():
             self.store.save_repository(queries.repository_facts(node), asked_as=row["id"])
 
+    def try_traffic(self):
+        """Whether this sign-in may read the traffic, tried on one repository: one that was refused, if there is any."""
+        yours = [
+            row
+            for row in self.store.repositories()
+            if row["node_id"] and not row["gone"] and row["permission"] in queries.CAN_PUSH
+            if config.is_followed(row, self.settings, self.login)
+        ]
+        if yours:
+            name = min(yours, key=lambda row: not row["no_traffic"])["name"]
+            with contextlib.suppress(Stop):  # it will be known another time
+                self._attempt(name, "traffic", lambda: self.client.get(f"/repos/{name}/traffic/views", per="day"))
+
     # ------------------------------------------------------------------------ what is asked of you
 
     def _read_requests(self):
         for kind, query in queries.SEARCHES.items():
-            self._attempt(
-                "GitHub", f"what is asked of you ({kind})", lambda kind=kind, query=query: self._ask(kind, query)
-            )
+            self._attempt("GitHub", queries.ASKED[kind], lambda kind=kind, query=query: self._ask(kind, query))
 
     def _ask(self, kind, query):
         refused = []
@@ -207,7 +251,7 @@ class Collection:
                 for index, row in enumerate(rows):
                     self._read_batch([row], position + index)
             else:
-                self._failed(rows[0]["name"], "everything", reason)
+                self._refused(rows[0], reason)
             return
         now = self.client.now
         for index, (row, node) in enumerate(zip(rows, nodes)):
@@ -221,13 +265,24 @@ class Collection:
             elif any(error.get("type") == "NOT_FOUND" for error in own):
                 self._mark_gone(row)
             else:
-                self._failed(row["name"], "everything", graphql_problem(own))
+                self._refused(row, graphql_problem(own))
+
+    def _refused(self, row, reason):
+        """A whole repository, by an organisation for example. Its traffic is then being lost too."""
+        text = self._failed(row["name"], "everything", reason)
+        if isinstance(reason, NotPermitted) and row["permission"] in queries.CAN_PUSH:
+            with self.store.writing():
+                self.store.save_repository({**{key: row[key] for key in ("github_id", "name")}, "no_traffic": text})
 
     def _read(self, row, node, errors):
         """Reads first, without holding the database, then writes everything in one transaction."""
-        reading = Reading(self, row, node, {error["path"][2] for error in errors if len(error["path"]) > 2})
+        refused = {error["path"][2] for error in errors if len(error["path"]) > 2}
+        if "viewerPermission" in refused:
+            node["viewerPermission"] = row["permission"]
+        reading = Reading(self, row, node, refused)
         for error in errors:
-            self._failed(node["nameWithOwner"], " ".join(map(str, error["path"][2:])), graphql_problem([error]))
+            what = queries.PARTS.get(error["path"][2] if len(error["path"]) > 2 else "", "some details")
+            self._failed(node["nameWithOwner"], what, graphql_problem([error]))
         try:
             reading.read(self.progress)
         finally:  # what was read before GitHub asked to stop is kept
@@ -270,10 +325,10 @@ class Reading:
             steps += [
                 ("views", partial(self._read_traffic, "views")),
                 ("clones", partial(self._read_traffic, "clones")),
-                ("referrers of the traffic", partial(self._read_sources, "referrer", "referrers")),
-                ("paths of the traffic", partial(self._read_sources, "page", "paths")),
-                ("activity of the issues", partial(self._read_activity, "issue")),
-                ("activity of the pulls", partial(self._read_activity, "pull")),
+                ("referring sites", partial(self._read_sources, "referrer", "referrers")),
+                ("popular pages", partial(self._read_sources, "page", "paths")),
+                ("issues", partial(self._read_activity, "issue")),
+                ("pull requests", partial(self._read_activity, "pull")),
                 ("what waits for an answer", self._look_for_the_lost),
             ]
         if dig(self.node, "releases", "totalCount"):
@@ -283,10 +338,12 @@ class Reading:
             self.attempt(what, action)
 
     def _read_traffic(self, kind):
+        if self.no_traffic:  # refused a moment ago
+            return
         try:
             answer = self.client.get(f"/repos/{self.name}/traffic/{kind}", per="day")
-        except NotPermitted as reason:
-            self.no_traffic = str(reason)
+        except NotPermitted as reason:  # not a normal state for who maintains it: these days are being lost
+            self.no_traffic = self.failed("traffic", reason)
             return
         lines = [(line["timestamp"][:10], int(line["count"]), int(line["uniques"])) for line in answer[kind]]
         self.traffic[kind] = answer["uniques"], lines
@@ -324,7 +381,7 @@ class Reading:
                 events += queries.events(item, source, self.login)
                 waiting[item["url"]] = queries.waiting(item, source, self.login, self.row["id"], self.name)
         if refused:  # the same days are read again next time
-            self.failed(f"part of the {source}s", graphql_problem(refused))
+            self.failed(f"part of the {past.KINDS[f'{source}s']}", graphql_problem(refused))
         self.activity[source] = events, waiting, None if refused else stamp(now - OVERLAP)
 
     def _complete(self, item, what, since):
@@ -350,6 +407,9 @@ class Reading:
                 found = dig(data, "node", f"n{number}", "url")
                 if f"n{number}" in absent or (found and found.rsplit("/", 1)[-1] != number):
                     self.lost.append(url)
+            others = [error for error in errors if error.get("type") != "NOT_FOUND"]
+            if others:
+                raise graphql_problem(others)
 
     # ------------------------------------------------------------------------ writing
 
@@ -412,8 +472,12 @@ def look_at_account(settings):
         client = Client(sign_in.token)
         collection = Collection(store, client, settings)
         organisations = collection.find_repositories()
-        problem = "\n".join(reason for _, _, reason in collection.result.failures)
-        return Account(collection.login, sign_in.origin, organisations, _missing(client.scopes), problem)
+        collection.try_traffic()
+        missing = _missing(client.scopes)
+        if collection.unlisted and not missing:
+            missing = f"Your organisations cannot be listed with this sign-in. {collection.unlisted}"
+        problem = "\n".join(words.failures(collection.result.failures))
+        return Account(collection.login, sign_in.origin, organisations, missing, problem)
     except Problem as reason:
         return Account(origin=sign_in.origin, problem=str(reason))
     finally:

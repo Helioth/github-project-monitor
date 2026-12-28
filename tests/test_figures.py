@@ -13,8 +13,8 @@ from gpm.store import stamp, utc_now
 TODAY = d("2026-06-15")
 
 
-def repository(number=1, born="2025-01-01", no_traffic=None, **series):
-    row = {"no_traffic": no_traffic, "gone": None}
+def repository(number=1, born="2025-01-01", no_traffic=None, yours=False, **series):
+    row = {"no_traffic": no_traffic, "permission": "ADMIN" if yours else "READ", "gone": None, "private": 1}
     found = figures.Repository(number, f"octo/tool-{number}", row, d(born))
     for key in figures.METRICS:
         found.series[key], found.provisional[key] = series.get(key, {}), set()
@@ -99,6 +99,30 @@ class Figures(unittest.TestCase):
         self.assertIn("GitHub shows it to its maintainers only.", found.help)
         self.assertEqual(self.figure("stars", other).note, "no data yet")
 
+    def test_a_traffic_that_is_refused_is_not_that_of_someone_else(self):  # J1
+        reason = "GitHub does not allow it. Give the token the right."
+        other = repository(1, no_traffic="its maintainers only")
+        refused, known = repository(2, no_traffic=reason, yours=True), repository(3, views=daily(30, 2), yours=True)
+        found = self.figure("views", other, refused)
+        self.assertEqual((found.value, found.note), (words.UNKNOWN, "refused"))
+        self.assertIn(reason, found.help)
+        found = self.figure("views", other, refused, known)
+        self.assertEqual((found.value, found.note), ("58", "1 of 2 repositories"), "yours is waited for")
+        self.assertIn(f"The traffic of tool-2 is refused now. {reason}", found.help)
+        self.assertNotIn(reason, self.figure("stars", refused).help)
+        refused.series["views"] = daily(10, 5, TODAY - timedelta(days=20))
+        found = self.figure("views", refused)
+        self.assertEqual((found.value, found.note), ("50", "10 of 30 days"))
+        self.assertIn(reason, found.help)
+
+    def test_what_github_does_not_find_may_be_hidden(self):
+        absent = repository()
+        self.assertEqual(absent.absent, "")
+        absent.row["gone"] = "2026-06-14"
+        self.assertEqual(absent.absent, "not found on GitHub since 2026-06-14: deleted, or hidden from your sign-in")
+        absent.row["private"] = 0
+        self.assertEqual(absent.absent, "not found on GitHub since 2026-06-14: deleted")
+
     def test_a_past_that_is_too_long_is_said(self):  # G17
         busy = repository(issues=daily(3, 9000, TODAY))
         busy.too_many = {"issues"}
@@ -169,6 +193,8 @@ class Drawings(unittest.TestCase):
     def test_why_it_is_empty(self):
         reason = "Only those who can push see it."
         self.assertEqual(self.draw("views", repository(no_traffic=reason)).empty, reason)
+        refused = repository(2, no_traffic="Give the token the right.", yours=True)
+        self.assertEqual(self.draw("views", repository(no_traffic=reason), refused).empty, "Give the token the right.")
         self.assertIn("next collection", self.draw("stars", repository(no_traffic=reason)).empty)
 
     def test_curve(self):

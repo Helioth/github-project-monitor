@@ -14,7 +14,7 @@ import zipfile
 from datetime import timedelta
 from unittest import mock
 
-from fake_github import release
+from fake_github import NO_RIGHT, release
 from helpers import ROOT
 from windows import APPLICATION, Windows, dialogs, every, find_button, settle, setUpModule, wait  # noqa: F401
 
@@ -420,6 +420,45 @@ class State(Windows):
         self.assertTrue(window.messages.get_visible())
         self.assertIn("sign", window.message.get_text())
         self.picture(window, "main-problem")
+
+    def test_a_right_that_is_missing(self):  # J1
+        """What GitHub refuses of your own repositories is said, until it is given again."""
+        os.environ["GH_TOKEN"] = "invented"
+        for name in ("octo/one", "octo/two", "octo/three"):
+            self.fake.add(name, views={self.fake.day(1): (30, 9)}, stars={self.fake.day(3): 5})
+        window = self.open()
+        wait(lambda: len(window.repositories) == 3 and not window.following)
+        self.assertFalse(window.messages.get_visible())
+
+        def collect(*refused):
+            self.fake.failures = {f"{name}/traffic": NO_RIGHT for name in refused}
+            window.collect()
+            wait(lambda: not window.following)
+            views = window.panel.tiles["views"]
+            return window.messages.get_visible() and window.message.get_text(), views.note.get_text()
+
+        message, note = collect("one", "two")
+        self.assertIn("The traffic of one, two was known and is refused now.", message)
+        self.assertIn("with the right to read “Administration”, or sign in with “gh auth login”.", message)
+        self.assertEqual(window.failures.get_label(), "2 incomplete")
+        self.assertNotIn("maintainers only", note)
+        self.picture(window, "main-refused")
+        window.failures.clicked()
+        self.assertIn("octo/one, octo/two, traffic: GitHub does not allow it", self.said())
+        find_button(window.messages, "Preferences").clicked()
+        account = every(window.preferences, choices.SignInBox)[0].state
+        wait(lambda: "octo/one, traffic: GitHub does not allow it" in account.get_text())
+        self.picture(window.preferences, "preferences-refused")
+        window.preferences.destroy()
+
+        window.reload()
+        find_button(window.messages, "OK").clicked()
+        self.assertEqual(collect("one", "two")[0], False, "this was said")
+        self.assertEqual(window.failures.get_label(), "2 incomplete", "but it is still so")
+        self.assertIn("The traffic of three was known", collect("one", "two", "three")[0])
+        self.assertEqual(collect(), (False, "14 of 30 days"))
+        self.assertFalse(window.failures.get_visible())
+        self.assertIn("The traffic of one was known", collect("one")[0], "it was given back meanwhile")
 
     def test_eleven_days_without_collection(self):
         self.history(2, 30)

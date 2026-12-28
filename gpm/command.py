@@ -118,6 +118,8 @@ def _status():
             print(note["text"])
         if run and run["problem"]:
             print(f"The last one stopped: {run['problem']}")
+        for line in words.failures(store.last_failures()):
+            print(f"Not read: {line}")
         daily = schedule.state()
         print(f"Daily collection: {f'every day at {daily.time}' if daily.time else 'off'}")
         if daily.broken:

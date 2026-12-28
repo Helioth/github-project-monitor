@@ -151,7 +151,7 @@ class Bar(Collecting):
         found = self.follow(window, f"{sorted(self.fake.repositories)[26]}/traffic/views", "27 of 40")
         self.picture(window, "progress-forty")
         self.check(found + self.follow(window))
-        self.assertEqual(window.last_failures(), [])
+        self.assertEqual(window.store.last_failures(), [])
 
 
 class Interrupted(Collecting):

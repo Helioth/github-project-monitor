@@ -391,13 +391,16 @@ class Window(Gtk.ApplicationWindow):
 
     def _show_state(self):
         self._show_updated()
-        failures = self.last_failures()
-        count = len({row["name"] for row in failures})
+        count = len({row["name"] for row in self.store.last_failures()})
         self.failures.set_visible(bool(count))
         self.failures.set_label(f"{count} incomplete")
         self.failures.set_tooltip_text(
             "Some figures could not be read, or the history could not be copied. Click for the reasons."
         )
+        told = [name for name in self.settings["refused"] if name in {r.name for r in self._refusals()}]
+        if told != self.settings["refused"]:  # GitHub gives it again: another refusal will be said too
+            self.settings["refused"] = told
+            self._save_settings()
         self._show_message()
 
     def _show_updated(self):
@@ -408,11 +411,8 @@ class Window(Gtk.ApplicationWindow):
         health = figures.health(self.repositories, self.today)
         self.updated.set_tooltip_text(f"Last collection: {words.moment(last)}\n{health}" if last else health)
 
-    def last_failures(self):
-        return self.store.rows("SELECT * FROM failures WHERE run = (SELECT max(id) FROM runs)")
-
     def _show_failures(self):
-        lines = [f"{row['name']}, {row['what']}: {row['reason']}" for row in self.last_failures()[:20]]
+        lines = words.failures(self.store.last_failures())[:20]
         text = "The known figures were kept. The rest will be tried again at the next collection."
         say(self, "The last collection is not complete", "\n".join([*lines, "", text]))
 
@@ -453,6 +453,12 @@ class Window(Gtk.ApplicationWindow):
             text = f"In {words.plural(left, 'day')}, figures will be lost." if left else "Figures are being lost."
             text = f"Nothing was collected for a while. {text}"
             return text, Gtk.MessageType.WARNING, [("Collect now", self.collect)]
+        lost = [r for r in self._refusals() if r.name not in self.settings["refused"]]
+        if lost:
+            text = f"The traffic of {words.names([r.short for r in lost])} was known and is refused now."
+            text = f"{text} The days that are not read within two weeks are lost. {lost[0].row['no_traffic']}"
+            account = "Preferences", lambda: self.show_preferences("Account")
+            return text, Gtk.MessageType.WARNING, [account, ("OK", self._refusals_told)]
         if self.scheduled and self.scheduled.broken:
             text = "The daily collection does not work: the program that it starts is not there any more."
             return text, Gtk.MessageType.WARNING, [("Repair it", self._enable_daily)]
@@ -460,6 +466,15 @@ class Window(Gtk.ApplicationWindow):
             actions = [("Collect every day", self._enable_daily), ("Not now", self._forget_daily)]
             return NO_DAILY, Gtk.MessageType.INFO, actions
         return None
+
+    def _refusals(self):
+        """The repositories whose traffic was known, and is refused now."""
+        return [r for r in self.repositories if r.refused and (r.series["views"] or r.series["clones"])]
+
+    def _refusals_told(self):
+        self.settings["refused"] = [r.name for r in self._refusals()]
+        self._save_settings()
+        self._show_message()
 
     def _message_answered(self, _bar, number):
         if 0 <= number < len(self.answers):

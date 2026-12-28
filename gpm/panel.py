@@ -122,7 +122,7 @@ class Panel(Gtk.ScrolledWindow):
     @staticmethod
     def _about(repository):
         row = repository.row
-        states = [f"not available on GitHub since {row['gone']}"] if row["gone"] else []
+        states = [repository.absent] if row["gone"] else []
         states += [name for name in ("private", "fork", "archived") if row[name]]
         return " · ".join([*states, row["description"] or "No description"])
 
@@ -238,7 +238,7 @@ class Panel(Gtk.ScrolledWindow):
     # ------------------------------------------------------------------------ lists
 
     def _show_sources(self, single):
-        self.traffic.set_visible(bool(single) and not single.row["no_traffic"])
+        self.traffic.set_visible(bool(single) and (single.refused or not single.row["no_traffic"]))
         for kind, grid in (("referrer", self.referrers), ("page", self.pages)):
             clear(grid)
             rows = self.store.sources(single.id, kind)[:LISTED] if single else []

@@ -14,6 +14,7 @@ fragment listed on Repository{
 _PAGE = "pageInfo{hasNextPage endCursor}"
 
 VIEWER = "{ viewer{ login organizations(first: 100){ nodes{ login } } } }"
+LOGIN = "{ viewer{ login } }"  # for a token that may not list the organisations
 
 # The repositories that belong to a user or to an organisation
 OWNED = f"""{_LISTED}
@@ -42,6 +43,14 @@ query($ids: [ID!]!){{
     defaultBranchRef{{ name target{{ ... on Commit{{ oid committedDate statusCheckRollup{{ state }} }} }} }}
   }} }}
 }}"""
+
+# What GitHub may refuse in this answer, as it is said in the window
+PARTS = {
+    "stargazerCount": "stars", "forkCount": "forks", "watchers": "watchers", "releases": "releases",
+    "issues": "issues", "everyIssue": "issues", "lastIssue": "issues",
+    "pullRequests": "pull requests", "everyPull": "pull requests", "lastPull": "pull requests",
+    "defaultBranchRef": "tests of the branch",
+}  # fmt: skip
 
 # The dates of everything that ever happened, to rebuild the totals of the past
 _DATED = (
@@ -125,6 +134,7 @@ SEARCHES = {
     "review": "is:open is:pr archived:false review-requested:@me sort:updated-desc",
     "assigned": "is:open archived:false assignee:@me sort:updated-desc",
 }
+ASKED = {"review": "requests for your review", "assigned": "what is assigned to you"}  # as they are said
 
 
 def repository_facts(node):

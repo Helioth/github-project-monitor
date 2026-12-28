@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 UNKNOWN = "–"
+MOST = 4  # names in a sentence
 
 
 def number(value):
@@ -38,6 +39,18 @@ def evolution(now, before, share=1):
 
 def plural(count, singular, several=""):
     return f"{number(count)} {singular if count == 1 else several or f'{singular}s'}"
+
+
+def names(several):
+    return ", ".join(several[:MOST]) + (f" and {len(several) - MOST} more" if len(several) > MOST else "")
+
+
+def failures(rows):
+    """What could not be read, as (name, what, reason): one line for all those that have the same reason."""
+    found = {}
+    for name, what, reason in rows:
+        found.setdefault((what, reason), []).append(name)
+    return [f"{names(several)}, {what}: {reason}" for (what, reason), several in found.items()]
 
 
 def day(date, year=True):

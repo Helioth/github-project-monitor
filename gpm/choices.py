@@ -25,7 +25,7 @@ class SignInBox(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.settings, self.found = settings, found
         self.state, self.spinner = label(wrap=True, selectable=True, can_focus=False, hexpand=True), Gtk.Spinner()
-        self.again = button("Check again", clicked=self.look)
+        self.again = button("Check again", clicked=self.look, valign=Gtk.Align.CENTER)
         self.pack_start(box(self.spinner, self.state, self.again, spacing=8), False, False, 0)
         self.ways = self._make_ways()
         self.pack_start(self.ways, False, False, 0)

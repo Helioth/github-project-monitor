@@ -12,11 +12,11 @@ import unittest
 from datetime import timedelta
 from unittest import mock
 
-from fake_github import FakeGitHub, issue, release, review, word
+from fake_github import NO_RIGHT, FakeGitHub, issue, release, review, word
 from helpers import ROOT, TestCase
 
 from gpm import command, config, figures, github, past, running
-from gpm.collect import NOT_YOURS, add_by_name, collect
+from gpm.collect import NOT_YOURS, add_by_name, collect, look_at_account
 from gpm.opening import open_history
 from gpm.store import Store, expected
 
@@ -126,7 +126,7 @@ class Refusals(Collections):
     def test_a_field_that_is_not_permitted_is_unknown(self):
         self.fake.add("octo/tool", forbidden=["issues", "defaultBranchRef"])
         result = self.collect(clean=False)
-        self.assertEqual([failure[1] for failure in result.failures], ["issues", "defaultBranchRef"])
+        self.assertEqual([failure[1] for failure in result.failures], ["issues", "tests of the branch"])
         self.assertEqual(self.rows("SELECT issues, pulls, watchers FROM counts"), [(None, 0, 1)])
 
     def test_one_repository_that_breaks_the_question_does_not_deprive_the_others(self):
@@ -225,6 +225,162 @@ class Refusals(Collections):
             command.main(["--once"])
         written = b"".join(path.read_bytes() for path in self.folder.rglob("*") if path.is_file())
         self.assertNotIn(b"ghp_secret", written + output.getvalue().encode())
+
+
+class Rights(Collections):
+    """J1: what the token may not read of your own repositories is said, with what to do. It is not a normal state."""
+
+    ADMINISTRATION = (
+        "GitHub does not allow it: Resource not accessible by personal access token. Give the token access to the"
+        " repository, with the right to read “Administration”, or sign in with “gh auth login”."
+    )
+
+    def days(self, number):
+        """One collection a day; there were visitors every day. Returns the failures of the last one."""
+        for _ in range(number):
+            self.fake.advance(days=1)
+            for repository in self.fake.repositories.values():
+                repository["views"][self.fake.day(1)] = repository["clones"][self.fake.day(1)] = (10, 3)
+            found = self.collect(clean=False)
+            self.assertEqual(found.problem, "")
+        return found.failures
+
+    def refusals(self):
+        return dict(self.rows("SELECT name, no_traffic FROM repositories"))
+
+    def test_traffic_known_then_refused_then_given_again(self):
+        self.fake.add("octo/tool")
+        self.assertEqual(self.days(5), [])
+        known = self.traffic()
+        self.fake.failures = {"/traffic/": NO_RIGHT}
+        self.assertEqual(self.days(20), [("octo/tool", "traffic", self.ADMINISTRATION)])
+        self.assertEqual(self.traffic(), known)
+        self.assertEqual(self.refusals(), {"octo/tool": self.ADMINISTRATION})
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            command.main(["--status"])
+        self.assertIn(f"\nNot read: octo/tool, traffic: {self.ADMINISTRATION}\n", said.getvalue())
+        self.assertEqual([tuple(row) for row in self.rows("SELECT what FROM failures")], [("traffic",)] * 20)
+        self.fake.failures = {}
+        self.assertEqual(self.days(1), [])
+        self.assertEqual(self.refusals(), {"octo/tool": ""})
+        last = {self.fake.day(number) for number in range(1, 15)}  # what GitHub still has
+        self.assertEqual(set(self.traffic()), {*known, *last})
+
+    def test_refused_from_the_first_day_in_one_repository_among_several(self):
+        for name in ("octo/one", "octo/two"):
+            self.fake.add(name)
+        self.fake.add("octo/library", permission="READ")  # that of someone else: this is normal
+        self.fake.failures = {"octo/one/traffic": NO_RIGHT}
+        self.assertEqual(self.days(1), [("octo/one", "traffic", self.ADMINISTRATION)])
+        self.assertEqual(self.fake.requests.count("/repos/octo/one/traffic/clones"), 0, "it would be the same answer")
+        self.assertEqual(self.refusals(), {"octo/library": NOT_YOURS, "octo/one": self.ADMINISTRATION, "octo/two": ""})
+        self.assertEqual(len(self.traffic("octo/two")), 1)
+
+    def test_the_rights_of_a_classic_token(self):
+        self.fake.add("octo/tool")
+        self.fake.failures = {"/traffic/": (403, "Must have push access to repository.")}
+        said = "GitHub does not allow it: Must have push access to repository."
+        for scopes, advice in (("read:org", " To allow it: gh auth refresh --scopes repo"), ("repo, read:org", "")):
+            self.fake.scopes = scopes
+            self.assertEqual(self.days(1), [("octo/tool", "traffic", said + advice)])
+
+    def test_each_other_kind_of_data(self):
+        repository = self.fake.add(
+            "octo/tool", tests="FAILURE", releases=[release("v1", "2026-02-01", 100)], stars={"2026-01-01": 5},
+            issues=[issue("alice", self.fake.ago(days=3))], pulls=[issue("bob", self.fake.ago(days=2))],
+        )  # fmt: skip
+        self.assertEqual(self.days(1), [])
+        waiting, everything = self.attention(), [(1, 1, 5, 100)]
+        self.assertEqual(waiting, ["octo/tool failed", "octo/tool waiting", "octo/tool waiting"])
+        cases = (
+            ("releases", ["releases"], {}, "Contents", (1, 1, 5, None)),
+            ("releases", [], {"/releases": NO_RIGHT}, "Contents", (1, 1, 5, None)),
+            ("issues", ["issues", "everyIssue", "lastIssue"], {"^issues": NO_RIGHT}, "Issues", (None, 1, 5, 100)),
+            (
+                "pull requests", ["pullRequests", "everyPull", "lastPull"], {"^pulls": NO_RIGHT}, "Pull requests",
+                (1, None, 5, 100),
+            ),
+            ("tests of the branch", ["defaultBranchRef"], {}, "Commit statuses", (1, 1, 5, 100)),
+        )  # fmt: skip
+        for what, parts, failures, right, counted in cases:
+            with self.subTest(what, parts=parts):
+                repository["forbidden"], self.fake.failures = parts, failures
+                found = self.days(1)
+                self.assertEqual([failure[:2] for failure in found], [("octo/tool", what)], "said once")
+                self.assertIn(f"with the right to read “{right}”", found[0][2])
+                everything.append(counted)
+                self.assertEqual(self.rows("SELECT issues, pulls, stars, downloads FROM counts"), everything)
+                self.assertEqual(self.attention(), waiting, "nothing that is known is lost")
+        repository["forbidden"], self.fake.failures = ["viewerPermission"], {}
+        self.assertEqual([failure[1] for failure in self.days(1)], ["some details"])
+        self.assertEqual((self.refusals(), self.attention()), ({"octo/tool": ""}, waiting), "it is still yours")
+        repository["forbidden"], self.fake.failures = [], {"presence": NO_RIGHT, "search": NO_RIGHT}
+        repository["issues"].clear()
+        found = [failure[:2] for failure in self.days(1)]
+        self.assertEqual(
+            found,
+            [("GitHub", "requests for your review"), ("GitHub", "what is assigned to you"),
+             ("octo/tool", "what waits for an answer")],
+        )  # fmt: skip
+        self.assertEqual(self.attention(), waiting)
+
+    def test_the_past(self):
+        self.fake.add("octo/tool", stars={"2026-01-01": 5}, issues=[issue("alice", self.fake.ago(days=3))])
+        self.fake.failures = {"stargazers|^issues$": NO_RIGHT}
+        found = [failure[1] for failure in self.collect(clean=False).failures]
+        self.assertEqual(found, ["past of the stars", "past of the issues"])
+
+    def test_organisations_that_cannot_be_listed(self):
+        """Those that are followed are read all the same, and the preferences say it."""
+        self.fake.organisations["team"] = []
+        self.fake.add("team/one")
+        self.settings["accounts"] = {"team": True, "guild": False}
+        self.collect()
+        self.fake.add("team/two")
+
+        def part(errors):
+            errors.append({"type": "FORBIDDEN", "path": ["viewer", "organizations"], "message": NO_RIGHT[1]})
+            return {"viewer": {"login": "octo", "organizations": None}}
+
+        for refuse in (
+            lambda: self.replace(self.fake, "graphql_viewer", part),
+            lambda: self.fake.failures.update({"^viewer$": NO_RIGHT}),  # the whole question, for a classic token
+        ):
+            refuse()
+            self.assertEqual(self.collect().collected, 2)
+            account = look_at_account(self.settings)
+            self.assertEqual((account.login, account.organisations, account.problem), ("octo", ["team"], ""))
+            self.assertIn("Your organisations cannot be listed with this sign-in. GitHub does not", account.missing)
+
+    def test_an_organisation_that_refuses_a_whole_repository(self):
+        """GitHub tells what to do. Its traffic is being lost too."""
+        self.fake.add("octo/tool")
+        self.assertEqual(self.days(1), [])
+        self.fake.refused = {"octo/tool"}
+        self.assertIn(("octo/tool", "everything", "GitHub does not allow it: Sign on."), self.days(1))
+        self.assertEqual(self.refusals(), {"octo/tool": "GitHub does not allow it: Sign on."})
+        self.fake.refused = set()
+        self.fake.failures = {"/traffic/": (403, "Resource protected by organization SAML enforcement. Grant it.")}
+        said = "GitHub does not allow it: Resource protected by organization SAML enforcement. Grant it."
+        self.assertEqual(self.days(1), [("octo/tool", "traffic", said)])
+
+    def test_the_preferences_try_it(self):
+        """Before the first collection too, and with the sign-in of now, not with that of the last collection."""
+        for name in ("octo/one", "octo/two"):
+            self.fake.add(name)
+        self.fake.failures = {"octo/one/traffic": NO_RIGHT}
+        said = f"octo/one, traffic: {self.ADMINISTRATION}"
+        self.assertEqual(look_at_account(self.settings).problem, said)
+        self.fake.failures = {"octo/two/traffic": NO_RIGHT}
+        self.assertEqual(look_at_account(self.settings).problem, "", "the first one is tried")
+        self.collect(clean=False)
+        self.assertEqual(look_at_account(self.settings).problem, said.replace("one", "two"), "that which was refused")
+        self.fake.failures = {}
+        self.assertEqual(look_at_account(self.settings).problem, "")
+        self.fake.failures = {"/traffic/": (429, "You have exceeded a secondary rate limit")}
+        account = look_at_account(self.settings)
+        self.assertEqual((account.login, account.problem), ("octo", ""), "you are signed in all the same")
 
 
 class Traffic(Collections):

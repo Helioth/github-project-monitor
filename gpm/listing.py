@@ -46,8 +46,7 @@ class Row:
 
     def __init__(self, number, repositories, title, columns, period, today):
         self.number, self.title, self.repositories = number, title, repositories
-        gone = number != EVERYTHING and repositories[0].row["gone"]
-        self.gone = f"Not available on GitHub since {gone}" if gone else ""
+        self.gone = repositories[0].absent if number != EVERYTHING else ""
         self.figures = {key: figures.figure(repositories, key, period, today) for key in columns}
         self.curve = figures.spark(repositories, columns[0], period, today) if columns else []
 

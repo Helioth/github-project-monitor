@@ -8,6 +8,7 @@ from datetime import date, timedelta
 
 from . import config, history, words
 from .history import ONE_DAY
+from .queries import CAN_PUSH
 
 FLOW, AVERAGE, STOCK = "flow", "average", "stock"
 PERIODS = {"7": "7 days", "30": "30 days", "90": "90 days", "365": "1 year", "all": "All"}
@@ -23,7 +24,6 @@ SHORTEST = 14  # days of the chart of a repository that has just been created
 FRESH = 5  # days: older figures say nothing about the present
 MEMORY_OF_GITHUB = 14  # days of traffic
 WARNING = 10  # days without collection
-MOST = 4  # repositories named in an explanation
 
 
 @dataclass(frozen=True)
@@ -78,6 +78,17 @@ class Repository:
     @property
     def short(self):
         return self.name.split("/")[-1]
+
+    @property
+    def refused(self):
+        """Its traffic is refused to who maintains it: a right is missing. For the others, this is normal."""
+        return bool(self.row["no_traffic"]) and self.row["permission"] in CAN_PUSH and not self.row["gone"]
+
+    @property
+    def absent(self):
+        """GitHub gives the same answer for what was deleted and for what a sign-in may not see."""
+        gone, hidden = self.row["gone"], ", or hidden from your sign-in" * bool(self.row["private"])
+        return f"not found on GitHub since {gone}: deleted{hidden}" if gone else ""
 
 
 def load(store, settings):
@@ -180,7 +191,7 @@ def _known(repositories, metric, first, today):
     """A repository that is not known in the whole period is said, since the sum is then not that of all."""
     key, stock = metric.key, metric.kind == STOCK
     # The traffic of the repositories of other people will never be known: they are not waited for
-    asked = [r for r in repositories if stock or r.series[key] or not r.row["no_traffic"]]
+    asked = [r for r in repositories if stock or r.series[key] or r.refused or not r.row["no_traffic"]]
     known = [r for r in asked if r.series[key]]
     if not known:
         return _Known([], first, "", [])
@@ -199,11 +210,17 @@ def _known(repositories, metric, first, today):
     elif never:
         note = f"{len(known)} of {len(asked)} repositories"
     before = "its first known total is used" if stock else "nothing is known of it"
-    sentences = [f"Nothing is known yet of {_names(never)}."] if never else []
-    sentences += [f"{name} is known since {_day(day, today)}: before, {before}." for day, name in sorted(late)[-MOST:]]
+    sentences = [f"Nothing is known yet of {words.names(never)}."] if never else []
     sentences += [
-        f"The last known total of {name} is that of {_day(day, today)}." for day, name in sorted(ended)[:MOST]
+        f"{name} is known since {_day(day, today)}: before, {before}." for day, name in sorted(late)[-words.MOST :]
     ]
+    sentences += [
+        f"The last known total of {name} is that of {_day(day, today)}." for day, name in sorted(ended)[: words.MOST]
+    ]
+    refused = [] if stock else [r for r in asked if r.refused]
+    if refused:
+        names = words.names([r.short for r in refused])
+        sentences.append(f"The traffic of {names} is refused now. {refused[0].row['no_traffic']}")
     return _Known(known, since, note, sentences)
 
 
@@ -211,15 +228,12 @@ def _day(day, today):
     return words.day(day, year=day.year != today.year)
 
 
-def _names(names):
-    return ", ".join(names[:MOST]) + (f" and {len(names) - MOST} more" if len(names) > MOST else "")
-
-
 def _nothing(repositories, metric):
     """The figure of what is not known."""
     if metric.kind != STOCK and all(r.row["no_traffic"] for r in repositories):
         text = f"{metric.help}\n{_why_empty(repositories, metric)}"
-        return Figure(None, words.UNKNOWN, note="maintainers only", help=text)
+        note = "refused" if any(r.refused for r in repositories) else "maintainers only"
+        return Figure(None, words.UNKNOWN, note=note, help=text)
     return Figure(None, words.UNKNOWN, note="no data yet", help=metric.help)
 
 
@@ -268,7 +282,7 @@ def _evolution(repositories, metric, length, today):
     several = [history.compare(r.series[key], r.provisional[key], length, last, r.born) for r in repositories]
     unknown = [r.short for r, comparison in zip(repositories, several) if not comparison]
     if unknown:
-        return "", [f"Not compared with the {length} days before: not enough is known of {_names(unknown)}."]
+        return "", [f"Not compared with the {length} days before: not enough is known of {words.names(unknown)}."]
     now, before = map(sum, zip(*several))
     share = length if metric.kind == AVERAGE else 1  # a sum of different people means nothing
     sentences = [
@@ -277,7 +291,7 @@ def _evolution(repositories, metric, length, today):
     ]
     new = [r.short for r in repositories if r.born > start - length * ONE_DAY]
     if new:
-        sentences.append(f"Nothing is counted for {_names(new)} before the creation.")
+        sentences.append(f"Nothing is counted for {words.names(new)} before the creation.")
     return words.evolution(now, before, share), sentences
 
 
@@ -300,7 +314,7 @@ def _stock_figure(repositories, metric, period, first, today):
     too_many = [r.short for r in found.repositories if key in r.too_many]
     if too_many:
         note = note and f"{note}, the past is too long to be read"
-        sentences.append(f"{_names(too_many)}: there are too many of them to read those of the past.")
+        sentences.append(f"{words.names(too_many)}: there are too many of them to read those of the past.")
     text = "\n".join([metric.help, *sentences])
     return Figure(value, words.number(value), words.signed(gained), gained, note, text)
 
@@ -383,9 +397,9 @@ def _gaps(days, first, today):
 
 
 def _why_empty(repositories, metric):
-    reasons = {r.row["no_traffic"] for r in repositories if r.row["no_traffic"]}
+    reasons = [r.row["no_traffic"] for r in sorted(repositories, key=lambda r: not r.refused) if r.row["no_traffic"]]
     if metric.kind != STOCK and reasons:
-        return reasons.pop()
+        return reasons[0]
     return "Nothing is known yet. The first figures come with the next collection."
 
 

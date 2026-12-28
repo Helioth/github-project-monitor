@@ -26,12 +26,13 @@ DEFAULTS = {
     "columns": ["views", "stars", "downloads"],
     "period": "30",
     "remind_daily": True,  # that nothing is collected while the window is closed
+    "refused": [],  # repositories whose traffic was given, then refused, and for which it was said
     "editor": "",  # the first one found
     "terminal": "",
     "editor_command": "",
     "terminal_command": "",
 }
-INSIDE = {"accounts": bool, "clones": str, "folders": str, "columns": str, "notify_kinds": bool}  # kinds of the values
+INSIDE = {"accounts": bool, "clones": str, "folders": str, "columns": str, "notify_kinds": bool, "refused": str}
 
 
 def program_in(command, name):

@@ -16,6 +16,7 @@ import helpers  # noqa: F401  (tells where the program is)
 
 from gpm import queries
 
+NO_RIGHT = 403, "Resource not accessible by personal access token"
 numbers = count(1000)
 certificates = ssl.create_default_context()  # read once: this GitHub does not use them, and it takes 20 ms each time
 ssl._create_default_https_context = lambda: certificates
@@ -35,6 +36,7 @@ class FakeGitHub:
         self.failures = {}  # {pattern: (status, message)} for the paths of REST and the names of GraphQL
         self.limit_after = None  # number of requests before the rate limit
         self.left = 5000  # what GitHub says is left
+        self.scopes = None  # the rights of a classic token; a fine-grained one does not tell its own
         self.refused = set()  # repositories that are refused inside a list, by an organisation for example
         self.delay = 0
         self.held = lambda name: False  # requests that wait until the test lets them go
@@ -70,6 +72,7 @@ class FakeGitHub:
                 self.send_response(status)
                 resource = "core" if self.command == "GET" else "graphql"
                 headers = {"x-ratelimit-resource": resource, "x-ratelimit-remaining": str(fake.left), **headers}
+                headers.update({} if fake.scopes is None else {"x-oauth-scopes": fake.scopes})
                 for header, value in headers.items():
                     self.send_header(header, value)
                 self.send_header("Content-Length", str(len(content)))
@@ -167,6 +170,9 @@ class FakeGitHub:
     def graphql_viewer(self, _errors):
         return {"viewer": {"login": self.login, "organizations": {"nodes": [{"login": o} for o in self.organisations]}}}
 
+    def graphql_login(self, _errors):
+        return {"viewer": {"login": self.login}}
+
     def graphql_owned(self, errors, login, cursor=None):
         owned = [name for name in self.repositories if name.startswith(f"{login}/")]
         errors += [{"type": "FORBIDDEN", "message": "Sign on"} for name in owned if name in self.refused]
@@ -189,7 +195,7 @@ class FakeGitHub:
             node = self.node(name)
             for part in self.repositories[name].get("forbidden", []) if name else []:
                 node[part] = None
-                errors.append({"type": "FORBIDDEN", "path": ["nodes", index, part], "message": "No access"})
+                errors.append({"type": "FORBIDDEN", "path": ["nodes", index, part], "message": NO_RIGHT[1]})
             if not name:
                 errors.append({"type": "NOT_FOUND", "path": ["nodes", index], "message": "Could not resolve"})
             elif name in self.refused:
@@ -272,7 +278,8 @@ class FakeGitHub:
 
 
 NAMES = {
-    queries.VIEWER: "viewer", queries.OWNED: "owned", queries.BY_NAME: "by_name", queries.DETAILS: "details",
+    queries.VIEWER: "viewer", queries.LOGIN: "login", queries.OWNED: "owned", queries.BY_NAME: "by_name",
+    queries.DETAILS: "details",
     queries.PAST["forks"]: "forks", queries.PAST["issues"]: "issues", queries.PAST["pulls"]: "pulls",
     queries.ISSUES: "issues_activity", queries.PULLS: "pulls_activity",
     queries.EARLIER["comments"]: "earlier_comments", queries.EARLIER["reviews"]: "earlier_reviews",
