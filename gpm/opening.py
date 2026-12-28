@@ -90,6 +90,11 @@ def _replace(path, error):
         os.replace(ready, path)
 
 
+def damaged_files(path):
+    """Those whose place was taken, which are kept until the user deletes them."""
+    return sorted(path.parent.glob(f"{path.stem}-damaged-*{path.suffix}"))
+
+
 # ---------------------------------------------------------------------------- copies
 
 

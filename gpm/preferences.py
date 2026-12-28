@@ -415,11 +415,16 @@ class Preferences(Gtk.Dialog):
         days = self.store.value("SELECT count(DISTINCT day) FROM traffic")
         made = opening.copies(self.store.path)
         copied = f"the last one on {words.day(made[0][0])}" if made else "the first one at the next collection"
-        self.about_data.set_text(
-            f"{words.plural(days, 'day')} of traffic, in {home_relative(self.store.path)} ({size:.1f} MB).\n"
+        lines = [
+            f"{words.plural(days, 'day')} of traffic, in {home_relative(self.store.path)} ({size:.1f} MB).",
             f"A copy is made every day in {home_relative(self.store.path.parent / opening.FOLDER)}, {copied}."
-            " It takes the place of the history if this one is ever damaged."
-        )
+            " It takes the place of the history if this one is ever damaged.",
+        ]
+        damaged = opening.damaged_files(self.store.path)
+        if damaged:
+            others = f" and {words.plural(len(damaged) - 1, 'other')}" if damaged[1:] else ""
+            lines.append(f"Damaged, kept until you delete it: {home_relative(damaged[-1])}{others}.")
+        self.about_data.set_text("\n".join(lines))
         self.forgotten.remove_all()
         known = "SELECT repository FROM counts UNION SELECT repository FROM traffic"
         for row in self.store.rows(f"SELECT id, name FROM repositories WHERE id IN ({known}) ORDER BY name"):

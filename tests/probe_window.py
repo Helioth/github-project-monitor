@@ -576,6 +576,14 @@ class Damaged(Windows):
         window = self.open()
         self.check_the_copy(window)
         self.picture(window, "damaged-copy")
+        find_button(window.messages, "OK").clicked()
+        [kept] = opening.damaged_files(config.history_file())
+        shutil.copyfile(kept, kept.with_name("history-damaged-20250101-080000.sqlite3"))
+        window.show_preferences("Data")  # where it is can still be found once the message is closed
+        text = f"Damaged, kept until you delete it: ~/data/github-project-monitor/{kept.name} and 1 other."
+        self.assertIn(text, window.preferences.about_data.get_text())
+        self.picture(window.preferences, "damaged-preferences")
+        window.preferences.destroy()
 
     def test_damaged_while_the_window_is_open(self):
         """The collector finds it and replaces the file: the window shows the new one, without being started again."""
