@@ -7,9 +7,10 @@ from .gtk import Gdk, Gtk, Pango, PangoCairo
 from .history import ONE_DAY, days
 from .widgets import colours
 
-LEFT, RIGHT, TOP, BOTTOM = 48, 12, 18, 24  # margins, pixels
+WIDTH, HEIGHT = 300, 190  # smallest size, pixels
+LEFT, RIGHT, TOP, BOTTOM = 48, 12, 18, 24  # smallest margins: the texts may need larger ones
 WIDEST_BAR = 24
-LABEL = 64  # pixels for a date
+LABEL = 64  # pixels for a date, or more if it is wider
 
 
 class Chart(Gtk.DrawingArea):
@@ -17,8 +18,10 @@ class Chart(Gtk.DrawingArea):
 
     def __init__(self):
         super().__init__(can_focus=True, hexpand=True, vexpand=True)
-        self.set_size_request(300, 190)
+        self.set_size_request(WIDTH, HEIGHT)
         self.drawing, self.slots = None, []
+        self.left, self.top, self.bottom = LEFT, TOP, BOTTOM
+        self.covered = None  # the place of what is said under the pointer: left, top, right and bottom
         self.pointed = None  # number of the bar or of the day that is looked at
         self.add_events(
             Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK | Gdk.EventMask.BUTTON_PRESS_MASK
@@ -32,6 +35,7 @@ class Chart(Gtk.DrawingArea):
         self.connect("style-updated", lambda *_: self.queue_draw())
 
     def show_drawing(self, drawing, description):
+        sentence = self.drawing.empty if self.drawing else ""
         self.drawing, before = drawing, self.slots
         self.slots = [(bar.first, bar.last) for bar in drawing.bars] or [
             (day, day) for day in days(drawing.first, drawing.last)
@@ -42,20 +46,64 @@ class Chart(Gtk.DrawingArea):
         for day, name in drawing.marks:
             self.releases.setdefault(day, []).append(name)
         self.get_accessible().set_name(description)
+        if drawing.empty != sentence:
+            self.queue_resize()
         self.queue_draw()
 
     # ------------------------------------------------------------------------ geometry
 
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def do_get_preferred_height_for_width(self, width):
+        """Higher if the letters are large, or if the sentence that takes the place of the chart needs it."""
+        height = max(HEIGHT, 8 * self._text("0").get_pixel_size()[1])  # what is said under the pointer
+        if self.drawing and self.drawing.empty:
+            height = max(height, self._sentence(width).get_pixel_size()[1] + 2)
+        return height, height
+
+    def _arrange(self):
+        """The axes, with their texts, and the margins that these need."""
+        width, height, line = (
+            self.get_allocated_width(),
+            self.get_allocated_height(),
+            self._text("0").get_pixel_size()[1],
+        )
+        self.top, self.bottom = max(TOP, line // 2 + 1), max(BOTTOM, line + 7)
+        for most in range(5, 1, -1):  # fewer numbers if they would touch each other
+            self.ticks = self._axis(most)
+            if (len(self.ticks) - 1) * line <= height - self.top - self.bottom:
+                break
+        self.numbers = [self._text(f"{tick:,}") for tick in self.ticks]
+        self.left = max(LEFT, max(number.get_pixel_size()[0] for number in self.numbers) + 8)
+        room = max(2, (width - RIGHT - self.left) // LABEL)
+        while True:  # and fewer dates
+            self.dates = self._dates(room)
+            ends = [x + text.get_pixel_size()[0] + 4 for x, text in self.dates]
+            if room == 1 or all(end <= x for end, (x, _) in zip(ends, self.dates[1:])):
+                break
+            widest = max(end - x for end, (x, _) in zip(ends, self.dates))
+            room = max(1, min(room - 1, int((width - RIGHT - self.left) // widest)))
+
+    def _dates(self, room):
+        """What is written below, as (left side, text)."""
+        found = []
+        for day, text in scale.dates(self.drawing.first, self.drawing.last, room):
+            layout = self._text(text)
+            width = layout.get_pixel_size()[0]
+            found.append((max(0, min(self._x(day) - width / 2, self.get_allocated_width() - width)), layout))
+        return found
+
     def _x(self, day, side=0):
         """The middle of a day, or one of its sides (−0.5 or 0.5)."""
-        drawing, width = self.drawing, self.get_allocated_width() - LEFT - RIGHT
+        drawing, width = self.drawing, self.get_allocated_width() - self.left - RIGHT
         length = (drawing.last - drawing.first).days + 1
-        return LEFT + width * (scale.position(day, drawing.first, drawing.last) + side / length)
+        return self.left + width * (scale.position(day, drawing.first, drawing.last) + side / length)
 
     def _y(self, value):
-        height = self.get_allocated_height() - TOP - BOTTOM
+        height = self.get_allocated_height() - self.top - self.bottom
         low, high = self.ticks[0], self.ticks[-1]
-        return TOP + height * (1 - (value - low) / (high - low))
+        return self.top + height * (1 - (value - low) / (high - low))
 
     # ------------------------------------------------------------------------ drawing
 
@@ -64,9 +112,13 @@ class Chart(Gtk.DrawingArea):
             return
         self._choose_colours()
         if self.drawing.empty:
-            self._write_empty(cairo)
+            layout = self._sentence(self.get_allocated_width())
+            middle = (self.get_allocated_width() - layout.get_width() / Pango.SCALE) / 2
+            self._write(cairo, layout, middle, (self.get_allocated_height() - layout.get_pixel_size()[1]) / 2)
             return
-        self.ticks = self._axis()
+        self._arrange()
+        note = self._place_note() if self.pointed is not None else None
+        self.covered = note[1] if note else None
         self._draw_axes(cairo)
         self._draw_gaps(cairo)
         self._draw_releases(cairo)
@@ -74,22 +126,23 @@ class Chart(Gtk.DrawingArea):
             first, last = self.slots[self.pointed]
             left = self._x(first, -0.5)
             cairo.set_source_rgba(*self.ink, 0.08)
-            cairo.rectangle(left, TOP, max(1, self._x(last, 0.5) - left), self._y(self.ticks[0]) - TOP)
+            cairo.rectangle(left, self.top, max(1, self._x(last, 0.5) - left), self._y(self.ticks[0]) - self.top)
             cairo.fill()
         if self.drawing.line:
             self._draw_line(cairo)
         else:
             self._draw_bars(cairo)
-        if self.pointed is not None:
-            self._draw_note(cairo)
+        if note:
+            self.covered = None
+            self._draw_note(cairo, *note)
 
-    def _axis(self):
+    def _axis(self, most):
         """A total is drawn between its lowest and highest values, and what happens each day from 0."""
         values = self.drawing.line.values() or [bar.value for bar in self.drawing.bars if bar.value is not None]
         return (
-            scale.axis(min(values), max(values))
+            scale.axis(min(values), max(values), most)
             if self.drawing.line
-            else scale.axis(min(0, 0, *values), max(0, 1, *values))
+            else scale.axis(min(0, 0, *values), max(0, 1, *values), most)
         )
 
     def _choose_colours(self):
@@ -107,35 +160,39 @@ class Chart(Gtk.DrawingArea):
             layout.set_wrap(Pango.WrapMode.WORD_CHAR)
         return layout
 
+    def _is_covered(self, layout, x, y):
+        """Whether what is said under the pointer is over a text: half a number could be read as another one."""
+        if not self.covered:
+            return False
+        (left, top, right, bottom), (width, height) = self.covered, layout.get_pixel_size()
+        return x < right and left < x + width and y < bottom and top < y + height
+
     def _write(self, cairo, layout, x, y, strength=0.75):
+        if self._is_covered(layout, x, y):
+            return
         cairo.set_source_rgba(*self.ink, strength)
         cairo.move_to(x, y)
         PangoCairo.show_layout(cairo, layout)
 
-    def _write_empty(self, cairo):
-        width, height = self.get_allocated_width(), self.get_allocated_height()
-        layout = self._text(self.drawing.empty, size=1, width=min(420, width - 24))
+    def _sentence(self, width):
+        """Why there is nothing to draw."""
+        layout = self._text(self.drawing.empty, size=1, width=min(420, max(WIDTH, width) - 24))
         layout.set_alignment(Pango.Alignment.CENTER)
-        box = layout.get_pixel_extents()[1]
-        self._write(cairo, layout, (width - min(420, width - 24)) / 2, (height - box.height) / 2)
+        return layout
 
     def _draw_axes(self, cairo):
         right = self.get_allocated_width() - RIGHT
         cairo.set_line_width(1)
-        for tick in self.ticks:
+        for tick, layout in zip(self.ticks, self.numbers):
             y = math.floor(self._y(tick)) + 0.5
             cairo.set_source_rgba(*self.ink, 0.35 if tick == self.ticks[0] else 0.12)
-            cairo.move_to(LEFT, y)
+            cairo.move_to(self.left, y)
             cairo.line_to(right, y)
             cairo.stroke()
-            layout = self._text(f"{tick:,}")
             box = layout.get_pixel_extents()[1]
-            self._write(cairo, layout, LEFT - 6 - box.width, y - box.height / 2)
-        room = max(2, (right - LEFT) // LABEL)
-        for day, text in scale.dates(self.drawing.first, self.drawing.last, room):
-            x, layout = self._x(day), self._text(text)
-            width = layout.get_pixel_extents()[1].width
-            self._write(cairo, layout, max(0, min(x - width / 2, right + RIGHT - width)), self._y(self.ticks[0]) + 5)
+            self._write(cairo, layout, self.left - 6 - box.width, y - box.height / 2)
+        for x, layout in self.dates:
+            self._write(cairo, layout, x, self._y(self.ticks[0]) + 5)
 
     def _draw_gaps(self, cairo):
         """Hatched: nothing is known there, which is not the same as nothing happened."""
@@ -143,19 +200,19 @@ class Chart(Gtk.DrawingArea):
         for first, last in self.drawing.gaps:
             left, right = self._x(first, -0.5), self._x(last, 0.5)
             cairo.save()
-            cairo.rectangle(left, TOP, right - left, bottom - TOP)
+            cairo.rectangle(left, self.top, right - left, bottom - self.top)
             cairo.clip()
             cairo.set_source_rgba(*self.ink, 0.1)
             cairo.set_line_width(1)
             for x in range(int(left - bottom), int(right), 8):
                 cairo.move_to(x, bottom)
-                cairo.line_to(x + bottom - TOP, TOP)
+                cairo.line_to(x + bottom - self.top, self.top)
             cairo.stroke()
             cairo.restore()
             layout = self._text("no data")
             box = layout.get_pixel_extents()[1]
-            if box.width + 12 < right - left:
-                x, y = (left + right - box.width) / 2, (TOP + bottom - box.height) / 2
+            x, y = (left + right - box.width) / 2, (self.top + bottom - box.height) / 2
+            if box.width + 12 < right - left and not self._is_covered(layout, x, y):
                 cairo.set_source_rgb(*self.background)
                 cairo.rectangle(x - 5, y - 2, box.width + 10, box.height + 4)
                 cairo.fill()
@@ -167,13 +224,13 @@ class Chart(Gtk.DrawingArea):
             x = self._x(day)
             cairo.set_source_rgba(*self.ink, 0.3)
             cairo.set_line_width(1)
-            cairo.move_to(x, TOP - 4)
+            cairo.move_to(x, self.top - 4)
             cairo.line_to(x, bottom)
             cairo.stroke()
             cairo.set_source_rgba(*self.ink, 0.75)
-            cairo.move_to(x - 4, TOP - 12)
-            cairo.line_to(x + 4, TOP - 12)
-            cairo.line_to(x, TOP - 5)
+            cairo.move_to(x - 4, self.top - 12)
+            cairo.line_to(x + 4, self.top - 12)
+            cairo.line_to(x, self.top - 5)
             cairo.close_path()
             cairo.fill()
 
@@ -237,8 +294,8 @@ class Chart(Gtk.DrawingArea):
 
     # ------------------------------------------------------------------------ value under the pointer
 
-    def note(self):
-        """What is said of the bar or of the day that is looked at, line by line."""
+    def note(self, most=4):
+        """What is said of the bar or of the day that is looked at, line by line, with at most so many releases."""
         first, last = self.slots[self.pointed]
         value = self.drawing.line.get(first) if self.drawing.line else self.drawing.bars[self.pointed].value
         unknown = "Unknown" if first < self.drawing.last - 2 * ONE_DAY else "Not known yet"
@@ -251,28 +308,50 @@ class Chart(Gtk.DrawingArea):
         elif value is not None and self.drawing.bars and not self.drawing.bars[self.pointed].complete:
             lines.append("not complete, or not final yet")
         names = [name for day in days(first, last) for name in self.releases.get(day, [])]
-        lines += [f"▾ {name}" for name in names[:4]]
-        return lines + ([f"▾ and {len(names) - 4} more"] if len(names) > 4 else [])
+        lines += [f"▾ {name}" for name in names[:most]]
+        rest = f"and {len(names) - most} more" if most else words.plural(len(names), "release")
+        return lines + ([f"▾ {rest}"] if len(names) > most else [])
 
-    def _draw_note(self, cairo):
-        head, *rest = self.note()
-        layouts = [self._text(head, bold=True, size=1), *(self._text(line) for line in rest)]
-        boxes = [layout.get_pixel_extents()[1] for layout in layouts]
-        width, height = max(box.width for box in boxes) + 16, sum(box.height for box in boxes) + 12
+    def _note_layouts(self):
+        """The same in lines that leave the axes free if possible: wrapped, and with fewer releases if they are many."""
+        widest = int(self.get_allocated_width() - self.left - 18)
+        highest = self.get_allocated_height() - self.bottom - 14
+        for most in range(4, -1, -1):
+            head, *rest = self.note(most)
+            layouts = [self._text(head, bold=True, size=1), *(self._text(line) for line in rest)]
+            for line, layout in zip(rest, layouts[1:]):
+                if layout.get_pixel_size()[0] > widest:
+                    layout.set_width(widest * Pango.SCALE)
+                    layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+                    if line.startswith("▾"):  # the name of a release may be very long
+                        layout.set_ellipsize(Pango.EllipsizeMode.END)
+            if sum(layout.get_pixel_size()[1] for layout in layouts) <= highest:
+                break
+        return layouts
+
+    def _place_note(self):
+        layouts = self._note_layouts()
+        sizes = [layout.get_pixel_size() for layout in layouts]
+        width, height = max(size[0] for size in sizes) + 16, sum(size[1] for size in sizes) + 12
         first, last = self.slots[self.pointed]
         middle = (self._x(first) + self._x(last)) / 2
-        x = middle + 14 if middle + 14 + width < self.get_allocated_width() else middle - 14 - width
-        x, y = max(0, x), TOP + 4
+        right, low = self.get_allocated_width() - 1 - width, self.get_allocated_height() - self.bottom - height
+        x = middle + 14 if middle + 14 <= right else middle - 14 - width
+        x, y = x if x >= self.left else max(1, right), max(1, min(self.top + 4, low))
+        return layouts, (x, y, x + width, y + height)
+
+    def _draw_note(self, cairo, layouts, place):
+        x, y, right, bottom = place
         cairo.set_source_rgb(*self.background)
-        cairo.rectangle(x, y, width, height)
+        cairo.rectangle(x, y, right - x, bottom - y)
         cairo.fill_preserve()
         cairo.set_source_rgba(*self.ink, 0.35)
         cairo.set_line_width(1)
         cairo.stroke()
         y += 6
-        for layout, box in zip(layouts, boxes):
+        for layout in layouts:
             self._write(cairo, layout, x + 8, y, 0.95)
-            y += box.height
+            y += layout.get_pixel_size()[1]
 
     def _moved(self, _widget, event):
         if not self.drawing or self.drawing.empty:

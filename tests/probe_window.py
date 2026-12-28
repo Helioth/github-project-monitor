@@ -4,6 +4,7 @@ PICTURES=folder keeps a picture of what each test shows.
 """
 
 import contextlib
+import dataclasses
 import io
 import itertools
 import os
@@ -14,6 +15,7 @@ import zipfile
 from datetime import timedelta
 from unittest import mock
 
+import cairo
 from fake_github import NO_RIGHT, release
 from helpers import ROOT
 from windows import APPLICATION, Windows, dialogs, every, find_button, settle, setUpModule, wait  # noqa: F401
@@ -34,6 +36,7 @@ from gpm import (
     update,
     words,
 )
+from gpm import chart as module_chart
 from gpm import window as module
 from gpm.gtk import Gdk, Gtk
 from gpm.listing import EVERYTHING
@@ -264,6 +267,59 @@ class Figures(Windows):
                 "Not compared with the 30 days before: not enough is known of tide-clock", tile.get_tooltip_text()
             )
             self.picture(window, f"main-no-percentage-{theme}-{size[0]}")
+            window.destroy()
+
+
+class Letters(Windows):
+    def test_every_text_of_the_chart_is_whole(self):  # K2
+        """Inside the chart, and never one over the other, whatever the letters and the numbers."""
+        self.history(3, 400)
+        drawn, show = [], module_chart.PangoCairo.show_layout
+
+        def record(cairo, layout):
+            (x, y), ink = cairo.get_current_point(), layout.get_pixel_extents()[0]
+            drawn.append((layout.get_text(), x + ink.x, y + ink.y, x + ink.x + ink.width, y + ink.y + ink.height))
+            show(cairo, layout)
+
+        self.replace(module_chart, "PangoCairo", mock.Mock(show_layout=record))
+        desktop = Gtk.Settings.get_default()
+        self.addCleanup(desktop.set_property, "gtk-xft-dpi", desktop.props.gtk_xft_dpi)
+
+        def look(chart, what):
+            width, height = chart.get_allocated_width(), chart.get_allocated_height()
+            drawn.clear()
+            chart.draw(cairo.Context(cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)))
+            self.assertTrue(drawn, what)
+            for text, left, top, right, bottom in drawn:
+                inside = left >= 0 and top >= 0 and right <= width and bottom <= height
+                self.assertTrue(inside, (text, left, top, right, bottom, width, height, what))
+            for one, other in itertools.combinations(drawn, 2):
+                apart = one[3] <= other[1] or other[3] <= one[1] or one[4] <= other[2] or other[4] <= one[2]
+                self.assertTrue(apart, (one, other, what))
+
+        for size in (1, 1.25, 1.5, 2):
+            desktop.props.gtk_xft_dpi = int(96 * 1024 * size)
+            window = self.open(900, 600)
+            chart, today = window.panel.chart, window.panel.today
+            for times in (1, 7000):
+                for repository, metric in itertools.product(window.repositories, ("views", "stars", "downloads")):
+                    known = repository.series[metric]
+                    repository.series[metric] = {day: value * times for day, value in known.items()}
+                for period, metric in itertools.product(figures.PERIODS, ("views", "visitors", "downloads")):
+                    drawing = figures.drawing(window.repositories, metric, period, today)
+                    chart.show_drawing(drawing, "")
+                    for pointed in (None, len(chart.slots) // 2, len(chart.slots) - 1):
+                        chart.pointed = pointed
+                        look(chart, (times, size, period, metric, pointed))
+            names = [f"Version {number}, {'quite ' * number * 5}" for number in range(9)]
+            drawing.marks[:] = [(chart.slots[-1][0], name) for name in names]
+            chart.show_drawing(drawing, "")
+            chart.pointed = len(chart.slots) - 1
+            look(chart, (size, "releases"))
+            chart.pointed = None
+            chart.show_drawing(dataclasses.replace(drawing, empty="It is not allowed, and this is why. " * 12), "")
+            settle()  # it may need more room
+            look(chart, (size, "sentence"))
             window.destroy()
 
 
