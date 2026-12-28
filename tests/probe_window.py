@@ -382,6 +382,14 @@ class Main(Windows):
         window = self.open()
         self.assertIn("cannot be opened", window.get_children()[0].get_text())
 
+    def test_settings_written_by_hand(self):
+        self.history(2, 30)
+        self.settings.update(period="soon", columns=["views", "fame"], theme="pink", editor="ed", terminal="none")
+        window = self.open()
+        self.assertEqual(len(window.list.view.get_columns()), 2)
+        window.show_preferences()
+        window.preferences.destroy()
+
     def test_nothing_followed(self):
         store = open_history()
         store.save_run(stamp(utc_now()), stamp(utc_now()), "octo", 0, 0, None, [])

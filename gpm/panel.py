@@ -134,7 +134,7 @@ class Panel(Gtk.ScrolledWindow):
         self.pull.hide()
         self.folder = folders[0] if folders else None
         self.clone_text.set_tooltip_text(self.folder)
-        self.clone_text.set_text("Clone: reading its state…" if folders else "No local clone on this computer")
+        self.clone_text.set_text("Clone: reading its state…" if folders else "No local clone")
         if folders:
             row, folder = self.single.row, self.folder
             in_background(

@@ -46,7 +46,7 @@ class Actions:
         if settings["editor_command"]:
             own = ("Open in your editor", self._try(launch.open_in_editor, folder, None, settings))
             entries.insert(0 if settings["editor"] == launch.OWN else len(entries), own)
-        entries.append(("Open a terminal", self._try(launch.open_terminal, folder, settings)))
+        entries += self.terminal(repository)
         claude = find_program("claude")
         if claude:
             entries.append(("Open Claude Code", self._try(launch.open_terminal, folder, settings, claude)))
@@ -54,6 +54,11 @@ class Actions:
         for other in folders[1:]:
             entries.append((f"Use the clone in {home_relative(other)}", lambda o=other: self._choose(repository, o)))
         return entries
+
+    def terminal(self, repository):
+        """A terminal in the clone, if there is one."""
+        folders = self.folders(repository)[:1]
+        return [("Open a terminal", self._try(launch.open_terminal, folder, self.settings)) for folder in folders]
 
     def _without_clone(self, repository):
         entries = [

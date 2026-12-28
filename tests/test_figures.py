@@ -29,7 +29,7 @@ class Figures(unittest.TestCase):
     def figure(self, key, *repositories, period="30"):
         return figures.figure(list(repositories), key, period, TODAY)
 
-    def test_views_are_added_and_visitors_are_not(self):  # F6, F7
+    def test_views_are_added_and_visitors_are_not(self):
         tool = repository(views=daily(60, 10), visitors=daily(60, 4))
         self.assertEqual(self.figure("views", tool).value, "290")  # today is not known yet
         self.assertEqual(self.figure("visitors", tool).value, "4")
@@ -44,7 +44,7 @@ class Figures(unittest.TestCase):
         self.assertEqual(self.figure("views", repository(views=half)).change, "+50%")
         self.assertEqual(self.figure("views", repository(views=daily(60, 30))).change, "stable")
 
-    def test_no_comparison_with_what_is_unknown(self):  # F8
+    def test_no_comparison_with_what_is_unknown(self):
         recent = self.figure("views", repository(views=daily(40, 30)))
         self.assertEqual(recent.change, "")
         self.assertIn("Not enough data", recent.help)
@@ -81,7 +81,7 @@ class Drawings(unittest.TestCase):
     def draw(self, key, *repositories, period="30", unit=None):
         return figures.drawing(list(repositories), key, period, TODAY, unit)
 
-    def test_units_follow_the_length(self):  # F9
+    def test_units_follow_the_length(self):
         tool = repository(views=daily(500, 1))
         units = [self.draw("views", tool, period=period).unit for period in figures.PERIODS]
         self.assertEqual(units[:2], ["day", "day"])
@@ -89,7 +89,7 @@ class Drawings(unittest.TestCase):
         years = self.draw("views", tool, period="all", unit="year")
         self.assertEqual(sum(bar.value for bar in years.bars), 500)
 
-    def test_gap_is_a_gap(self):  # F1
+    def test_gap_is_a_gap(self):  # F15
         drawing = self.draw("views", repository(views=daily(30, 2, skip=range(5, 9))))
         self.assertEqual(drawing.gaps, [(TODAY - timedelta(days=8), TODAY - timedelta(days=5))])
         self.assertEqual([bar.value for bar in drawing.bars].count(None), 5)  # with today
@@ -170,7 +170,7 @@ class Scale(unittest.TestCase):
                 self.assertTrue(ticks[0] <= lowest and ticks[-1] >= highest and 2 <= len(ticks) <= 8, ticks)
                 self.assertTrue(all(tick == int(tick) for tick in ticks), ticks)
 
-    def test_colours_stay_readable(self):  # F27
+    def test_colours_stay_readable(self):  # F15
         for background in ((1, 1, 1), (0.1, 0.1, 0.1), (0.96, 0.96, 0.96)):
             ink = (0, 0, 0) if background[0] > 0.5 else (1, 1, 1)
             for accent in ((0.21, 0.52, 0.89), (1, 1, 0.8), (0.1, 0.1, 0.2), background):

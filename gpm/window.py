@@ -28,6 +28,9 @@ class Window(Gtk.ApplicationWindow):
         super().__init__(application=application, title=NAME)
         self.set_default_size(1100, 720)
         self.settings = config.load()
+        self.settings["columns"] = [key for key in self.settings["columns"] if key in figures.METRICS]
+        if self.settings["period"] not in figures.PERIODS:
+            self.settings["period"] = config.DEFAULTS["period"]
         application.show_theme(self.settings["theme"])
         self.actions = Actions(self, self.settings)
         self.collector, self.following, self.preferences = None, False, None
@@ -66,9 +69,7 @@ class Window(Gtk.ApplicationWindow):
         self.messages.get_content_area().add(self.message)
         self.messages.connect("response", self._message_answered)
         self.attention = AttentionList(self._open_item, self._set_done)
-        self.list = RepositoryList(
-            self._select, lambda r: menu(*self.actions.pages(r), None, ("Hide", lambda: self._hide(r)))
-        )
+        self.list = RepositoryList(self._select, self._menu_of)
         self.panel = Panel(self.store, self.actions)
         self.paned = Gtk.Paned()
         self.paned.pack1(self.list, resize=False, shrink=False)
@@ -185,6 +186,10 @@ class Window(Gtk.ApplicationWindow):
             self.settings["period"] = period
             config.save(self.settings)
             self._show_list()
+
+    def _menu_of(self, repository):
+        hide = "Hide", lambda: self._hide(repository)
+        return menu(*self.actions.pages(repository), None, *self.actions.terminal(repository), hide)
 
     def _hide(self, repository):
         self.store.choose(repository.id, False)
@@ -413,6 +418,8 @@ class Application(Gtk.Application):
     def __init__(self):
         super().__init__(application_id=ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
         GLib.set_application_name(NAME)
+        GLib.set_prgname(ID)  # the desktop recognises the window by this name and by that of its class
+        Gdk.set_program_class(ID)
         self.restart = False
         self.window = None
         self.appearance = None
