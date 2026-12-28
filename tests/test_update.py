@@ -2,25 +2,17 @@
 
 import os
 import shutil
-import sys
-import tempfile
 import unittest
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import TestCase
+from published import Published, git
 
-from published import Published, git  # noqa: E402
-
-from gpm import VERSION, update  # noqa: E402
+from gpm import VERSION, schedule, update
 
 
-class Updates(unittest.TestCase):
+class Updates(TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(prefix="gpm-update-")
-        self.addCleanup(folder.cleanup)
-        self.folder = Path(folder.name)
-        os.environ["XDG_DATA_HOME"] = str(self.folder / "data")
+        super().setUp()
         self.github = Published(self.folder)
         self.copy = self.github.copy
         self.running = update.fingerprint(self.copy)
@@ -76,10 +68,14 @@ class Updates(unittest.TestCase):
         entry = self.folder / "data" / "applications" / update.DESKTOP_ENTRY
         entry.parent.mkdir(parents=True)
         entry.write_text("old")
+        schedule.enable("07:30")
         self.github.publish("9.0.0", "New.")
         self.assertEqual(self.check().action, "install")
         self.assertNotIn("menu entry", self.install().detail)
         self.assertIn(str(self.copy / "github_project_monitor.py"), entry.read_text())
+        service = self.folder / "config" / "systemd" / "user" / f"{schedule.UNIT}.service"
+        self.assertIn(str(self.copy / "collector.py"), service.read_text())
+        self.assertEqual(schedule.state().time, "07:30")
 
     def test_modified_files_are_kept(self):
         self.github.publish("9.0.0", "New.")

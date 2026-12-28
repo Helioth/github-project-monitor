@@ -5,6 +5,13 @@ cd "$(dirname "$(readlink -f "$0")")/tests" || exit 1
 export PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS=error::DeprecationWarning NO_AT_BRIDGE=1
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT
+# Each test has a home of its own (helpers.py). This one is for a test that would forget it: without it, the
+# daily collection of the person who runs the tests could be changed.
+mkdir -m 700 "$logs/home" "$logs/home/run" "$logs/home/state"
+export HOME="$logs/home" XDG_DATA_HOME="$logs/home/data" XDG_CONFIG_HOME="$logs/home/config"
+export XDG_STATE_HOME="$logs/home/state" XDG_CACHE_HOME="$logs/home/cache" XDG_RUNTIME_DIR="$logs/home/run"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$logs/home/no-bus" PATH="$PWD/fakes:$PATH"
+unset GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR
 
 run() { # name, command…
     local name="$1"
@@ -27,7 +34,7 @@ fi
 
 failed=0
 for job in "${jobs[@]}"; do wait "$job" || failed=1; done
-for log in "$logs"/*; do
+for log in "$logs"/*_*; do
     echo "== $(basename "$log")"
     if tail -n 1 "$log" | grep -q '^OK'; then tail -n 3 "$log" | grep .; else cat "$log"; fi
 done

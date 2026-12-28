@@ -9,7 +9,7 @@ GitHub shows the visitors of a repository for the last 14 days, then forgets the
 - **What waits for you**, on top: review requests, issues assigned to you, failed tests of the default branch, issues and comments from other people without an answer.
 - **How it evolves**: views, visitors, downloads, stars, clones, forks and more, by day, week, month or year, compared with the period before, with your releases on the chart.
 - **Where visitors come from** and which pages they read.
-- **Your local clones**: their state, a pull in one click, and “Open in” VS Code, VSCodium, Cursor, Windsurf, Zed, a terminal, or with your own command. Without a clone, VS Code makes one, or the repository opens in the editor of the browser.
+- **Your local clones**: their state, a pull in one click, and “Open in” VS Code, VSCodium, Cursor, Windsurf, Zed, a terminal, or with your own command. Without a clone, VS Code makes one, or the repository opens in vscode.dev, in the browser.
 - One notification a day at most, only if something new needs you.
 - Light or dark, like your desktop.
 
