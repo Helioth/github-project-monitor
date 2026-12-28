@@ -81,18 +81,21 @@ After the daily collection, a notification tells what is new. If the computer wa
 | Daily collection | `github-project-monitor.timer` of systemd, or one line of your crontab |
 | Progress of a collection, clones that were found | `~/.local/state/github-project-monitor/`, `~/.cache/github-project-monitor/` |
 
-The folders of the XDG variables are used if they are set. To remove everything, run `./install.sh --uninstall`, then delete these folders.
+The folders of the XDG variables are used if they are set. They are written in the daily collection when it is switched on, with `GH_CONFIG_DIR` for GitHub CLI, because neither systemd nor cron has the variables of your session. To remove everything, run `./install.sh --uninstall`, then delete these folders.
 
 ## If something goes wrong
 
 - **“You are not signed in”**: run `gh auth status`, then `gh auth login`.
-- **“You are not signed in”, but only in the daily collection**: your token is in the variable `GH_TOKEN` or `GITHUB_TOKEN`, set for the terminals only, in `~/.bashrc` for example. systemd and cron do not read this file. Remove the variable from there, open a new terminal, then run `gh auth login`.
+- **“You are not signed in”, but only in the daily collection**: Preferences › Account says what it does not see.
+  - The variable `GH_TOKEN` or `GITHUB_TOKEN`, if it is set in `~/.bashrc` or `~/.profile` for example, which are not read by cron, nor always by systemd: remove it from there, open a new session, then run `gh auth login`.
+  - The keyring of the desktop, if your session is closed or the keyring locked at that time: the next collection reads the days that were missed. On a computer where nobody opens a session, `gh auth login --insecure-storage` keeps the token in a file of GitHub CLI instead.
 - **“cannot be read with this sign-in”**, or **“cannot be listed”**: your token lacks a right. What to do depends on where it comes from, which Preferences › Account says. The first of these that exists is used:
   - the variable `GH_TOKEN`, then `GITHUB_TOKEN`: put a token with the rights `repo` and `read:org` in it, or remove it. As long as it is there, GitHub CLI refuses to change its own sign-in;
   - GitHub CLI: run `gh auth refresh --scopes repo,read:org`;
   - the keyring of the desktop, for a token that was pasted in the window: run `gh auth login`, or press **Remove the token from the keyring** and paste one with both rights.
 - **“GitHub does not allow it”**: your sign-in lacks a right, or an organisation refuses it. The reason names the right to give to a fine-grained token, and [the security policy](../SECURITY.md) lists them all. For a classic token, see the point above. Then **Check again**, in Preferences › Account, tries the traffic of one repository, one that was refused if there is any.
 - **“The daily collection does not work”**: its program was moved or deleted. Press **Repair it**, and the copy of the program that you are using takes over, at the same time of the day.
+- **“The daily collection uses other folders”**: the variables of the folders changed after it was switched on. Press **Repair it**, and it uses those of the window. If the message told where another history is, import its `history.sqlite3` in Preferences › Data.
 - **The program was moved, or there are two copies of it**: run `install.sh` in the one that you want to use. If the other one is still there, it asks first; `--replace` answers yes.
 - **“The history was made by a later version”**: Menu › About updates the program. The history is not changed.
 - **“The history was damaged”**, or **“missing”**: nothing has to be done. See above what the copy that took its place may lack. If this happens again, check the disk.

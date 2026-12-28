@@ -33,7 +33,7 @@ Python 3.9 or later, with its standard library, PyGObject and pycairo. Nothing e
 | `store.py`, `opening.py` | the history: tables, what they accept and merge rules; daily copies, damaged files |
 | `exchange.py`, `legacy.py`, `rewriting.py` | export and import, version 2.0 |
 | `history.py`, `figures.py`, `scale.py`, `words.py` | calculations: totals, comparisons, charts, texts. No window, no file, no network |
-| `clones.py`, `launch.py`, `schedule.py`, `notify.py`, `update.py` | the computer: clones, editors, timer, notifications, updates |
+| `environment.py`, `clones.py`, `launch.py`, `schedule.py`, `notify.py`, `update.py` | the computer: what surrounds the program, clones, editors, daily collection, notifications, updates |
 | `window.py`, `listing.py`, `panel.py`, `chart.py`… | the window |
 | `command.py` | the command line |
 
