@@ -15,7 +15,7 @@ from unittest import mock
 from fake_github import NO_RIGHT, FakeGitHub, issue, release, review, word
 from helpers import ROOT, TestCase
 
-from gpm import command, config, figures, github, past, running
+from gpm import command, config, figures, github, past, running, signin, words
 from gpm.collect import NOT_YOURS, add_by_name, collect, look_at_account
 from gpm.opening import open_history
 from gpm.store import Store, expected
@@ -235,6 +235,18 @@ class Rights(Collections):
         " repository, with the right to read “Administration”, or sign in with “gh auth login”."
     )
 
+    def setUp(self):
+        super().setUp()
+        self.sign_in("GitHub CLI")
+
+    def sign_in(self, origin):
+        for name in ("GH_TOKEN", "GITHUB_TOKEN", "FAKE_GH"):
+            os.environ.pop(name, None)
+        name = {"GitHub CLI": "FAKE_GH", "the desktop keyring": ""}.get(origin, origin.split()[-1])
+        if name:
+            os.environ[name] = "invented"
+        self.replace(signin, "from_keyring", lambda: "" if name else "invented")
+
     def days(self, number):
         """One collection a day; there were visitors every day. Returns the failures of the last one."""
         for _ in range(number):
@@ -284,6 +296,62 @@ class Rights(Collections):
         for scopes, advice in (("read:org", " To allow it: gh auth refresh --scopes repo"), ("repo, read:org", "")):
             self.fake.scopes = scopes
             self.assertEqual(self.days(1), [("octo/tool", "traffic", said + advice)])
+
+    def test_what_to_do_depends_on_where_the_sign_in_comes_from(self):  # K1
+        """GitHub CLI changes its own token only, and does nothing as long as there is a variable."""
+        self.fake.add("octo/tool")
+        self.fake.failures = {"/traffic/": NO_RIGHT}
+        login, both = "sign in with “gh auth login”", "a token with the rights “repo” and “read:org”"
+        keyring = f"To allow it, {login}, or remove this token in Preferences › Account and paste {both}."
+        for origin, to_allow, otherwise, refused in (
+            ("GitHub CLI", "To allow it: gh auth refresh --scopes {}", login, "Sign in again."),
+            ("the desktop keyring", keyring, login, "Sign in again."),
+            *(
+                (
+                    f"the variable {name}",
+                    f"To allow it, put {both} in the variable {name}, or remove the variable {name}, then {login}.",
+                    f"remove the variable {name}, then {login}",
+                    f"Put another token in the variable {name}, or remove it:"
+                    " nothing else is used as long as it is there.",
+                )
+                for name in ("GH_TOKEN", "GITHUB_TOKEN")
+            ),
+        ):
+            with self.subTest(origin):
+                self.sign_in(origin)
+                self.fake.scopes = "public_repo"
+                self.assertTrue(self.days(1)[0][2].endswith(f" access token. {to_allow.format('repo')}"))
+                account = look_at_account(self.settings)
+                missing = "Private repositories cannot be read with this sign-in. "
+                self.assertEqual((account.origin, account.missing), (origin, missing + to_allow.format("repo")))
+                self.fake.scopes = "repo"
+                missing = "Your organisations cannot be listed with this sign-in. "
+                self.assertEqual(look_at_account(self.settings).missing, missing + to_allow.format("read:org"))
+                self.fake.scopes = None
+                self.assertTrue(
+                    self.days(1)[0][2].endswith(f"with the right to read “Administration”, or {otherwise}.")
+                )
+                failures, self.fake.failures = self.fake.failures, {".": (401, "Bad credentials")}
+                self.assertEqual(
+                    look_at_account(self.settings).problem,
+                    f"GitHub refused the sign-in that comes from {origin}. {refused}",
+                )
+                self.fake.failures = failures
+
+    def test_what_the_plan_does_not_include_is_not_a_failure(self):
+        """It would be the same every day, and no right of the token changes it."""
+        self.fake.add("octo/tool")
+        self.assertEqual(self.days(1), [])
+        self.fake.failures = {"/traffic/": (403, "Upgrade to GitHub Pro or make this repository public.")}
+        reason = f"{words.NOT_IN_PLAN}: Upgrade to GitHub Pro or make this repository public."
+        self.assertEqual((self.days(3), self.refusals()), ([], {"octo/tool": reason}))
+        self.assertEqual(look_at_account(self.settings).problem, "")
+
+    def test_a_refusal_without_a_word(self):
+        self.fake.add("octo/tool")
+        self.fake.failures = {"/traffic/": (403, "")}
+        said = self.ADMINISTRATION.replace(": Resource not accessible by personal access token", "")
+        self.assertEqual(self.days(1), [("octo/tool", "traffic", said)])
 
     def test_each_other_kind_of_data(self):
         repository = self.fake.add(

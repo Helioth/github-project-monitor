@@ -81,8 +81,13 @@ class Repository:
 
     @property
     def refused(self):
-        """Its traffic is refused to who maintains it: a right is missing. For the others, this is normal."""
+        """Its traffic is refused to who maintains it. For the others, this is normal."""
         return bool(self.row["no_traffic"]) and self.row["permission"] in CAN_PUSH and not self.row["gone"]
+
+    @property
+    def not_in_plan(self):
+        """Refused for as long as the plan does not change: a sum does not wait for it."""
+        return self.refused and words.NOT_IN_PLAN in self.row["no_traffic"]
 
     @property
     def absent(self):
@@ -191,7 +196,11 @@ def _known(repositories, metric, first, today):
     """A repository that is not known in the whole period is said, since the sum is then not that of all."""
     key, stock = metric.key, metric.kind == STOCK
     # The traffic of the repositories of other people will never be known: they are not waited for
-    asked = [r for r in repositories if stock or r.series[key] or r.refused or not r.row["no_traffic"]]
+    asked = [
+        r
+        for r in repositories
+        if stock or r.series[key] or not r.row["no_traffic"] or (r.refused and not r.not_in_plan)
+    ]
     known = [r for r in asked if r.series[key]]
     if not known:
         return _Known([], first, "", [])
@@ -232,7 +241,8 @@ def _nothing(repositories, metric):
     """The figure of what is not known."""
     if metric.kind != STOCK and all(r.row["no_traffic"] for r in repositories):
         text = f"{metric.help}\n{_why_empty(repositories, metric)}"
-        note = "refused" if any(r.refused for r in repositories) else "maintainers only"
+        note = "not in this plan" if any(r.not_in_plan for r in repositories) else "maintainers only"
+        note = "refused" if any(r.refused and not r.not_in_plan for r in repositories) else note
         return Figure(None, words.UNKNOWN, note=note, help=text)
     return Figure(None, words.UNKNOWN, note="no data yet", help=metric.help)
 
@@ -397,7 +407,8 @@ def _gaps(days, first, today):
 
 
 def _why_empty(repositories, metric):
-    reasons = [r.row["no_traffic"] for r in sorted(repositories, key=lambda r: not r.refused) if r.row["no_traffic"]]
+    first = sorted(repositories, key=lambda r: (not r.refused, r.not_in_plan))  # what can be changed
+    reasons = [r.row["no_traffic"] for r in first if r.row["no_traffic"]]
     if metric.kind != STOCK and reasons:
         return reasons[0]
     return "Nothing is known yet. The first figures come with the next collection."

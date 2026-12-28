@@ -1,4 +1,4 @@
-"""The sign-in to GitHub: GitHub CLI first, then an environment variable, then the desktop keyring.
+"""The sign-in to GitHub: an environment variable first, as for GitHub CLI, then GitHub CLI, then the desktop keyring.
 
 A token is only held in memory. This program never writes it to a file.
 """
@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 VARIABLES = "GH_TOKEN", "GITHUB_TOKEN"
+GITHUB_CLI = "GitHub CLI"
 # A timer does not have the PATH of a terminal
 PLACES = "~/.local/bin", "/usr/local/bin", "/usr/bin", "/bin", "/snap/bin", "/home/linuxbrew/.linuxbrew/bin"
 LABEL = "GitHub token of GitHub Project Monitor"
@@ -29,6 +30,35 @@ class SignIn:
     def __repr__(self):
         return f"SignIn(from {self.origin})"  # a token never ends up in a message
 
+    @property
+    def variable(self):
+        return next((name for name in VARIABLES if self.origin.endswith(f" {name}")), "")
+
+    # What to do depends on where the token comes from: GitHub CLI only changes its own, and refuses to do anything
+    # as long as there is a variable
+
+    def with_github_cli(self):
+        """How to use the sign-in of GitHub CLI instead of a token."""
+        before = f"remove the variable {self.variable}, then " if self.variable else ""
+        return f"{before}sign in with “gh auth login”"
+
+    def to_allow(self, scope):
+        """How to give one more right to a classic token."""
+        if self.origin == GITHUB_CLI:
+            return f"To allow it: gh auth refresh --scopes {scope}"
+        token = "a token with the rights “repo” and “read:org”"
+        if self.variable:
+            return f"To allow it, put {token} in the variable {self.variable}, or {self.with_github_cli()}."
+        return (
+            f"To allow it, {self.with_github_cli()}, or remove this token in Preferences › Account and paste {token}."
+        )
+
+    def after_refusal(self):
+        """What to do when GitHub does not know this token any more."""
+        if self.variable:
+            return f"Put another token in {self.origin}, or remove it: nothing else is used as long as it is there."
+        return "Sign in again."
+
 
 def find_program(name):
     """The full path of a program, also where a timer would not look."""
@@ -38,12 +68,12 @@ def find_program(name):
 
 def find():
     """The present sign-in, or None."""
-    token = _from_github_cli()
-    if token:
-        return SignIn(token, "GitHub CLI")
-    for name in VARIABLES:
+    for name in VARIABLES:  # GitHub CLI would give them as if they were its own
         if os.environ.get(name):
             return SignIn(os.environ[name].strip(), f"the variable {name}")
+    token = _from_github_cli()
+    if token:
+        return SignIn(token, GITHUB_CLI)
     token = from_keyring()
     return SignIn(token, "the desktop keyring") if token else None
 

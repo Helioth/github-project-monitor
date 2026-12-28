@@ -15,7 +15,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
-from . import VERSION
+from . import VERSION, words
 
 GITHUB = "https://api.github.com"
 API = os.environ.get("GPM_GITHUB_API", GITHUB)  # the tests have their own
@@ -30,6 +30,10 @@ class Problem(Exception):
 
 class NotPermitted(Problem):
     pass
+
+
+class NotInPlan(NotPermitted):
+    """The plan of the account does not include it."""
 
 
 class NotFound(Problem):
@@ -64,10 +68,17 @@ def problem(status, headers, message):
     if status == 401:
         return SignInRefused("GitHub refused the sign-in. Sign in again: see Preferences › Account.")
     if status == 403:
-        return NotPermitted(f"GitHub does not allow it: {message}")
+        return _refusal(message)
     if status in (404, 410, 451):
         return NotFound("GitHub does not find it.")
     return Failed(f"GitHub answered with an error ({status}).")
+
+
+def _refusal(message):
+    """GitHub does not always explain it. A plan that has to be paid for is not a right that is missing."""
+    if "upgrade to" in message.lower():
+        return NotInPlan(f"{words.NOT_IN_PLAN}: {message}")
+    return NotPermitted(f"GitHub does not allow it: {message}" if message else "GitHub does not allow it.")
 
 
 def _limit_text(headers):
@@ -195,12 +206,12 @@ class Client:
 def graphql_problem(errors):
     """The meaning of the errors of a GraphQL answer."""
     kinds = {error.get("type") for error in errors}
-    message = next((error["message"] for error in errors if error.get("message")), "no explanation")
+    message = next((error["message"] for error in errors if error.get("message")), "")
     if "NOT_FOUND" in kinds:
         return NotFound("GitHub does not find it.")
     if kinds & {"FORBIDDEN", "INSUFFICIENT_SCOPES"}:
-        return NotPermitted(f"GitHub does not allow it: {message}")
-    return Failed(f"GitHub could not answer: {message}")
+        return _refusal(message)
+    return Failed(f"GitHub could not answer: {message or 'no explanation'}")
 
 
 def dig(data, *path):

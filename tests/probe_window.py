@@ -33,6 +33,7 @@ from gpm import (
     opening,
     running,
     schedule,
+    signin,
     update,
     words,
 )
@@ -156,6 +157,40 @@ class FirstStart(Windows):
         self.assertIn("gh auth login", self.said())
         self.assertEqual(sign_in.token.get_text(), "")
         self.assertNotIn("ghp_invented", config.settings_file().read_text())
+
+    def test_only_the_ways_that_would_be_used(self):  # K1
+        """A variable is used before GitHub CLI, and GitHub CLI before a token that is pasted."""
+        self.fake.failures = {".": (401, "Bad credentials")}
+        self.settings["ready"] = False
+        window = self.open()
+        sign_in, kept = window.stack.get_visible_child().sign_in, []
+        self.replace(signin, "from_keyring", lambda: kept and kept[-1])
+        self.replace(signin, "keep_in_keyring", kept.append)
+
+        def look(origin):
+            sign_in.again.clicked()
+            wait(lambda: f"GitHub refused the sign-in that comes from {origin}. " in sign_in.state.get_text())
+            return sign_in.ways.get_mapped(), sign_in.token.get_mapped()
+
+        wait(sign_in.again.get_sensitive)
+        self.assertEqual((sign_in.ways.get_mapped(), sign_in.token.get_mapped()), (True, True))
+        kept.append("ghp_old")
+        self.assertEqual(look("the desktop keyring"), (True, True))
+        os.environ["FAKE_GH"] = "invented"
+        self.assertEqual(look("GitHub CLI"), (True, False))
+        self.picture(window, "first-refused")
+        os.environ["GH_TOKEN"] = "invented"
+        self.assertEqual(look("the variable GH_TOKEN"), (False, False))
+
+        del os.environ["GH_TOKEN"], os.environ["FAKE_GH"]
+        self.fake.failures = {}
+        window.show_preferences("Account")
+        preferences = window.preferences
+        wait(preferences.forget_token.get_mapped)
+        preferences.forget_token.clicked()
+        wait(preferences.sign_in.token.get_mapped)  # another one can be pasted at once
+        self.assertEqual(kept[-1], "")
+        preferences.destroy()
 
 
 class Figures(Windows):
@@ -516,7 +551,7 @@ class State(Windows):
 
         message, note = collect("one", "two")
         self.assertIn("The traffic of one, two was known and is refused now.", message)
-        self.assertIn("with the right to read “Administration”, or sign in with “gh auth login”.", message)
+        self.assertIn("with the right to read “Administration”, or remove the variable GH_TOKEN, then", message)
         self.assertEqual(window.failures.get_label(), "2 incomplete")
         self.assertNotIn("maintainers only", note)
         self.picture(window, "main-refused")

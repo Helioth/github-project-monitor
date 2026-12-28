@@ -33,7 +33,7 @@ cd github-project-monitor
 
 ## First start
 
-1. **Sign in.** The program uses [GitHub CLI](https://cli.github.com): run `gh auth login` once. Or paste a token, which is kept in the keyring of the desktop. The variables `GH_TOKEN` and `GITHUB_TOKEN` work too.
+1. **Sign in.** The program uses [GitHub CLI](https://cli.github.com): run `gh auth login` once. Or paste a token, which is kept in the keyring of the desktop. The variables `GH_TOKEN` and `GITHUB_TOKEN` work too, and are used first.
 2. **Choose your repositories.** Your public ones are ticked. Private ones, forks, archived ones and those of your organisations are up to you, now or later in the preferences. You can also add the repositories of other people, by name or by the address of any of their pages.
 3. **Leave the daily collection on.** It uses systemd, or cron. Without either, open the window at least every ten days.
 

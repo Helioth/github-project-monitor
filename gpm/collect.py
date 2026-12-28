@@ -12,7 +12,18 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 
 from . import config, past, queries, running, signin, words
-from .github import Client, Failed, NotFound, NotPermitted, Problem, Stop, dig, graphql_problem
+from .github import (
+    Client,
+    Failed,
+    NotFound,
+    NotInPlan,
+    NotPermitted,
+    Problem,
+    SignInRefused,
+    Stop,
+    dig,
+    graphql_problem,
+)
 from .opening import make_copy, open_history
 from .store import stamp
 
@@ -66,7 +77,7 @@ def _collect(store, settings, progress):
 
     if not sign_in:
         return record(Result(problem=NO_SIGN_IN))
-    collection = Collection(store, Client(sign_in.token), settings, progress)
+    collection = Collection(store, Client(sign_in.token), settings, sign_in, progress)
     try:
         collection.run()
     except Exception as error:  # of this computer: the disk is full…
@@ -78,8 +89,8 @@ def _collect(store, settings, progress):
 
 
 class Collection:
-    def __init__(self, store, client, settings, progress=None):
-        self.store, self.client, self.settings = store, client, settings
+    def __init__(self, store, client, settings, sign_in, progress=None):
+        self.store, self.client, self.settings, self.sign_in = store, client, settings, sign_in
         self.progress = progress or running.Progress()
         client.answered = self.progress.answered
         self.result = Result()
@@ -125,6 +136,8 @@ class Collection:
     def _failed(self, name, what, reason):
         """Records once why something could not be read, and what to do about it. Returns this text."""
         text = str(reason)
+        if isinstance(reason, NotInPlan):  # it will be the same every day: this is not a failure
+            return text
         if isinstance(reason, NotPermitted):
             text = f"{text.rstrip('.')}. {self._how_to_allow(what, text)}".strip()
         if (name, what, text) not in self.result.failures:
@@ -137,15 +150,14 @@ class Collection:
         scopes = self.client.scopes
         if not right or "organization" in reason or scopes and "repo" in scopes:  # GitHub says what its owners decided
             return ""
-        if (
-            scopes is None
-        ):  # a fine-grained token does not tell its rights, and never reads the checks of GitHub Actions
-            also = ", which reads those of GitHub Actions too" if what.endswith("tests of the branch") else ""
-            return (
-                f"Give the token access to the repository, with the right to read “{right}”,"
-                f" or sign in with “gh auth login”{also}."
-            )
-        return "To allow it: gh auth refresh --scopes repo"
+        if scopes is not None:
+            return self.sign_in.to_allow("repo")
+        # A fine-grained token does not tell its rights, and never reads the checks of GitHub Actions
+        also = ", which reads those of GitHub Actions too" if what.endswith("tests of the branch") else ""
+        return (
+            f"Give the token access to the repository, with the right to read “{right}”,"
+            f" or {self.sign_in.with_github_cli()}{also}."
+        )
 
     # ------------------------------------------------------------------------ which repositories
 
@@ -206,7 +218,7 @@ class Collection:
             if config.is_followed(row, self.settings, self.login)
         ]
         if yours:
-            name = min(yours, key=lambda row: not row["no_traffic"])["name"]
+            name = min(yours, key=lambda row: not row["no_traffic"] or words.NOT_IN_PLAN in row["no_traffic"])["name"]
             with contextlib.suppress(Stop):  # it will be known another time
                 self._attempt(name, "traffic", lambda: self.client.get(f"/repos/{name}/traffic/views", per="day"))
 
@@ -473,29 +485,32 @@ def look_at_account(settings):
     store = open_history()
     try:
         client = Client(sign_in.token)
-        collection = Collection(store, client, settings)
+        collection = Collection(store, client, settings, sign_in)
         organisations = collection.find_repositories()
         collection.try_traffic()
-        missing = _missing(client.scopes)
+        missing = _missing(client.scopes, sign_in)
         if collection.unlisted and not missing:
             missing = f"Your organisations cannot be listed with this sign-in. {collection.unlisted}"
         problem = "\n".join(words.failures(collection.result.failures))
         return Account(collection.login, sign_in.origin, organisations, missing, problem)
+    except SignInRefused:
+        text = f"GitHub refused the sign-in that comes from {sign_in.origin}. {sign_in.after_refusal()}"
+        return Account(origin=sign_in.origin, problem=text)
     except Problem as reason:
         return Account(origin=sign_in.origin, problem=str(reason))
     finally:
         store.close()
 
 
-def _missing(scopes):
+def _missing(scopes, sign_in):
     """Fine-grained tokens do not tell their rights: then nothing is said here."""
     if scopes is None:
         return ""
     if "repo" not in scopes:
         only = "Private repositories" if "public_repo" in scopes else "The traffic of the repositories"
-        return f"{only} cannot be read with this sign-in. To allow it: gh auth refresh --scopes repo"
+        return f"{only} cannot be read with this sign-in. {sign_in.to_allow('repo')}"
     if not scopes & {"read:org", "write:org", "admin:org"}:
-        return "Your organisations cannot be listed with this sign-in. To allow it: gh auth refresh --scopes read:org"
+        return f"Your organisations cannot be listed with this sign-in. {sign_in.to_allow('read:org')}"
     return ""
 
 

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 UNKNOWN = "–"
 MOST = 4  # names in a sentence
+NOT_IN_PLAN = "The plan of its owner on GitHub does not include it"
 
 
 def number(value):

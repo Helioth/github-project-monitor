@@ -92,7 +92,8 @@ class Preferences(Gtk.Dialog):
 
     def _account(self, page):
         self._title(page, "Sign-in")
-        page.pack_start(SignInBox(self.settings, self._account_found), False, False, 0)
+        self.sign_in = SignInBox(self.settings, self._account_found)
+        page.pack_start(self.sign_in, False, False, 0)
         self.forget_token = button("Remove the token from the keyring", clicked=self._forget_token, no_show_all=True)
         page.pack_start(box(self.forget_token), False, False, 0)
         self._title(page, "Follow automatically, new repositories included")
@@ -137,6 +138,7 @@ class Preferences(Gtk.Dialog):
         except signin.NoKeyring as reason:
             say(self, "The token could not be removed", str(reason))
         self.forget_token.hide()
+        self.sign_in.look()  # shows how to sign in again
 
     # ------------------------------------------------------------------------ local clones
 

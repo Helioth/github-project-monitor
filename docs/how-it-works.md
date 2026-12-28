@@ -5,7 +5,7 @@
 Once a day, `collector.py --once` asks GitHub about each repository that you follow, then writes the answers in the history. The window starts the same program when you press ⟳ (F5), and by itself when the figures are older than 20 hours; after a failure, it waits for an hour before it tries again. Two collections never run at the same time.
 
 - **Only an answer writes data.** When GitHub refuses or does not answer, the last known figures stay, the reason is kept, and the window says how many repositories are incomplete: click it for the reasons. The next collection asks again.
-- **A right that is missing is never a normal state.** If GitHub does not let your sign-in read something in a repository that you maintain, this repository is incomplete too, every day, and the reason says what to do. If its traffic was known before, a message on top of the window also says that it is refused now, because the days that nobody reads within two weeks are lost. Once the right is given, the days that GitHub still has come back. The traffic of other people's repositories is another matter: GitHub shows it to their maintainers only, and nothing is incomplete there.
+- **A right that is missing is never a normal state.** If GitHub does not let your sign-in read something in a repository that you maintain, this repository is incomplete too, every day, and the reason says what to do. If its traffic was known before, a message on top of the window also says that it is refused now, because the days that nobody reads within two weeks are lost. Once the right is given, the days that GitHub still has come back. The traffic of other people's repositories is another matter: GitHub shows it to their maintainers only, and nothing is incomplete there. Nor is it when GitHub answers that the plan of the owner does not include the traffic: the figures then say “not in this plan”.
 - **A better answer completes a former one, never the opposite.** GitHub publishes the traffic of a day little by little: the highest number read for a day is kept.
 - An interruption, even a power cut, leaves the repositories already read complete, and the others as they were.
 - If GitHub asks to slow down, the collection stops and tells when it can go on. If this computer is the reason, a full disk for example, the window says it too.
@@ -86,8 +86,11 @@ The folders of the XDG variables are used if they are set. To remove everything,
 ## If something goes wrong
 
 - **“You are not signed in”**: run `gh auth status`, then `gh auth login`.
-- **“cannot be read with this sign-in”**: run `gh auth refresh --scopes repo,read:org`.
-- **“GitHub does not allow it”**: your sign-in lacks a right, or an organisation refuses it. The reason names the right to give to a fine-grained token, and [the security policy](../SECURITY.md) lists them all. For a classic token, run the command above. Then **Check again**, in Preferences › Account, tries the traffic of one repository, one that was refused if there is any.
+- **“cannot be read with this sign-in”**, or **“cannot be listed”**: your token lacks a right. What to do depends on where it comes from, which Preferences › Account says. The first of these that exists is used:
+  - the variable `GH_TOKEN`, then `GITHUB_TOKEN`: put a token with the rights `repo` and `read:org` in it, or remove it. As long as it is there, GitHub CLI refuses to change its own sign-in;
+  - GitHub CLI: run `gh auth refresh --scopes repo,read:org`;
+  - the keyring of the desktop, for a token that was pasted in the window: run `gh auth login`, or press **Remove the token from the keyring** and paste one with both rights.
+- **“GitHub does not allow it”**: your sign-in lacks a right, or an organisation refuses it. The reason names the right to give to a fine-grained token, and [the security policy](../SECURITY.md) lists them all. For a classic token, see the point above. Then **Check again**, in Preferences › Account, tries the traffic of one repository, one that was refused if there is any.
 - **“The daily collection does not work”**: its program was moved or deleted. Press **Repair it**, and the copy of the program that you are using takes over, at the same time of the day.
 - **The program was moved, or there are two copies of it**: run `install.sh` in the one that you want to use. If the other one is still there, it asks first; `--replace` answers yes.
 - **“The history was made by a later version”**: Menu › About updates the program. The history is not changed.

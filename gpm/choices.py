@@ -41,16 +41,16 @@ class SignInBox(Gtk.Box):
         self.token = Gtk.Entry(visibility=False, placeholder_text="ghp_…", hexpand=True)
         self.token.set_input_purpose(Gtk.InputPurpose.PASSWORD)
         self.token.connect("activate", lambda *_: self._keep(self.token.get_text().strip()))
-        by_token = box(
+        row = box(
             self.token,
             button("Sign in", clicked=lambda: self._keep(self.token.get_text().strip())),
             Gtk.LinkButton(uri=NEW_TOKEN, label="Create a token"),
         )
+        self.by_token = box(label(WITH_TOKEN, wrap=True, margin_top=6), row, vertical=True)
         ways = box(
             label(WITH_CLI if installed else WITHOUT_CLI, wrap=True),
             box(command, button("Copy", clicked=self._copy), self.by_terminal),
-            label(WITH_TOKEN, wrap=True, margin_top=6),
-            by_token,
+            self.by_token,
             vertical=True,
         )
         ways.show_all()
@@ -79,7 +79,9 @@ class SignInBox(Gtk.Box):
             return
         signed_in = f"Signed in as {account.login}, with {account.origin}." if account.login else ""
         self.state.set_text("\n".join(filter(None, [signed_in, account.missing, account.problem, elsewhere()])))
-        self.ways.set_visible(not account.login)
+        # Only the ways that would be used: a variable comes first, then GitHub CLI, then a token of the keyring
+        self.ways.set_visible(not account.login and not account.origin.startswith("the variable"))
+        self.by_token.set_visible(account.origin != signin.GITHUB_CLI)
         self.again.set_label("Check again")
         self.found(account)
 

@@ -1,4 +1,6 @@
 #!/bin/sh
 # A GitHub CLI that is signed in only if FAKE_GH holds a token: the real one could find that of the user.
+# As the real one, it gives the token of a variable before its own.
 echo "$*" >> "$XDG_STATE_HOME/gh.log"
-[ "$1 $2" = "auth token" ] && [ -n "$FAKE_GH" ] && echo "$FAKE_GH"
+token="${GH_TOKEN:-${GITHUB_TOKEN:-$FAKE_GH}}"
+[ "$1 $2" = "auth token" ] && [ -n "$token" ] && echo "$token"

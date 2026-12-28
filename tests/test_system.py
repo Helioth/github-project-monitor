@@ -248,8 +248,13 @@ class SignIn(TestCase):
         os.environ["GH_TOKEN"] = "two"
         self.assertEqual(signin.find().token, "two")
         os.environ["FAKE_GH"] = "three"
+        self.assertEqual(signin.find(), signin.SignIn("two", "the variable GH_TOKEN"), "GitHub CLI gives it too")
+        del os.environ["GH_TOKEN"], os.environ["GITHUB_TOKEN"]
+        self.replace(signin, "from_keyring", lambda: "four")
         self.assertEqual(signin.find(), signin.SignIn("three", "GitHub CLI"))
         self.assertNotIn("three", repr(signin.find()))
+        del os.environ["FAKE_GH"]
+        self.assertEqual(signin.find(), signin.SignIn("four", "the desktop keyring"))
 
     def test_old_github_cli(self):
         program = self.folder / "gh"

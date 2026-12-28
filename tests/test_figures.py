@@ -115,6 +115,17 @@ class Figures(unittest.TestCase):
         self.assertEqual((found.value, found.note), ("50", "10 of 30 days"))
         self.assertIn(reason, found.help)
 
+    def test_a_plan_without_the_traffic_is_not_waited_for(self):
+        plan, right = f"{words.NOT_IN_PLAN}: Upgrade to GitHub Pro.", "Give the token the right."
+        limited, known = repository(1, no_traffic=plan, yours=True), repository(2, views=daily(30, 2), yours=True)
+        found = self.figure("views", limited)
+        self.assertEqual((found.value, found.note), (words.UNKNOWN, "not in this plan"))
+        self.assertIn(plan, found.help)
+        self.assertEqual(self.figure("views", limited, known).note, "", "it will be so every day")
+        refused = repository(3, no_traffic=right, yours=True)
+        self.assertEqual(self.figure("views", limited, refused).note, "refused", "this one can be changed")
+        self.assertIn(right, self.figure("views", limited, refused).help)
+
     def test_what_github_does_not_find_may_be_hidden(self):
         absent = repository()
         self.assertEqual(absent.absent, "")
