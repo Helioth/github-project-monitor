@@ -119,14 +119,12 @@ class Folders(Around):
         if os.environ.get("FAKE_SYSTEMD") == "no":
             line = table.read_text().splitlines()[-1].split(" ", 5)[5]
             read = as_cron(line), line  # that of BusyBox leaves it to the shell
-            shown = [
-                subprocess.run(["sh", "-c", re.sub(r" \S*python\S* .*", "", one)], capture_output=True, env={}).stdout
-                for one in read
+            shells, *shown = [
+                set(subprocess.run(["sh", "-c", one], capture_output=True, env={}).stdout.splitlines())
+                for one in ("env", *(re.sub(r" \S*python\S* .*", "", one) for one in read))
             ]
             self.assertEqual(*shown)
-            found = dict(one.split("=", 1) for one in os.fsdecode(shown[0]).splitlines())
-            found.pop("PWD", None)  # that of the shell
-            return found
+            return dict(os.fsdecode(one).split("=", 1) for one in shown[0] - shells)
         unit = schedule._units() / f"{schedule.UNIT}.service"
         written = re.findall('^Environment="(.*)"$', unit.read_text(), re.M)
         return dict(re.sub(r"\\(.)", r"\1", one).replace("%%", "%").split("=", 1) for one in written)
@@ -162,8 +160,8 @@ class Folders(Around):
             schedule.enable()
 
     def test_github_cli_that_a_timer_would_not_find(self):
-        self.replace(environment, "PLACES", ("/usr/bin",))
-        self.assertEqual(environment.moved({"PATH": "/usr/bin"})["PATH"], f"{FAKES}:/usr/bin")
+        self.replace(environment, "PLACES", ("/nowhere",))
+        self.assertEqual(environment.moved({"PATH": "/nothing"})["PATH"], f"{FAKES}:/nothing")
         self.assertNotIn("PATH", environment.moved({"PATH": str(FAKES)}))
 
     def test_a_change_is_noticed(self):
