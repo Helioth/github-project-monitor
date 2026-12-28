@@ -198,8 +198,8 @@ class Figures(Windows):
         event.window, event.keyval = window.get_window(), Gdk.KEY_Left
         chart.event(event)
         self.assertIsNotNone(chart.pointed)
-        columns = sum(column.get_width() for column in window.list.view.get_columns())
-        self.assertLessEqual(columns, window.list.view.get_allocated_width())
+        view = window.list.view
+        wait(lambda: sum(column.get_width() for column in view.get_columns()) <= view.get_allocated_width())
         self.picture(window, "main-pointed")
 
     def test_small_window_and_long_names(self):
@@ -471,7 +471,7 @@ class State(Windows):
         self.assertEqual(len(window.repositories), 2)
         self.assertIn("The settings could not be read", window.message.get_text())
         find_button(window.messages, "OK").clicked()
-        self.assertNotIn("settings", window.message.get_text())
+        wait(lambda: window.message.get_text() == module.NO_DAILY and window.messages.get_visible())
 
     def test_settings_that_cannot_be_written(self):
         self.history(2, 30)
