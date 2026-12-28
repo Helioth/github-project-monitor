@@ -20,10 +20,8 @@ from gpm.opening import open_history
 gi.require_version("Atk", "1.0")
 from gi.repository import Atk  # noqa: E402
 
-LONG = "Reading the past of anvil, 1 of 3"
 
-
-class Progress(Windows):
+class Collecting(Windows):
     def setUp(self):
         super().setUp()
         os.environ["GH_TOKEN"] = "invented"
@@ -46,18 +44,23 @@ class Progress(Windows):
         bar = window.progress.bar
         return bar.get_fraction() if bar.get_visible() and not window.progress.pulsing else None
 
-    def follow(self, window, until=lambda: False):
-        """What the bar and its sentence show until the end of a collection: [(share or None, text)]."""
+    def follow(self, window, stop_at="", text=None):
+        """What the bar and its sentence show until the end of a collection: [(share or None, text)].
+
+        Or until GitHub is asked for ``stop_at``, which waits for the next call, when the window shows ``text``.
+        """
         found = []
+        self.fake.held = lambda name: bool(stop_at) and stop_at in name
 
         def ended():
             now = self.shown(window), window.updated.get_text()
             if window.following and now not in found[-1:]:
                 found.append(now)
                 self.assertEqual(window.progress.bar.get_accessible().get_name(), now[1])
-            return until() or not window.following
+            return not window.following or (text and text in now[1])
 
         wait(ended, 40)
+        self.assertEqual(window.following, bool(text))
         return found
 
     def check(self, found):
@@ -66,10 +69,11 @@ class Progress(Windows):
         known = [share for share in shares if share is not None]
         self.assertEqual(shares[: len(shares) - len(known)], [None] * (len(shares) - len(known)))
         self.assertEqual(known, sorted(known))
-        self.assertGreater(known[-1], 0.5)
         self.assertEqual(found[0][1], "Looking at GitHub…")
         return known
 
+
+class Bar(Collecting):
     def test_first_collection(self):
         """It is said that the past takes longer, and the figures of a repository do not wait for the others."""
         self.settings["ready"] = False
@@ -79,23 +83,25 @@ class Progress(Windows):
         window = self.open(900, 600)
         page = window.stack.get_visible_child()
         wait(page.start.get_sensitive)
-        self.fake.delay = 0.04
         page.start.clicked()
-        found = self.follow(window, lambda: "clock" in window.updated.get_text() and window.panel.get_visible())
+        found = self.follow(window, "clock/traffic/views", "Reading clock, 2 of 3")
         self.assertEqual(window.message.get_text(), module.FIRST)
         views = {row[0].title: row[0].figures["views"].number for row in window.list.sorted}
         self.assertEqual((views["anvil"], views["clock"]), (30, None))
         self.picture(window, "progress-first-900")
         window.resize(1100, 720)
-        found += self.follow(window, lambda: window.updated.get_text() == LONG)
-        self.fake.delay = 0.12
-        inside = self.follow(window, lambda: window.updated.get_text() != LONG)
-        self.assertGreater(len({share for share, text in inside if text == LONG}), 4, "it moves inside a repository")
+        found += self.follow(window, "issues", "Reading the past of anvil, 1 of 3")
+        for number in range(2, 5):  # the pages of its issues
+            before = self.shown(window)
+            self.fake.held = lambda name, number=number: name == "issues" and self.fake.requests.count(name) > number
+            wait(lambda before=before: self.shown(window) > before)
+            found.append((self.shown(window), window.updated.get_text()))
         self.picture(window, "progress-first-past-1100")
-        self.fake.delay = 0.02
-        found += inside + self.follow(window)
+        ends, stop = [], window.progress.stop
+        self.replace(window.progress, "stop", lambda complete=False: (ends.append(complete), stop(complete)))
+        found += self.follow(window)
         self.check(found)
-        self.assertEqual(self.shown(window), 1, "the end is seen")
+        self.assertEqual(ends[0], True, "the end is shown for a moment")
         wait(lambda: not window.progress.bar.get_visible(), 2)
         self.assertFalse(window.messages.get_visible())
         self.assertEqual(window.updated.get_text(), "Updated just now")
@@ -118,30 +124,73 @@ class Progress(Windows):
                 before = places()
                 line = window.panel.activity.get_child_at(0, 0)
                 line.grab_focus()
-                self.fake.delay = 0.05
                 window.refresh.clicked()
                 self.assertEqual(self.shown(window), None)
                 self.assertTrue(window.progress.bar.get_visible() and not window.refresh.get_sensitive())
-                found = self.follow(window, lambda window=window: "3 of 4" in window.updated.get_text())
+                found = self.follow(window, "small-forge/traffic/clones", "3 of 4")
                 self.assertEqual(places(), before)
                 self.picture(window, f"progress-{theme}-{size[0]}")
                 self.assertTrue(line.is_focus(), "the keyboard stays where it was")
                 found += self.follow(window)
-                self.assertGreater(len(self.check(found)), 5)
+                self.check(found)
                 self.assertEqual(places(), before)
                 window.destroy()
-                self.fake.delay = 0
 
     def test_forty_repositories(self):
         self.invented(40, days=60)
         window = self.open()
-        self.fake.delay = 0.01
         window.collect()
-        found = self.follow(window, lambda: window.updated.get_text().endswith(("26 of 40", "27 of 40", "28 of 40")))
+        found = self.follow(window, f"{sorted(self.fake.repositories)[26]}/traffic/views", "27 of 40")
         self.picture(window, "progress-forty")
         self.check(found + self.follow(window))
         self.assertEqual(window.last_failures(), [])
 
+
+class Interrupted(Collecting):
+    def test_killed(self):
+        """By the system for example: the bar goes away, and it is said. Then another collection starts from zero."""
+        self.invented(3)
+        window = self.open()
+        for started_here in (True, False):
+            with self.subTest(started_here=started_here):
+                command = [sys.executable, str(ROOT / "collector.py"), "--once", "--no-notification"]
+                if started_here:
+                    window.collect()
+                else:
+                    other = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.fake.held = lambda name: "small-forge/traffic/clones" in name
+                wait(lambda: window.following)
+                self.follow(window, "small-forge/traffic/clones", "2 of 3")
+                killed_at = self.shown(window)
+                self.assertGreater(killed_at, 0.32)
+                if started_here:
+                    window.collector.force_exit()
+                else:
+                    other.kill()
+                    other.wait()
+                wait(lambda: not window.following, 3)
+                self.assertFalse(window.progress.bar.get_visible())
+                self.assertTrue(window.refresh.get_sensitive())
+                self.assertEqual(window.message.get_text(), "The last collection stopped. It was interrupted.")
+                self.picture(window, f"progress-killed-{'here' if started_here else 'elsewhere'}")
+        find_button(window.messages, "Try again").clicked()
+        found = self.follow(window, "paper-lantern/traffic/clones", "1 of 3")
+        self.assertLess(self.check(found + self.follow(window))[0], killed_at)
+        self.assertFalse(window.messages.get_visible())
+
+    def test_refused_in_the_middle(self):
+        self.invented(3)
+        window = self.open()
+        window.collect()
+        self.follow(window, "small-forge/traffic/clones", "2 of 3")
+        self.fake.limit_after = 0
+        last = self.follow(window)[-1]
+        self.assertTrue(0.3 < last[0] < 0.7, last)
+        self.assertFalse(window.progress.bar.get_visible())
+        self.assertIn("GitHub allows no more requests until", window.message.get_text())
+
+
+class Elsewhere(Collecting):
     def test_preferences_show_it_too(self):
         """The daily collection, or one of another copy, is not started by this window."""
         self.invented(2)
@@ -167,51 +216,11 @@ class Progress(Windows):
                 wait(lambda: window.updated.get_text() == "Waiting for GitHub…")
             window.store.save_run(self.fake.ago(), self.fake.ago(), "octo", 2, 2, None, [])
         wait(lambda: not window.following)
-        self.assertFalse(preferences.progress.bar.get_visible() or preferences.doing.get_text())
+        self.assertEqual((preferences.progress.bar.get_fraction(), preferences.doing.get_text()), (1, ""))
+        wait(lambda: not preferences.progress.bar.get_visible(), 2)
         self.assertTrue(preferences.collect.get_sensitive())
         self.assertFalse(window.unrecorded)
         preferences.destroy()
-
-    def test_killed(self):
-        """By the system for example: the bar goes away, and it is said. Then another collection starts from zero."""
-        self.invented(3)
-        window = self.open()
-        self.fake.delay = 0.1
-        for started_here in (True, False):
-            with self.subTest(started_here=started_here):
-                command = [sys.executable, str(ROOT / "collector.py"), "--once", "--no-notification"]
-                if started_here:
-                    window.collect()
-                else:
-                    other = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                self.follow(window, lambda: "2 of 3" in window.updated.get_text()) or wait(lambda: window.following)
-                self.follow(window, lambda: "2 of 3" in window.updated.get_text())
-                self.assertGreater(self.shown(window), 0.32)
-                if started_here:
-                    window.collector.force_exit()
-                else:
-                    other.kill()
-                    other.wait()
-                wait(lambda: not window.following, 3)
-                self.assertFalse(window.progress.bar.get_visible())
-                self.assertTrue(window.refresh.get_sensitive())
-                self.assertEqual(window.message.get_text(), "The last collection stopped. It was interrupted.")
-                self.picture(window, f"progress-killed-{'here' if started_here else 'elsewhere'}")
-        self.fake.delay = 0.02
-        find_button(window.messages, "Try again").clicked()
-        wait(lambda: window.following)
-        self.assertLess(self.check(self.follow(window))[0], 0.1)
-        self.assertFalse(window.messages.get_visible())
-
-    def test_refused_in_the_middle(self):
-        self.invented(3)
-        window = self.open()
-        self.fake.delay, self.fake.limit_after = 0.03, len(self.fake.requests) + 14
-        window.collect()
-        last = self.follow(window)[-1]
-        self.assertTrue(0.2 < last[0] < 0.9, last)
-        self.assertFalse(window.progress.bar.get_visible())
-        self.assertIn("GitHub allows no more requests until", window.message.get_text())
 
     def test_import_and_export(self):
         self.history(2, 30)

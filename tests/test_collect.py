@@ -890,7 +890,7 @@ class Concurrency(Collections):
     def test_two_collections_at_once(self):
         for number in range(3):
             self.fake.add(f"octo/r{number}")
-        self.fake.delay = 0.15
+        self.fake.delay = 0.05
         first = self.start()
         while not running.progress():
             time.sleep(0.01)
@@ -930,6 +930,7 @@ class Concurrency(Collections):
         start = time.monotonic()
         store.mark("done", [{"url": "https://github.com/x", "at": "2026-06-15T00:00:00Z"}])
         self.assertLess(time.monotonic() - start, 0.2)
+        self.fake.delay = 0
         process.communicate(timeout=30)
         self.assertEqual(process.returncode, 0)
 

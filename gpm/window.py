@@ -329,14 +329,14 @@ class Window(Gtk.ApplicationWindow):
             self._tell_progress(told or self.told)
             return GLib.SOURCE_CONTINUE
         self.following = False
-        complete = self.told.get("share") == 1
-        self.progress.stop(complete)
         self.refresh.set_sensitive(True)
         self.updated.get_style_context().add_class("dim-label")
         # A collection writes in the history why it stopped, unless this is what failed
         run = self.store.last_run()
         written = run and (not self.before or run["id"] > self.before["id"] or run["started"] == self.run)
         self.unrecorded = "" if written else self.failure
+        complete = bool(written and not run["problem"])
+        self.progress.stop(complete)
         self.reload()
         if self.preferences:
             self.preferences.show_collection("", complete)

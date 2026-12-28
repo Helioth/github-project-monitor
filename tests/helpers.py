@@ -29,9 +29,10 @@ def private_home(folder):
         XDG_RUNTIME_DIR=f"{folder}/run",
         DBUS_SESSION_BUS_ADDRESS=f"unix:path={folder}/no-bus",  # no keyring, no notification
         PATH=f"{FAKES}{os.pathsep}{os.environ['PATH']}",
-        PYTHONDONTWRITEBYTECODE="1",
         NO_AT_BRIDGE="1",
     )
+    if "PYTHONPYCACHEPREFIX" not in environment:  # run_tests.sh keeps the bytecode elsewhere
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
     for name in ("state", "run"):
         Path(folder, name).mkdir(mode=0o700, exist_ok=True)
     return environment

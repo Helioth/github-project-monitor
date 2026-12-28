@@ -122,8 +122,8 @@ class Windows(TestCase):
         return window
 
     def picture(self, widget, name):
-        settle()
         if PICTURES:
+            settle()
             surface = widget.get_window()
             pixels = Gdk.pixbuf_get_from_window(surface, 0, 0, surface.get_width(), surface.get_height())
             pixels.savev(str(Path(PICTURES, f"{name}.png")), "png", [], [])

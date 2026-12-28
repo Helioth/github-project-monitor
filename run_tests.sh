@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Runs all the tests, side by side. The window tests need xvfb-run and dbus-run-session.
+# Runs all the tests, a class at a time and several side by side. The window tests need xvfb-run and dbus-run-session.
 # Nothing here touches your own settings, your history, your desktop or GitHub.
+#   ./run_tests.sh [word…]       only the classes whose name holds one of these words
+#   JOBS=2 ./run_tests.sh        how many at once, instead of three processors out of four
 cd "$(dirname "$(readlink -f "$0")")/tests" || exit 1
-export PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS=error::DeprecationWarning NO_AT_BRIDGE=1
-logs="$(mktemp -d)"
+memory=/dev/shm # where the files of the tests cost less than on the disk
+[[ -w $memory ]] || memory="${TMPDIR:-/tmp}"
+logs="$(mktemp -d -p "$memory")"
+export TMPDIR="$logs" PYTHONPYCACHEPREFIX="$logs/bytecode" PYTHONWARNINGS=error::DeprecationWarning NO_AT_BRIDGE=1
 trap 'rm -rf "$logs"' EXIT
 # Each test has a home of its own (helpers.py). This one is for a test that would forget it: without it, the
 # daily collection of the person who runs the tests could be changed.
@@ -13,30 +17,38 @@ export XDG_STATE_HOME="$logs/home/state" XDG_CACHE_HOME="$logs/home/cache" XDG_R
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$logs/home/no-bus" PATH="$PWD/fakes:$PATH"
 unset GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR
 
-run() { # name, command…
-    local name="$1"
-    shift
-    "$@" >"$logs/$name" 2>&1 &
-    jobs+=($!)
+classes() { # as file.Class, those that take the longest first
+    for file in test_install.py probe_*.py test_[!i]*.py; do
+        sed -n "s/^class \([A-Z][A-Za-z0-9]*\)(.*/${file%.py}.\1/p" "$file"
+    done
 }
 
-for file in test_*.py; do
-    run "${file%.py}" python3 -m unittest "${file%.py}"
-done
-if command -v xvfb-run >/dev/null 2>&1 && command -v dbus-run-session >/dev/null 2>&1; then
-    for file in probe_*.py; do
-        run "${file%.py}" xvfb-run -a -s "-screen 0 1366x900x24" \
-            dbus-run-session --config-file=bus.conf -- env G_DEBUG=fatal-criticals python3 -m unittest "${file%.py}"
-    done
-else
-    echo "xvfb-run or dbus-run-session is missing: the window is NOT tested"
-fi
+one() { # file.Class
+    local display=()
+    [[ $1 == probe_* ]] && display=(xvfb-run -a -s "-screen 0 1366x900x24" dbus-run-session --config-file=bus.conf --
+        env G_DEBUG=fatal-criticals)
+    "${display[@]}" python3 -m unittest "$1" >"$logs/$1" 2>&1
+    if grep -q '^Ran 0 tests' "$logs/$1"; then # a class that only helps the others
+        return
+    elif tail -n 1 "$logs/$1" | grep -q '^OK'; then
+        echo "$1: $(grep '^Ran ' "$logs/$1")"
+    else
+        echo "== $1"
+        cat "$logs/$1"
+        touch "$logs/failed"
+    fi
+}
 
-failed=0
-for job in "${jobs[@]}"; do wait "$job" || failed=1; done
-for log in "$logs"/*_*; do
-    echo "== $(basename "$log")"
-    if tail -n 1 "$log" | grep -q '^OK'; then tail -n 3 "$log" | grep .; else cat "$log"; fi
+mapfile -t chosen < <(classes | grep -F "$(printf '%s\n' "${@:-.}")")
+if ! command -v xvfb-run >/dev/null 2>&1 || ! command -v dbus-run-session >/dev/null 2>&1; then
+    echo "xvfb-run or dbus-run-session is missing: the window is NOT tested"
+    mapfile -t chosen < <(printf '%s\n' "${chosen[@]}" | grep -v '^probe_')
+fi
+jobs="${JOBS:-$((($(nproc) * 3 + 3) / 4))}"
+for class in "${chosen[@]}"; do
+    while (($(jobs -rp | wc -l) >= jobs)); do wait -n; done
+    one "$class" &
 done
-if ((failed)); then echo "FAILED"; else echo "All the tests passed"; fi
-exit "$failed"
+wait
+if [[ -e $logs/failed || ${#chosen[@]} == 0 ]]; then echo "FAILED"; exit 1; fi
+echo "All the tests passed"

@@ -169,6 +169,7 @@ def structure(connection):
     return {name: [row[1] for row in connection.execute(f"PRAGMA table_info({name})")] for (name,) in tables.fetchall()}
 
 
+@functools.cache
 def expected():
     """The structure of a history of this version."""
     with contextlib.closing(sqlite3.connect(":memory:")) as model:

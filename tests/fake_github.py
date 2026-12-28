@@ -3,6 +3,7 @@
 import contextlib
 import json
 import re
+import ssl
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,8 @@ import helpers  # noqa: F401  (tells where the program is)
 from gpm import queries
 
 numbers = count(1000)
+certificates = ssl.create_default_context()  # read once: this GitHub does not use them, and it takes 20 ms each time
+ssl._create_default_https_context = lambda: certificates
 
 
 def stamp(moment):
@@ -34,6 +37,7 @@ class FakeGitHub:
         self.left = 5000  # what GitHub says is left
         self.refused = set()  # repositories that are refused inside a list, by an organisation for example
         self.delay = 0
+        self.held = lambda name: False  # requests that wait until the test lets them go
         self.requests = []
         fake = self
 
@@ -59,6 +63,8 @@ class FakeGitHub:
             def reply(self, name, answer):
                 fake.requests.append(name)
                 time.sleep(fake.delay)
+                while fake.held(name):
+                    time.sleep(0.005)
                 status, data, headers = fake.refusal(name) or answer()
                 content = b"" if data is None else json.dumps(data).encode()
                 self.send_response(status)
@@ -76,6 +82,7 @@ class FakeGitHub:
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
 
     def close(self):
+        self.held = lambda name: False
         self.server.shutdown()
         self.server.server_close()
 

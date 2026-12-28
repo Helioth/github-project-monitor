@@ -11,11 +11,12 @@ cd github-project-monitor
 ./run_tests.sh
 ```
 
-The tests take less than a minute. They need `git`, and for the window `xvfb-run` and `dbus-run-session` (packages `xvfb` and `dbus` on Debian and Ubuntu). They use an invented GitHub on your own computer, and folders of their own: neither your history, nor your desktop, nor your account is touched.
+The tests take less than a minute, 20 seconds with twelve processors. They need `git`, and for the window `xvfb-run` and `dbus-run-session` (packages `xvfb` and `dbus` on Debian and Ubuntu). They use an invented GitHub on your own computer, and folders of their own: neither your history, nor your desktop, nor your account is touched.
 
 | Command | What it does |
 | --- | --- |
-| `cd tests && python3 -m unittest test_collect` | one file |
+| `./run_tests.sh test_collect window.Damaged` | only the classes whose name holds one of these words |
+| `cd tests && python3 -m unittest test_collect` | one file, without the display that the `probe_` files need |
 | `PICTURES=/tmp/pictures ./run_tests.sh` | keeps a picture of what the window tests show (the folder must exist) |
 | `tests/distributions.sh` | installs and tries the program in containers of other distributions (Docker, several hundred MB) |
 | `tests/screenshot.py` | makes the pictures of the README again |
