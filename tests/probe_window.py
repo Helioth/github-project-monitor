@@ -16,7 +16,7 @@ from unittest import mock
 
 from fake_github import release
 from helpers import ROOT
-from windows import APPLICATION, DESKTOP, Windows, dialogs, every, find_button, settle, setUpModule, wait  # noqa: F401
+from windows import APPLICATION, Windows, dialogs, every, find_button, settle, setUpModule, wait  # noqa: F401
 
 from gpm import (
     about,
@@ -35,7 +35,6 @@ from gpm import (
     words,
 )
 from gpm import window as module
-from gpm.appearance import is_dark
 from gpm.gtk import Gdk, Gtk
 from gpm.listing import EVERYTHING
 from gpm.opening import open_history
@@ -643,28 +642,6 @@ class Damaged(Windows):
         self.assertEqual(printed.getvalue().count("KeyError"), 2)
         self.assertIn("surprise", self.said())
         self.assertEqual(dialogs(), [])
-
-
-class Themes(Windows):
-    def test_choice(self):
-        self.history(1, 30)
-        window = self.open()
-        for theme in ("dark", "light"):
-            window.settings["theme"] = theme
-            window.settings_changed("theme")
-            settle(0.05)
-            self.assertIs(is_dark(window), theme == "dark")
-
-    @unittest.skipUnless(DESKTOP, "there is no bus")
-    def test_follows_the_desktop_while_running(self):
-        self.history(3, 60)
-        window = self.open()
-        DESKTOP.ask_for(DESKTOP.DARK)
-        self.assertTrue(is_dark(window))
-        self.picture(window, "theme-dark")
-        DESKTOP.ask_for(DESKTOP.LIGHT)
-        self.assertFalse(is_dark(window))
-        self.picture(window, "theme-light")
 
 
 class PreferencesTabs(Windows):

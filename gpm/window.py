@@ -50,6 +50,7 @@ class Window(Gtk.ApplicationWindow):
         self._make_shortcuts()
         self._open()
         self.connect("destroy", self._close)
+        self.connect("notify::is-active", lambda *_: application.appearance.look())
         GLib.timeout_add_seconds(60, self._each_minute)
         self.show()
 

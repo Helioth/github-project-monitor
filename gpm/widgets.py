@@ -14,6 +14,8 @@ escape = GLib.markup_escape_text
 
 STYLE = b"""
 button.compact { padding: 1px 8px; min-height: 22px; }
+/* Not drawn: they only make GTK tell the bar that these colours of the theme changed (see Progress) */
+progressbar.thin { border-color: @theme_bg_color; outline-color: @theme_selected_bg_color; }
 progressbar.thin trough, progressbar.thin progress { min-height: 6px; margin: 0; border-width: 0; border-radius: 0; }
 """
 PROGRESS = """

@@ -6,12 +6,11 @@ import sys
 import time
 from unittest import mock
 
-import cairo
 import gi
 import invented
 from fake_github import issue
 from helpers import ROOT
-from windows import Windows, dialogs, find_button, settle, setUpModule, wait  # noqa: F401
+from windows import Windows, dialogs, find_button, pixels, settle, setUpModule, wait  # noqa: F401
 
 from gpm import clones, exchange, running, scale, update
 from gpm import window as module
@@ -67,12 +66,8 @@ class Collecting(Windows):
     def drawn(self, bar):
         """The colours of its two ends."""
         settle()
-        width, height = bar.get_allocated_width(), bar.get_allocated_height()
-        surface = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
-        bar.draw(cairo.Context(surface))
-        surface.flush()
-        points = [height // 2 * surface.get_stride() + 4 * x for x in (2, width - 3)]
-        return [[part / 255 for part in reversed(bytes(surface.get_data()[n : n + 3]))] for n in points]
+        width, found = bar.get_allocated_width(), pixels(bar)
+        return [[part / 255 for part in found[bar.get_allocated_height() // 2 * width + x]] for x in (2, width - 3)]
 
     def check(self, found):
         """It pulses first, then only grows, to its end."""

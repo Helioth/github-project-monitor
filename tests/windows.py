@@ -5,6 +5,7 @@ import sys
 import time
 from pathlib import Path
 
+import cairo
 import invented
 from fake_github import FakeGitHub
 from helpers import ROOT, TestCase
@@ -70,6 +71,15 @@ def find_button(widget, text):
     return next(
         b for b in every(widget, Gtk.Button) if b.get_visible() and text in (b.get_label(), b.get_tooltip_text())
     )
+
+
+def pixels(widget, step=1):
+    """The colours of a widget as it is drawn now, line after line, or one in ``step``."""
+    surface = cairo.ImageSurface(cairo.FORMAT_RGB24, widget.get_allocated_width(), widget.get_allocated_height())
+    widget.draw(cairo.Context(surface))
+    surface.flush()
+    data = bytes(surface.get_data())
+    return list(zip(data[2 :: 4 * step], data[1 :: 4 * step], data[0 :: 4 * step]))
 
 
 def dialogs():

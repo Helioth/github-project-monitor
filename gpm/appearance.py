@@ -5,7 +5,7 @@ import os
 import re
 from pathlib import Path
 
-from .gtk import Gio, GLib, Gtk
+from .gtk import Gdk, Gio, GLib, GObject, Gtk
 
 THEMES = {"system": "Follow system", "light": "Light", "dark": "Dark"}
 PORTAL = "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop"
@@ -26,6 +26,13 @@ def _installed(theme):
     return any((folder / theme / "gtk-3.0" / "gtk.css").exists() for folder in folders)
 
 
+def _of_the_desktop():
+    """The name of its theme, also while the program has another one; None if it does not tell."""
+    name = GObject.Value(str)
+    Gdk.Screen.get_default().get_setting("gtk-theme-name", name)
+    return name.get_string()
+
+
 class Appearance:
     """Applies a theme to the whole program, and follows the desktop when asked to."""
 
@@ -33,13 +40,13 @@ class Appearance:
         self.settings = Gtk.Settings.get_default()
         self.probe = Gtk.OffscreenWindow()  # tells how the theme draws
         self.desktop = 0  # what the desktop asks for: 1 is dark, 2 is light, 0 is nothing
-        self.choice = choice
+        self.coming = False
         self.apply(choice)
         self.settings.connect("notify::gtk-theme-name", self._changed)
         Gio.bus_get(Gio.BusType.SESSION, None, self._connected)
 
     def apply(self, choice):
-        self.choice = choice
+        self.choice, self.named = choice, _of_the_desktop()
         self.applying = True
         self.settings.reset_property("gtk-theme-name")
         self.settings.reset_property("gtk-application-prefer-dark-theme")
@@ -67,9 +74,22 @@ class Appearance:
             self.settings.props.gtk_theme_name = "Adwaita"
 
     def _changed(self, *_):
-        """Another theme was chosen for the desktop."""
-        if not self.applying:
-            self.apply(self.choice)
+        """Another theme was chosen for the desktop. It is applied once this signal is over.
+
+        GTK sends a signal again, without end, if what it tells is changed by who receives it.
+        """
+        if not self.applying and not self.coming:
+            self.coming = True
+            GLib.idle_add(self._follow, priority=GLib.PRIORITY_DEFAULT)  # before anything is drawn
+
+    def _follow(self):
+        self.coming = False
+        self.apply(self.choice)
+
+    def look(self):
+        """GTK does not tell the changes while the program has a theme of its own: called when the window is used."""
+        if _of_the_desktop() != self.named:
+            self._changed()
 
     # ------------------------------------------------------------------ choice of the desktop
 
