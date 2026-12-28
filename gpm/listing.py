@@ -58,6 +58,7 @@ class RepositoryList(Gtk.Overlay):
         super().__init__()
         self.selected, self.menu_of = selected, menu_of
         self.columns, self.query, self.updating = None, "", False
+        self.chosen = None  # the number of the last row that was selected
         self.model = Gtk.ListStore(object)
         self.filtered = self.model.filter_new()
         self.filtered.set_visible_func(lambda model, position, _: self._matches(model[position][0]))
@@ -90,7 +91,6 @@ class RepositoryList(Gtk.Overlay):
         }
         if len(available) > 1:
             rows[EVERYTHING] = Row(EVERYTHING, available, "All repositories", columns, period, today)
-        current = self.current()
         self.updating = True
         position = self.model.get_iter_first()
         while position:
@@ -103,7 +103,7 @@ class RepositoryList(Gtk.Overlay):
         for number in sorted(rows):
             self.model.append([rows[number]])
         self.updating = False
-        self.select(current)
+        self._select_again()
         self._show_whether_found()
         GLib.idle_add(self.view.columns_autosize)  # GTK leaves columns cut when their content has just changed
 
@@ -184,15 +184,24 @@ class RepositoryList(Gtk.Overlay):
         if rows:
             self.view.get_selection().select_path(rows.get(number, min(rows.values())))
 
+    def _select_again(self):
+        """The row that was chosen. While the search hides it, nothing else is."""
+        visible, known = ({row[0].number for row in model} for model in (self.sorted, self.model))
+        lost = self.current() is None or self.current() != self.chosen
+        if lost and (self.chosen in visible or self.chosen not in known):
+            self.select(self.chosen)
+
     def _changed(self, _selection):
         if not self.updating and self.current() is not None:
-            self.selected(self.current())
+            self.chosen = self.current()
+            self.selected(self.chosen)
 
     # ------------------------------------------------------------------------ search, menu, tooltips
 
     def search(self, text):
         self.query = text.strip().lower()
         self.filtered.refilter()
+        self._select_again()
         self._show_whether_found()
 
     def _show_whether_found(self):

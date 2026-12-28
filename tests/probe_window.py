@@ -274,6 +274,26 @@ class Lists(Windows):
         grid.get_child_at(4, 0).clicked()
         self.assertIn("Nothing needs your attention", window.attention.title.get_text())
 
+    def test_a_search_does_not_forget_the_chosen_repository(self):
+        """It may hide it for a while, and the figures may be read again meanwhile."""
+        self.history(4, 60)
+        window = self.open()
+        chosen, other = window.repositories[2], window.repositories[0]
+        window.list.select(chosen.id)
+        for text in ("nothing", other.short):
+            with self.subTest(text):
+                window.list.search(text)
+                window.reload()
+                self.assertEqual(window.panel.name.get_text(), chosen.short)
+                window.list.search("")
+                self.assertEqual((window.list.current(), window.selected), (chosen.id, chosen.id))
+        window.list.search(other.short)
+        window.list.view.get_selection().select_path(0)  # another one is chosen in what was found
+        window.list.search("")
+        self.assertEqual((window.list.current(), window.panel.name.get_text()), (other.id, other.short))
+        window._hide(other)
+        self.assertEqual(window.list.current(), EVERYTHING, "it is not there any more")
+
     def test_search_without_result(self):
         self.history(2, 30)
         window = self.open()
