@@ -167,7 +167,10 @@ if ! have gh && [ -n "$extras" ]; then
     say "  $manager $extras"
     if agree; then
         # shellcheck disable=SC2086
-        as_root $manager $extras || say "It could not be installed: see https://cli.github.com, or sign in with a token."
+        if ! as_root $manager $extras; then
+            say "It could not be installed: see https://cli.github.com, or sign in with a token."
+            as_root $manager ${extras#* } || true # the rest, which keeps a token in the keyring
+        fi
     else
         say "Without it, you can sign in with a token in the preferences."
     fi

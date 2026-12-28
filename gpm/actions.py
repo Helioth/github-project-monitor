@@ -67,7 +67,7 @@ class Actions:
             if editor.scheme
         ]
         address = launch.browser_editor(repository.name)
-        return [*entries, ("Open in the browser editor", lambda: open_page(self.window, address))]
+        return [*entries, ("Open in vscode.dev", lambda: open_page(self.window, address))]
 
     def pages(self, repository):
         """The pages of a repository on GitHub, as (text, action)."""

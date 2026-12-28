@@ -343,14 +343,18 @@ class Preferences(Gtk.Dialog):
         choices = {**found, launch.OWN: "My own command"}
         chosen = self.settings[key] if self.settings[key] in choices else next(iter(choices))
         command = Gtk.Entry(text=self.settings[f"{key}_command"], placeholder_text=example, width_chars=32)
-        command.connect("changed", lambda entry: self._change(f"{key}_command", entry.get_text().strip()))
         command.set_no_show_all(True)
         command.set_visible(chosen == launch.OWN)
+
+        def written(_entry):
+            self._change(f"{key}_command", command.get_text().strip())
+            self._change(key, launch.OWN)  # with no program found, this only choice was shown and never chosen
 
         def changed(value):
             command.set_visible(value == launch.OWN)
             self._change(key, value)
 
+        command.connect("changed", written)
         self._line(
             page, title, self._combo(choices, chosen, changed), "" if found else "None was found on this computer."
         )

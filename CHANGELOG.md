@@ -12,7 +12,7 @@ New:
 - First start in three steps, and preferences: accounts, organisations, private repositories, forks, archived ones, repositories of other people, folders of the clones, time of the collection, notifications, columns, theme, editor and terminal.
 - Export and import of the whole history, without counting twice.
 - Light and dark themes, like the desktop, also while the program runs.
-- Open a clone in VS Code and its variants, in Zed, in a terminal or with your own command; without a clone, VS Code makes one or the browser editor opens.
+- Open a clone in VS Code and its variants, in Zed, in a terminal or with your own command; without a clone, VS Code makes one or vscode.dev opens in the browser.
 - `install.sh` for any distribution. The daily collection works with systemd or cron, and `requests` is no longer needed.
 
 Changed:

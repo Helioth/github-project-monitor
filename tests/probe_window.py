@@ -25,6 +25,7 @@ from gpm import (
     figures,
     first_run,
     github,
+    launch,
     notify,
     panel,
     running,
@@ -256,6 +257,7 @@ class Main(Windows):
         self.picture(window, "main-pointed")
 
     def test_small_window_and_long_names(self):
+        self.replace(launch, "editors", lambda: [])  # its button is then the longest
         self.history(40, 60, long_names=True)
         window = self.open(900, 600)
         self.assertLessEqual(window.get_preferred_width()[0], 900)
@@ -501,6 +503,16 @@ class PreferencesTabs(Windows):
         self.assertTrue(entry.get_visible())
         entry.set_text("my-editor -n")
         self.assertEqual((config.load()["editor"], config.load()["editor_command"]), ("own", "my-editor -n"))
+
+    def test_own_command_when_nothing_is_found(self):
+        """It is then the only choice, shown from the start: writing it is choosing it."""
+        self.replace(launch, "terminals", lambda: [])
+        self.history(1, 30)
+        _window, preferences = self.open_preferences()
+        entry = next(e for e in every(preferences, Gtk.Entry) if e.get_placeholder_text() == "xterm -e")
+        self.assertTrue(entry.get_visible())
+        entry.set_text("my-terminal -x")
+        self.assertEqual(launch.terminal_command("/code/tool", ["ls"], config.load()), ["my-terminal", "-x", "ls"])
 
 
 class About(Windows):
