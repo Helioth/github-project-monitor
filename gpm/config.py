@@ -1,9 +1,11 @@
 """Where things are kept on the disk, and the settings."""
 
+import contextlib
 import copy
 import json
 import os
 import shlex
+import shutil
 from pathlib import Path
 
 FOLDER = "github-project-monitor"
@@ -75,6 +77,18 @@ def settings_file():
 def make_folder(path):
     """The names of private repositories are nobody else's business."""
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+@contextlib.contextmanager
+def workplace(folder):
+    """An empty folder for files that are not ready yet. What an interruption left there is removed."""
+    place = folder / "unfinished"
+    shutil.rmtree(place, ignore_errors=True)
+    make_folder(place)
+    try:
+        yield place
+    finally:
+        shutil.rmtree(place, ignore_errors=True)
 
 
 def write(path, text):

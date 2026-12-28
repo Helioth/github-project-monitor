@@ -10,7 +10,8 @@ New:
 - The past that GitHub still knows is recovered: stars, forks, issues and pull requests since the creation of each repository.
 - Totals by day, week, month and year, comparison with the period before, all repositories together, releases on the chart, origins of the visitors, popular pages.
 - First start in three steps, and preferences: accounts, organisations, private repositories, forks, archived ones, repositories of other people, folders of the clones, time of the daily collection, notifications, columns, theme, editor and terminal.
-- Export and import of the whole history, without counting twice. A damaged file is refused and changes nothing.
+- Export and import of the whole history, without counting twice. A damaged export is refused and changes nothing.
+- A copy of the history every day, which takes its place if it is ever damaged.
 - Light and dark themes, like the desktop, also while the program runs.
 - Open a clone in VS Code and its variants, in Zed, in a terminal or with your own command; without a clone, VS Code makes one or vscode.dev opens in the browser.
 - `install.sh` for any distribution, which never takes the place of another copy without asking. The daily collection works with systemd or cron, and `requests` is no longer needed.

@@ -6,25 +6,28 @@ Two rules keep the history right whatever happens:
 """
 
 import contextlib
+import functools
+import os
 import re
 import sqlite3
 from datetime import date, datetime, timezone
 
-from . import config
-
 VERSION = 1
-# The kinds of values. SQLite refuses everything else, from wherever it comes: what is read is always usable
+# The kinds of values. SQLite refuses everything else, from wherever it comes: what is read is always usable.
+# Adding no day makes 2 March of 30 February: without it, older versions of SQLite accept 30 February.
 DOMAINS = {
-    "DAY": "TEXT CHECK({0} IS date({0}) AND coalesce({0}, '1970') >= '1970')",
-    "MOMENT": "TEXT CHECK({0} IS strftime('%Y-%m-%dT%H:%M:%SZ', {0}))",
+    "DAY": "TEXT CHECK({0} IS date({0}, '+0 days') AND coalesce({0}, '2000') BETWEEN '1970' AND '2100')",
+    "MOMENT": "TEXT CHECK({0} IS strftime('%Y-%m-%dT%H:%M:%SZ', {0}, '+0 days')"
+    " AND coalesce({0}, '2000') BETWEEN '1970' AND '2100')",
     "NUMBER": "INTEGER CHECK({0} IS NULL OR (typeof({0}) = 'integer' AND {0} >= 0))",
     "WORDS": "TEXT CHECK(typeof({0}) IN ('text', 'null'))",
     "NAME": "TEXT CHECK({0} GLOB '?*/?*' AND NOT {0} GLOB '*[^-A-Za-z0-9._/]*')",  # owner/name
     "ADDRESS": "TEXT CHECK({0} GLOB 'https://github.com/*')",
+    "OWNER": "INTEGER REFERENCES repositories(id) ON DELETE CASCADE",  # nothing is kept without its repository
 }
 TABLES = """
 CREATE TABLE repositories(
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,  -- never given again to another one
   github_id NUMBER UNIQUE,       -- of GitHub: it survives a change of name or of owner
   node_id WORDS,                 -- the same, for GraphQL
   name NAME NOT NULL,
@@ -42,58 +45,58 @@ CREATE TABLE repositories(
 );
 CREATE TABLE names(              -- the former names
   name NAME PRIMARY KEY COLLATE NOCASE,
-  repository NUMBER NOT NULL
+  repository OWNER NOT NULL
 ) WITHOUT ROWID;
 CREATE TABLE traffic(
-  repository NUMBER, day DAY,
+  repository OWNER, day DAY,
   views NUMBER, visitors NUMBER, clones NUMBER, cloners NUMBER,
   views_read MOMENT, clones_read MOMENT,  -- a day is final once read a full day after its end
   PRIMARY KEY(repository, day)
 ) WITHOUT ROWID;
 CREATE TABLE windows(            -- the different visitors and cloners of the last 14 days
-  repository NUMBER, day DAY, visitors NUMBER, cloners NUMBER,
+  repository OWNER, day DAY, visitors NUMBER, cloners NUMBER,
   PRIMARY KEY(repository, day)
 ) WITHOUT ROWID;
 CREATE TABLE counts(             -- totals read on this day; downloads include the deleted files
-  repository NUMBER, day DAY,
+  repository OWNER, day DAY,
   stars NUMBER, watchers NUMBER, forks NUMBER, issues NUMBER, pulls NUMBER, downloads NUMBER,
   PRIMARY KEY(repository, day)
 ) WITHOUT ROWID;
 CREATE TABLE past(               -- dated events recovered from GitHub: “stars”, “issues”, “issues closed”…
-  repository NUMBER, kind WORDS, day DAY, number NUMBER NOT NULL,
+  repository OWNER, kind WORDS, day DAY, number NUMBER NOT NULL,
   PRIMARY KEY(repository, kind, day)
 ) WITHOUT ROWID;
 CREATE TABLE recovered(          -- up to which day the past of “stars”, “forks”, “issues” or “pulls” is complete
-  repository NUMBER, kind WORDS, until DAY,
+  repository OWNER, kind WORDS, until DAY,
   too_many NUMBER,               -- how many there are, if this is why the past was not read
   PRIMARY KEY(repository, kind)
 ) WITHOUT ROWID;
 CREATE TABLE releases(
-  repository NUMBER, tag WORDS, name WORDS NOT NULL, day DAY NOT NULL,
+  repository OWNER, tag WORDS, name WORDS NOT NULL, day DAY NOT NULL,
   PRIMARY KEY(repository, tag)
 ) WITHOUT ROWID;
 CREATE TABLE assets(             -- total downloads of each file, only when they change
-  repository NUMBER, asset NUMBER, day DAY, tag WORDS, name WORDS, downloads NUMBER NOT NULL,
+  repository OWNER, asset NUMBER, day DAY, tag WORDS, name WORDS, downloads NUMBER NOT NULL,
   PRIMARY KEY(repository, asset, day)
 ) WITHOUT ROWID;
 CREATE TABLE sources(            -- totals of the last 14 days, only when they change; one empty name: nobody came
-  repository NUMBER, kind TEXT CHECK(kind IN ('referrer', 'page')), day DAY, name WORDS,
+  repository OWNER, kind TEXT CHECK(kind IN ('referrer', 'page')), day DAY, name WORDS,
   views NUMBER NOT NULL, visitors NUMBER NOT NULL,
   PRIMARY KEY(repository, kind, day, name)
 ) WITHOUT ROWID;
 CREATE TABLE events(             -- what others did
-  repository NUMBER, url ADDRESS, kind TEXT NOT NULL CHECK(kind IN ('issue', 'pull', 'comment', 'review')),
+  repository OWNER, url ADDRESS, kind TEXT NOT NULL CHECK(kind IN ('issue', 'pull', 'comment', 'review')),
   title WORDS NOT NULL, actor WORDS NOT NULL, at MOMENT NOT NULL, text WORDS,
   PRIMARY KEY(repository, url)
 ) WITHOUT ROWID;
 CREATE TABLE attention(
   url ADDRESS, kind TEXT CHECK(kind IN ('review', 'assigned', 'failed', 'waiting')),
-  repository NUMBER, name NAME NOT NULL, title WORDS NOT NULL, actor WORDS, at MOMENT NOT NULL,
+  repository OWNER, name NAME NOT NULL, title WORDS NOT NULL, actor WORDS, at MOMENT NOT NULL,
   PRIMARY KEY(url, kind)
 ) WITHOUT ROWID;
 CREATE TABLE marks(url ADDRESS PRIMARY KEY, done MOMENT, notified MOMENT) WITHOUT ROWID;
 CREATE TABLE cursors(            -- up to when each source was read
-  repository NUMBER, source WORDS, at MOMENT NOT NULL,
+  repository OWNER, source WORDS, at MOMENT NOT NULL,
   PRIMARY KEY(repository, source)
 ) WITHOUT ROWID;
 CREATE TABLE runs(
@@ -126,6 +129,21 @@ KEPT_RUNS = 400
 class TooRecent(Exception):
     """The file was made by a later version of the program."""
 
+    def __str__(self):
+        return (
+            "The history was made by a later version of this program. Update the program: see Menu › About."
+            " The history was not changed."
+        )
+
+
+class Damaged(sqlite3.DatabaseError):
+    """What is wrong in a file, in our own words: those of SQLite change with its version."""
+
+
+def is_damaged(error):
+    """Whether the file itself is unreadable, and not only busy or out of reach."""
+    return type(error) in (sqlite3.DatabaseError, Damaged)
+
 
 def utc_now():
     return datetime.now(timezone.utc)
@@ -147,8 +165,8 @@ def latest(column):
 
 def structure(connection):
     """{table: its columns}"""
-    names = [name for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()]
-    return {name: [row[1] for row in connection.execute(f"PRAGMA table_info({name})")] for name in names}
+    tables = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+    return {name: [row[1] for row in connection.execute(f"PRAGMA table_info({name})")] for (name,) in tables.fetchall()}
 
 
 def expected():
@@ -165,8 +183,10 @@ class Store:
         self.path = path
         self.connection = sqlite3.connect(path, timeout=20, isolation_level=None)
         self.connection.row_factory = sqlite3.Row
+        self.connection.text_factory = functools.partial(str, encoding="utf-8", errors="replace")
         try:
             self._prepare()
+            self.file = os.stat(path).st_ino
         except BaseException:
             self.close()
             raise
@@ -174,22 +194,35 @@ class Store:
     def _prepare(self):
         version = self.value("PRAGMA user_version")
         if version > VERSION:
-            raise TooRecent(
-                "The history was made by a later version of this program. Update the program: see Menu › About.\n"
-                f"The history was not changed: {self.path}"
-            )
+            raise TooRecent
         if self.rows("PRAGMA quick_check(1)")[0][0] != "ok":  # also a value that is not of its domain
-            raise sqlite3.DatabaseError("malformed")
+            raise Damaged("it is damaged")
         self.connection.execute("PRAGMA journal_mode = WAL")  # who reads does not wait for who writes
         self.connection.execute("PRAGMA synchronous = NORMAL")
+        self.connection.execute("PRAGMA foreign_keys = ON")
         if version == 0:
             self.connection.executescript(f"BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {VERSION}; COMMIT;")
         present = structure(self.connection)
         if any(set(columns) - set(present.get(table, ())) for table, columns in expected().items()):
-            raise sqlite3.DatabaseError("malformed")
+            raise Damaged("it is not complete")
+        if self.rows("PRAGMA foreign_key_check"):
+            raise Damaged("it holds figures of nobody")
 
     def close(self):
         self.connection.close()
+
+    def is_current(self):
+        """Whether the file is still the one that was opened: a damaged history is replaced by a copy."""
+        try:
+            return os.stat(self.path).st_ino == self.file
+        except OSError:
+            return False
+
+    def copy_to(self, path):
+        """A complete copy in one file, even while a collection is writing."""
+        with contextlib.closing(sqlite3.connect(path)) as copy:
+            self.connection.backup(copy)
+            copy.execute("PRAGMA journal_mode = DELETE")
 
     @contextlib.contextmanager
     def writing(self):
@@ -305,8 +338,6 @@ class Store:
 
     def forget(self, identifier):
         """Erases a repository and its history."""
-        for table in (*HISTORY, "cursors", "attention", "names"):
-            self.connection.execute(f"DELETE FROM {table} WHERE repository = ?", (identifier,))
         self.connection.execute("DELETE FROM repositories WHERE id = ?", (identifier,))
 
     def choose(self, identifier, followed):
@@ -510,7 +541,7 @@ class Store:
 
     def last_success(self):
         """When something was last collected."""
-        return self.value("SELECT max(finished) FROM runs WHERE collected > 0")
+        return self.value("SELECT finished FROM runs WHERE collected > 0 ORDER BY id DESC LIMIT 1")
 
     def login(self):
         return self.value("SELECT login FROM runs WHERE login IS NOT NULL ORDER BY id DESC LIMIT 1")
@@ -524,30 +555,3 @@ class Store:
 
     def add_note(self, text):
         self.connection.execute("INSERT INTO notes VALUES(?)", (text,))
-
-
-def is_damaged(error):
-    """Whether the file itself is unreadable, and not only busy or out of reach."""
-    return type(error) is sqlite3.DatabaseError
-
-
-def open_history(path=None):
-    """Opens the history, whatever its state: new, of version 2.0, or damaged."""
-    from . import legacy, rescue, running
-
-    path = path or config.history_file()
-    config.make_folder(path.parent)
-    with running.exclusive(path.with_suffix(".lock")):
-        notes = []
-        if not path.exists() and config.HISTORY_OF_2_0.exists():
-            notes += legacy.take_over(config.HISTORY_OF_2_0, path)
-        try:
-            store = Store(path)
-        except sqlite3.DatabaseError as error:
-            if not is_damaged(error):
-                raise
-            notes.append(rescue.rescue(path))
-            store = Store(path)
-        for note in notes:
-            store.add_note(note)
-        return store

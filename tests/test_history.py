@@ -8,6 +8,7 @@ from helpers import d
 from gpm import history
 
 TODAY = d("2026-06-15")
+LONG_AGO = d("2020-01-01")
 
 
 def series(first, *values):
@@ -39,6 +40,10 @@ class Stock(unittest.TestCase):
         self.assertEqual(list(found.values()), [2, 7, 7, 7, 8])
         found = history.stock({d("2026-01-04"): 3}, dated)  # two stars were taken back
         self.assertEqual(list(found.values()), [0, 3, 3, 3, 4])
+
+    def test_one_closed_before_the_count_and_one_opened_after_it(self):
+        dated, closed = series("2026-01-01", 0, 1, 1), {d("2026-01-03"): 1}  # closed at 6:00, another opened at 13:00
+        self.assertEqual(list(history.stock({d("2026-01-03"): 0}, dated, closed).values()), [0, 1, 0])
 
     def test_days_without_count_are_unknown_when_the_past_was_not_recovered(self):
         found = history.stock({d("2026-01-01"): 7, d("2026-01-04"): 9})
@@ -83,23 +88,22 @@ class Periods(unittest.TestCase):
 
     def test_comparison_leaves_the_provisional_days_out(self):
         views = series("2026-05-31", *[1] * 7, *[2] * 7, 0, 0)  # 31 May to 15 June
-        found = history.compare(views, {d("2026-06-14"), d("2026-06-15")}, 7, d("2026-06-13"))
-        self.assertEqual((found.now, found.before, found.last), (14, 7, d("2026-06-13")))
-        self.assertIsNone(history.compare(views, {d("2026-06-13")}, 7, d("2026-06-13")))
+        found = history.compare(views, {d("2026-06-14"), d("2026-06-15")}, 7, d("2026-06-13"), LONG_AGO)
+        self.assertEqual(found, (14, 7))
+        self.assertIsNone(history.compare(views, {d("2026-06-13")}, 7, d("2026-06-13"), LONG_AGO))
 
     def test_no_comparison_with_too_many_unknown_days(self):
         ten = series("2026-05-27", *[1] * 10, *[2] * 10)
-        self.assertIsNotNone(history.compare(ten, set(), 10, TODAY))
+        self.assertIsNotNone(history.compare(ten, set(), 10, TODAY, LONG_AGO))
         del ten[d("2026-05-30")]
-        self.assertIsNotNone(history.compare(ten, set(), 10, TODAY), "nine days in ten are enough")
+        self.assertIsNotNone(history.compare(ten, set(), 10, TODAY, LONG_AGO), "nine days in ten are enough")
         del ten[d("2026-05-31")]
-        self.assertIsNone(history.compare(ten, set(), 10, TODAY))
+        self.assertIsNone(history.compare(ten, set(), 10, TODAY, LONG_AGO))
 
     def test_comparison_with_the_time_before_the_creation(self):
         views = series("2026-06-01", *[2] * 15)
-        self.assertIsNone(history.compare(views, set(), 15, TODAY))
-        found = history.compare(views, set(), 15, TODAY, born=d("2026-06-01"))
-        self.assertEqual((found.now, found.before), (30, 0))
+        self.assertIsNone(history.compare(views, set(), 15, TODAY, LONG_AGO))
+        self.assertEqual(history.compare(views, set(), 15, TODAY, d("2026-06-01")), (30, 0))
 
 
 class Buckets(unittest.TestCase):

@@ -83,10 +83,11 @@ class Repository:
 def load(store, settings):
     """The followed repositories, with their whole history."""
     login = store.login()
-    return [_load(store, row) for row in store.repositories() if config.is_followed(row, settings, login)]
+    return [read(store, row) for row in store.repositories() if config.is_followed(row, settings, login)]
 
 
-def _load(store, row):
+def read(store, row):
+    """The whole history of a repository."""
     traffic = store.rows("SELECT * FROM traffic WHERE repository = ?", row["id"])
     created = date.fromisoformat(row["created"]) if row["created"] else OLDEST
     born = min([created, *(date.fromisoformat(line["day"]) for line in traffic)])
@@ -127,14 +128,14 @@ def _load_totals(repository, store):
         if line["until"]:
             until = date.fromisoformat(line["until"])
             gained, lost = past.get(key, {}), past.get(f"{key} closed", {})
-            dated[key] = history.dated_total(gained, lost, repository.born, until)
+            dated[key] = history.dated_total(gained, lost, repository.born, until), lost
         elif line["too_many"]:
             repository.too_many.add(key)
     counts = store.rows("SELECT * FROM counts WHERE repository = ?", repository.id)
     days = [date.fromisoformat(line["day"]) for line in counts]
     for key in TOTALS:
         counted = {day: line[key] for day, line in zip(days, counts) if line[key] is not None}
-        repository.series[key] = history.stock(counted, dated.get(key))
+        repository.series[key] = history.stock(counted, *dated.get(key, ()))
         repository.provisional[key] = set()
 
 
@@ -224,12 +225,12 @@ def _nothing(repositories, metric):
 
 def _flow_figure(repositories, metric, period, first, today):
     found = _known(repositories, metric, first, today)
-    totals = [history.total(r.series[metric.key], first, today) for r in found.repositories]
-    totals = [total for total in totals if total.known]
-    if not totals:
+    present = [(r, history.total(r.series[metric.key], first, today)) for r in found.repositories]
+    present = [(r, total) for r, total in present if total.known]
+    if not present:
         return _nothing(repositories, metric)
     averaged = metric.kind == AVERAGE
-    value = sum(t.value / t.known for t in totals) if averaged else sum(t.value for t in totals)
+    value = sum(total.value / total.known if averaged else total.value for _, total in present)
     help_lines, note = [metric.help, *found.sentences], found.note
     expected = history.days(max(first, min(r.born for r in found.repositories)), today)
     days = _complete_days(found.repositories, metric.key, expected)
@@ -238,7 +239,7 @@ def _flow_figure(repositories, metric, period, first, today):
         help_lines.append(f"Only {days} of these {len(expected)} days are known.")
     change = ""
     if period != "all":
-        change, sentences = _evolution(found.repositories, metric, int(period), today)
+        change, sentences = _evolution([r for r, _ in present], metric, int(period), today)
         help_lines += sentences
     different = repositories[0].different if len(repositories) == 1 else None
     if averaged and different and different[metric.key == "cloners"] is not None:
@@ -255,38 +256,29 @@ def _complete_days(repositories, key, days):
 
 
 def _evolution(repositories, metric, length, today):
-    """The comparison with the period before, and the sentences that explain it."""
-    comparison = _compare(repositories, metric.key, length, today)
-    if not comparison:
+    """The comparison of a sum with the period before, and the sentences that explain it.
+
+    It is that of the same repositories, or there is none: a percentage of others would be read as that of the sum.
+    """
+    key = metric.key
+    last = max((day for r in repositories for day in r.series[key] if day not in r.provisional[key]), default=OLDEST)
+    start = last - (length - 1) * ONE_DAY
+    if last < today - FRESH * ONE_DAY or min(r.born for r in repositories) >= start:
         return "", ["Not enough data yet to compare with the period before."]
-    result, compared = comparison
+    several = [history.compare(r.series[key], r.provisional[key], length, last, r.born) for r in repositories]
+    unknown = [r.short for r, comparison in zip(repositories, several) if not comparison]
+    if unknown:
+        return "", [f"Not compared with the {length} days before: not enough is known of {_names(unknown)}."]
+    now, before = map(sum, zip(*several))
     share = length if metric.kind == AVERAGE else 1  # a sum of different people means nothing
-    start = result.last - (length - 1) * ONE_DAY
     sentences = [
-        f"{words.number(result.now / share)} from {words.span(start, result.last)}, "
-        f"{words.number(result.before / share)} in the {length} days before."
+        f"{words.number(now / share)} from {words.span(start, last)}, "
+        f"{words.number(before / share)} in the {length} days before."
     ]
-    if compared < len(repositories):
-        sentences.append(f"Compared for the {compared} of {len(repositories)} repositories known long enough.")
-    return words.evolution(result.now, result.before, share), sentences
-
-
-def _compare(repositories, key, length, today):
-    """The sums of the repositories that are known in both periods, and their number."""
-    oldest = min(r.born for r in repositories)
-    several = len(repositories) > 1
-    finals = [max((d for d in r.series[key] if d not in r.provisional[key]), default=None) for r in repositories]
-    last = max(filter(None, finals), default=None)
-    if last is None or last < today - FRESH * ONE_DAY or oldest > last - length * ONE_DAY:
-        return None
-    found = [
-        history.compare(r.series[key], r.provisional[key], length, last, r.born if several else None)
-        for r in repositories
-    ]
-    found = [comparison for comparison in found if comparison]
-    if not found:
-        return None
-    return history.Comparison(sum(c.now for c in found), sum(c.before for c in found), last), len(found)
+    new = [r.short for r in repositories if r.born > start - length * ONE_DAY]
+    if new:
+        sentences.append(f"Nothing is counted for {_names(new)} before the creation.")
+    return words.evolution(now, before, share), sentences
 
 
 def _stock_figure(repositories, metric, period, first, today):

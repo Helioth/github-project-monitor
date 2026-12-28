@@ -9,7 +9,7 @@ Once a day, `collector.py --once` asks GitHub about each repository that you fol
 - An interruption, even a power cut, leaves the repositories already read complete, and the others as they were.
 - If GitHub asks to slow down, the collection stops and tells when it can go on. If this computer is the reason, a full disk for example, the window says it too.
 
-A collection takes about three seconds for each repository, and a few requests: far from the limit of GitHub, 5,000 requests an hour.
+A collection takes four or five seconds for each repository, and a few requests: far from the limit of GitHub, 5,000 requests an hour. The first one takes longer, since it reads the past.
 
 ### If the computer was off
 
@@ -30,7 +30,7 @@ At the first collection, and after days without collection, the program reads th
 | Term | Meaning |
 | --- | --- |
 | Period | the last 7, 30, 90 or 365 days, today included, or everything known |
-| +18% | sum of the last complete days compared with as many days before. Shown only if nine days out of ten are known in both. For small numbers, the difference is shown instead |
+| +18% | sum of the last complete days compared with as many days before. Shown only if nine days out of ten are known in both, for each of the repositories that are added; the days before a repository was created count as zero. For small numbers, the difference is shown instead |
 | “12 of 30 days” | only this part of the period is known |
 | +12 beside a total | what was gained in the period |
 | Visitors/day | average of the known days. The same person who comes back the next day counts again |
@@ -61,15 +61,19 @@ After the daily collection, a notification tells what is new. If the computer wa
 ## Your data
 
 - **Export** (Preferences › Data) writes one archive: the database, and CSV tables that any spreadsheet opens. An unknown number is an empty cell.
-- **Import** adds an export of another computer, or the database of version 2.0. It first says what it would add, then makes a copy of your history. For each day the best known figures are kept, so nothing is counted twice, whatever the order and the number of imports. A file that is damaged, or that holds an impossible value, is refused as a whole, and your history does not change.
+- **Import** adds an export of another computer, or the database of version 2.0. It first says what it would add, then makes a copy of your history. For each day the best known figures are kept, so nothing is counted twice, whatever the order and the number of imports. An export that is damaged, or that holds an impossible value, is refused as a whole, and your history does not change. Of a database of version 2.0, what cannot be used is left out, and the window says it before anything is added.
 - A repository that was renamed or transferred keeps its history. If GitHub does not find a repository any more, its history is kept and it is shown crossed out.
-- A damaged history file is set aside, never deleted. What can still be read of it is kept. The same is done with the settings.
+- **A copy is made once a day**, after a collection, and it is read again before it is kept. There are two or three of them: the last one, one that is between one and two weeks old, and the one that will take its place.
+- If the history is damaged or missing, whoever finds it, the window or the daily collection, puts the last good copy in its place, and the window says so. The damaged file is renamed, never deleted. The next collection reads again what is missing since the copy: the traffic of the last 14 days, the stars, forks, issues, pull requests, releases and messages. The downloads, the watchers and the referring sites of the days between are lost, and what you did since the copy, such as **Done** or the choice of a repository, may have to be done again.
+- Without any good copy, a new history is started. Settings that are damaged are renamed too.
+- A repository that you forget disappears from the history at once, and from the daily copies within two weeks.
 
 ## Files
 
 | What | Where |
 | --- | --- |
-| History, and the copies made before an import | `~/.local/share/github-project-monitor/` |
+| History | `~/.local/share/github-project-monitor/history.sqlite3` |
+| Daily copies, and those made before an import | `~/.local/share/github-project-monitor/backups/` |
 | Settings | `~/.config/github-project-monitor/settings.json` |
 | Daily collection | `github-project-monitor.timer` of systemd, or one line of your crontab |
 
@@ -82,5 +86,6 @@ The folders of the XDG variables are used if they are set.
 - **“The daily collection does not work”**: its program was moved or deleted. Press **Repair it**, and the copy of the program that you are using takes over, at the same time of the day.
 - **The program was moved, or there are two copies of it**: run `install.sh` in the one that you want to use. If the other one is still there, it asks first; `--replace` answers yes.
 - **“The history was made by a later version”**: Menu › About updates the program. The history is not changed.
+- **“The history was damaged”**: nothing has to be done. See above what the copy that took its place may lack. If this happens again, check the disk.
 - **The daily collection does not run**: `systemctl --user status github-project-monitor.timer`, then `journalctl --user -u github-project-monitor`.
 - **The clone cannot be pulled**: the button only appears when a plain “fast-forward” is possible: no change to the files that Git knows, and no commit that GitHub does not have.

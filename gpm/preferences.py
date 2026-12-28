@@ -1,11 +1,11 @@
 """The preferences. Each change applies at once."""
 
-from . import exchange, figures, launch, schedule, signin, words
+from . import exchange, figures, launch, opening, schedule, signin, words
 from .actions import home_relative
 from .appearance import THEMES
 from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
 from .gtk import Gtk
-from .store import open_history
+from .opening import open_history
 from .widgets import box, button, clear, in_background, label, say, scrolled
 
 KINDS = {
@@ -119,8 +119,8 @@ class Preferences(Gtk.Dialog):
         self.choice.fill(account.login)
 
     def _follow_account(self, _login, followed):
-        self.main.settings_changed("accounts")
         self.choice.fill()
+        self.main.settings_changed("accounts")
         if followed:  # its repositories may never have been listed
             self.main.collect()
 
@@ -396,8 +396,12 @@ class Preferences(Gtk.Dialog):
     def _show_data(self):
         size = self.store.path.stat().st_size / 1e6
         days = self.store.value("SELECT count(DISTINCT day) FROM traffic")
+        made = opening.copies(self.store.path)
+        copied = f"the last one on {words.day(made[0][0])}" if made else "the first one at the next collection"
         self.about_data.set_text(
-            f"{words.plural(days, 'day')} of traffic, in {home_relative(self.store.path)} ({size:.1f} MB)."
+            f"{words.plural(days, 'day')} of traffic, in {home_relative(self.store.path)} ({size:.1f} MB).\n"
+            f"A copy is made every day in {home_relative(self.store.path.parent / opening.FOLDER)}, {copied}."
+            " It takes the place of the history if this one is ever damaged."
         )
         self.forgotten.remove_all()
         known = "SELECT repository FROM counts UNION SELECT repository FROM traffic"
@@ -465,17 +469,19 @@ class Preferences(Gtk.Dialog):
             if isinstance(result, Exception):
                 say(self, "The file was not imported", words.reason(result))
                 return
-            self.main.reload()
             self.choice.fill()
             self._show_data()
             say(self, "The history was imported", f"The copy made before is {home_relative(result[1])}")
+            self.main.reload()  # last: it may close the preferences
 
         self._with_history("Reading the file…", lambda store: exchange.preview(store, path), read)
 
     def _forget(self):
         name, number = self.forgotten.get_active_text(), int(self.forgotten.get_active_id())
         if not self._agree(
-            f"Forget {name}?", "Its history is erased from this computer. GitHub cannot give it back.", "Forget"
+            f"Forget {name}?",
+            "Its history is erased, and GitHub cannot give it back. The copies made before still hold it.",
+            "Forget",
         ):
             return
         with self.store.writing():
@@ -486,9 +492,9 @@ class Preferences(Gtk.Dialog):
                     key: facts[key] for key in ("github_id", "node_id", "name", "private", "fork", "archived", "gone")
                 }
                 self.store.save_repository({**kept, "choice": 0})
-        self.main.settings_changed("repositories")
         self.choice.fill()
         self._show_data()
+        self.main.settings_changed("repositories")
 
     def _agree(self, title, text, yes):
         dialog = Gtk.MessageDialog(transient_for=self, modal=True, text=title, secondary_text=text)

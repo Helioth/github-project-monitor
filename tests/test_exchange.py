@@ -7,12 +7,14 @@ import shutil
 import sqlite3
 import unittest
 import zipfile
+from unittest import mock
 
 import version2
 from helpers import TestCase
 
-from gpm import config, exchange, figures, store
-from gpm.store import Store, open_history
+from gpm import config, exchange, figures, legacy, store
+from gpm.opening import open_history
+from gpm.store import Store
 
 READ = "2026-06-15T08:00:00Z"
 
@@ -109,7 +111,7 @@ class Version2(Histories):
         config.HISTORY_OF_2_0.write_bytes(b"not a database at all, but long enough to be read as one" * 20)
         history = self.open()
         self.assertEqual(history.repositories(), [])
-        self.assertIn("could not be read: it is damaged", history.take_notes()[0])
+        self.assertIn("could not be read: it is damaged. A new one was started", history.take_notes()[0])
         self.assertTrue(config.HISTORY_OF_2_0.exists())
 
     def test_odd_databases_of_version_2(self):  # G18
@@ -148,10 +150,25 @@ class Version2(Histories):
         self.assertEqual(history.value("SELECT sum(views) FROM traffic"), 26)
         self.assertNotIn("except", history.take_notes()[0])
 
-    def test_half_of_a_database_of_version_2(self):
+    def test_a_database_of_version_2_that_was_cut(self):  # H6
+        """Nobody knows how many lines were in the part that is lost: no number is said."""
+        with contextlib.closing(sqlite3.connect(config.HISTORY_OF_2_0)) as old, old:
+            days = [("octo/new", f"{2000 + n // 336}-{n // 28 % 12 + 1:02}-{n % 28 + 1:02}", 1) for n in range(6000)]
+            old.executemany("INSERT INTO traffic_daily(full_name, day, views) VALUES(?, ?, ?)", days)
         whole = config.HISTORY_OF_2_0.read_bytes()
-        config.HISTORY_OF_2_0.write_bytes(whole[: len(whole) // 2])
-        self.assertIn("version 2.0", self.open().take_notes()[0])
+        config.HISTORY_OF_2_0.write_bytes(whole[: len(whole) * 2 // 3])
+        found = exchange.preview(self.other(), config.HISTORY_OF_2_0)
+        self.assertIn("It cannot be read completely: a part will be left out.", str(found))
+        history = self.open()
+        self.assertIn("was taken over, except a part that could not be read", history.take_notes()[0])
+        self.assertGreater(history.value("SELECT count(*) FROM traffic"), 1000)
+
+    def test_a_disk_that_is_full_is_not_a_damaged_database(self):
+        full = sqlite3.OperationalError("database or disk is full")
+        with mock.patch.object(legacy, "convert", side_effect=full), self.assertRaises(sqlite3.OperationalError):
+            open_history()
+        self.assertFalse(config.history_file().exists(), "a new history would hide that of version 2.0 for ever")
+        self.assertIn("version 2.0 was taken over.", self.open().take_notes()[0])
 
     def test_imported_later(self):
         shutil.move(config.HISTORY_OF_2_0, self.folder / "old.sqlite3")
@@ -235,6 +252,7 @@ class Exchange(Histories):
         there = Store(self.folder / "altered.sqlite3")
         self.fill(there, 5, "octo/tool", {"2026-06-10": 12, "2026-06-11": 4}, {"2026-06-10": 3})
         there.connection.execute("PRAGMA ignore_check_constraints = ON")
+        there.connection.execute("PRAGMA foreign_keys = OFF")
         for change in changes:
             there.connection.execute(change)
         there.close()
@@ -245,13 +263,16 @@ class Exchange(Histories):
         cases = {
             "day": "UPDATE traffic SET day = '2026-13-45' WHERE views = 4",
             "today": "UPDATE traffic SET day = 'now' WHERE views = 4",
-            "far day": "UPDATE counts SET day = '9999-12-31'",
+            "30 February": "UPDATE counts SET day = '2026-02-30'",
+            "far day": "UPDATE counts SET day = '2098-12-31'",
+            "nobody": "UPDATE counts SET repository = 7",
             "old day": "UPDATE counts SET day = '0001-01-01'",
             "word": "UPDATE counts SET stars = 'many'",
             "bytes": "UPDATE traffic SET views = x'00ff'",
             "negative": "UPDATE traffic SET views = -5",
             "creation": "UPDATE repositories SET created = 'soon'",
             "reading": "UPDATE traffic SET views_read = 'zzz'",
+            "reading on 30 February": "UPDATE traffic SET views_read = '2026-02-30T10:00:00Z'",
             "name": "UPDATE repositories SET name = '-x --upload-pack=touch'",
             "event": event.format("never"),
             "address": event.format(READ).replace("https://github.com/a/b/issues/1", "file:///etc/passwd"),
@@ -305,60 +326,32 @@ class Exchange(Histories):
                 exchange.preview(history, self.folder / name)
 
 
+class Domains(unittest.TestCase):
+    def test_a_day_that_does_not_exist_whatever_the_version_of_sqlite(self):  # H4
+        """Before it corrected such dates, SQLite gave 30 February back as it was: here it does again."""
+
+        def as_before(question):
+            """Its own calculation, but only if something is added to the date."""
+            return lambda *values: (
+                real.execute(question, values).fetchone()[0] if values[-1] == "+0 days" else values[-1]
+            )
+
+        with (
+            contextlib.closing(sqlite3.connect(":memory:")) as real,
+            contextlib.closing(sqlite3.connect(":memory:")) as old,
+        ):
+            old.create_function("date", -1, as_before("SELECT date(?, ?)"), deterministic=True)
+            old.create_function("strftime", -1, as_before("SELECT strftime(?, ?, ?)"), deterministic=True)
+            self.assertEqual(old.execute("SELECT date('2026-02-30')").fetchone()[0], "2026-02-30")
+            old.executescript(store.SCHEMA)
+            old.execute("INSERT INTO repositories(name, created) VALUES('octo/tool', '2024-02-29')")
+            for column, value in (("day", "2026-02-30"), ("views_read", "2026-02-30T10:00:00Z")):
+                with self.subTest(column), self.assertRaises(sqlite3.IntegrityError):
+                    old.execute(f"INSERT INTO traffic(repository, {column}) VALUES(1, ?)", (value,))
+            old.execute("INSERT INTO traffic(repository, day, views_read) VALUES(1, '2026-02-28', ?)", (READ,))
+
+
 class Files(Histories):
-    def test_damaged_history_is_set_aside(self):  # F3
-        history = self.open()
-        self.fill(history, 5, "octo/tool", {"2026-06-10": 12})
-        history.close()
-        config.history_file().write_bytes(b"damaged" * 1000)
-        again = self.open()
-        self.assertEqual(again.repositories(), [])
-        kept = list(config.data_folder().glob("history-damaged-*.sqlite3"))
-        self.assertEqual([file.read_bytes() for file in kept], [b"damaged" * 1000])
-        self.assertIn(str(kept[0]), again.take_notes()[0])
-
-    def test_one_bad_line_does_not_lose_the_others(self):  # G5
-        history = self.open()
-        self.fill(history, 5, "octo/tool", {"2026-06-10": 12, "2026-06-11": 4})
-        history.connection.execute("PRAGMA ignore_check_constraints = ON")
-        history.connection.execute("UPDATE traffic SET day = 'garbage' WHERE views = 4")
-        history.close()
-        again = self.open()
-        self.assertEqual([row["views"] for row in again.rows("SELECT views FROM traffic")], [12])
-        self.assertIn("The history was damaged", again.take_notes()[0])
-        self.assertEqual(self.open().take_notes(), [], "it is said once")
-
-    def test_a_repository_is_kept_without_what_is_wrong_about_it(self):
-        history = self.open()
-        self.fill(history, 5, "octo/tool", {"2026-06-10": 12})
-        history.connection.execute("PRAGMA ignore_check_constraints = ON")
-        history.connection.execute("UPDATE repositories SET created = 'soon'")
-        history.close()
-        [row] = self.open().repositories()
-        self.assertEqual((row["github_id"], row["name"], row["created"]), (5, "octo/tool", None))
-
-    def test_a_file_that_was_cut(self):
-        history = self.open()
-        for number in range(1, 40):
-            self.fill(history, number, f"octo/tool-{number}", {f"2026-06-{day:02}": day for day in range(1, 31)})
-        history.close()
-        content = config.history_file().read_bytes()
-        config.history_file().write_bytes(content[: len(content) * 3 // 4])
-        again = self.open()
-        self.assertIn("The history was damaged", again.take_notes()[0])
-        self.assertGreater(again.value("SELECT count(*) FROM traffic"), 300)
-
-    def test_a_table_that_is_missing(self):
-        history = self.open()
-        self.fill(history, 5, "octo/tool", {"2026-06-10": 12})
-        history.connection.execute("DROP TABLE events")
-        history.connection.execute("ALTER TABLE counts RENAME COLUMN forks TO copies")
-        history.close()
-        again = self.open()
-        self.assertEqual(again.value("SELECT sum(views) FROM traffic"), 12)
-        self.assertEqual(again.rows("SELECT * FROM events"), [])
-        self.assertIn("The history was damaged", again.take_notes()[0])
-
     def test_empty_file(self):  # F3: what version 2.0 left after a click
         config.make_folder(config.data_folder())
         config.history_file().touch()

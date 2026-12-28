@@ -39,34 +39,37 @@ def dated_total(gained, lost, born, until):
     return series
 
 
-def stock(counted, dated=None):
+def stock(counted, dated=None, lost=None):
     """A running total, day after day: what was counted on some days, and between them the dated events.
+
+    ``dated`` is the total of the events alone, and ``lost`` how many of them made it smaller, by day.
 
     GitHub does not date everything: forks of forks, stars of deleted accounts. What the events do not
     explain is added to the days before the first count, so that it never looks like a sudden gain.
     """
     if not dated or not counted:
         return dict(counted or dated or {})
-    undated = _undated(counted, dated, min(counted), 0)
+    undated = _undated(counted, dated, lost or {}, min(counted), 0)
     series = {}
     for day in days(min([*counted, *dated]), max([*counted, *dated])):
         if day in counted:
             series[day] = counted[day]
-            undated = _undated(counted, dated, day, undated)
+            undated = _undated(counted, dated, lost or {}, day, undated)
         elif day in dated:
             series[day] = max(0, dated[day] + undated)
     return series
 
 
-def _undated(counted, dated, day, known):
+def _undated(counted, dated, lost, day, known):
     """What a count holds beyond the dated events, as near as possible to what was known of it.
 
-    The hour of the count is not known: the events of its day came before or after it.
+    The hour of the count is not known: each event of its day came before or after it.
     """
     if day not in dated:
         return known
-    low, high = sorted((counted[day] - dated[day], counted[day] - dated.get(day - ONE_DAY, 0)))
-    return min(max(known, low), high)
+    fewest = dated.get(day - ONE_DAY, 0) - lost.get(day, 0)
+    most = dated[day] + lost.get(day, 0)
+    return min(max(known, counted[day] - most), counted[day] - fewest)
 
 
 def added(several):
@@ -126,27 +129,20 @@ def _gain(series, known, born, first, last):
     return (series[inside[-1]] - series[inside[0]] if len(inside) > 1 else None), False
 
 
-@dataclass(frozen=True)
-class Comparison:
-    now: int
-    before: int
-    last: date  # last day of the present period
+def compare(series, provisional, length, last, born):
+    """The sums of the ``length`` days up to ``last`` and of as many before, or None if too many are unknown.
 
-
-def compare(series, provisional, length, last, born=None):
-    """The ``length`` days up to ``last`` and as many before, or None if too many are unknown.
-
-    Provisional days are unknown here. With ``born``, the days before the creation count as zeros.
+    Provisional days are unknown here. The days before the creation count as zeros.
     """
     totals = []
     for end in (last, last - length * ONE_DAY):
         period = days(end - (length - 1) * ONE_DAY, end)
         found = [series[day] for day in period if day in series and day not in provisional]
-        known = len(found) + sum(born is not None and day < born for day in period)
+        known = len(found) + sum(day < born for day in period)
         if known < ENOUGH * length:
             return None
         totals.append(sum(found))
-    return Comparison(*totals, last)
+    return tuple(totals)
 
 
 # ---------------------------------------------------------------------------- what the chart draws

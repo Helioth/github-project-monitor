@@ -14,9 +14,10 @@ from .attention_view import AttentionList
 from .first_run import FirstRun
 from .gtk import Gdk, Gio, GLib, Gtk
 from .listing import RepositoryList
+from .opening import open_history
 from .panel import Panel
 from .preferences import Preferences
-from .store import TooRecent, open_history
+from .store import TooRecent, is_damaged
 from .widgets import ICON, box, button, compact_lists, in_background, label, menu, open_on_github, open_page, say
 
 HELP = f"{PAGE}/blob/main/docs/how-it-works.md"
@@ -48,12 +49,16 @@ class Window(Gtk.ApplicationWindow):
         GLib.timeout_add_seconds(60, self._each_minute)
         self.show()
 
-    def _open(self):
-        """Opens the history. Whatever its state, there is a window, which says what is wrong, and its menu works."""
+    def _open(self, thorough=False):
+        """Opens the history, also again if it was replaced. Whatever its state, there is a window whose menu works.
+
+        If it cannot be shown, it is opened ``thorough``: something in it may be wrong that SQLite does not see.
+        """
         if self.preferences:
-            self.preferences.destroy()  # they are not the same without a history
+            self.preferences.destroy()  # they have this history, or none
+        self._close()
         try:
-            self.store = open_history()
+            self.store = open_history(thorough=thorough)
             self.panel.store = self.store
             self.notes += self.store.take_notes()
             if self.store.last_success():
@@ -63,19 +68,23 @@ class Window(Gtk.ApplicationWindow):
             else:
                 self._show_first_run()
         except Exception as error:
-            if not isinstance(error, (TooRecent, sqlite3.Error, OSError)):
-                traceback.print_exc()
-            self._close(self)
             reason = words.reason(error)
+            if not isinstance(error, (TooRecent, sqlite3.OperationalError, OSError)):
+                if not thorough:
+                    self._open(thorough=True)
+                    return
+                traceback.print_exc()
+                reason = "Something in it cannot be read, and there is no good copy of it"
+            self._close()
             if str(config.data_folder()) not in reason:
                 reason = f"{reason}: {config.history_file()}"
             self.problem.set_text(f"The history cannot be opened.\n\n{reason}")
             self._show_page("problem")
             self._show_message()
-            return
-        self._watch_collections()
+        else:
+            self._watch_collections()
 
-    def _close(self, _window):
+    def _close(self, *_):
         if self.store:
             self.store.close()
         self.store = None  # a collection that ends later has nothing to show any more
@@ -193,6 +202,9 @@ class Window(Gtk.ApplicationWindow):
 
     def reload(self):
         """Reads the history again. The selection and the position are kept."""
+        if not self.store.is_current():
+            self._open()
+            return
         self.today = datetime.now(timezone.utc).date()
         self.repositories = figures.load(self.store, self.settings)
         names = {}
@@ -299,7 +311,10 @@ class Window(Gtk.ApplicationWindow):
             GLib.timeout_add(300, self._show_progress)
 
     def _show_progress(self):
+        if self.store and not self.store.is_current():  # the collector found it damaged and replaced it
+            self._open()
         if not self.store:
+            self.following = False
             return GLib.SOURCE_REMOVE
         progress = running.progress()
         if progress or self.collector:
@@ -321,7 +336,8 @@ class Window(Gtk.ApplicationWindow):
         last = self.store.last_success()
         attempts = [moment for moment in (self.tried, run and words.parse(run["finished"])) if moment]
         hours = [(now - moment).total_seconds() / 3600 for moment in attempts]
-        old = not last or (now - words.parse(last)).total_seconds() / 3600 >= STALE
+        # An age may be negative: the clock of the computer was wrong
+        old = not last or abs((now - words.parse(last)).total_seconds()) / 3600 >= STALE
         if old and all(abs(age) >= PATIENCE for age in hours):
             self.collect()
 
@@ -340,7 +356,7 @@ class Window(Gtk.ApplicationWindow):
         self.failures.set_visible(bool(count))
         self.failures.set_label(f"{count} incomplete")
         self.failures.set_tooltip_text(
-            f"{words.plural(count, 'repository', 'repositories')} could not be read completely. Click for the reasons."
+            "Some figures could not be read, or the history could not be copied. Click for the reasons."
         )
         self._show_message()
 
@@ -355,8 +371,8 @@ class Window(Gtk.ApplicationWindow):
 
     def _show_failures(self):
         lines = [f"{row['name']}, {row['what']}: {row['reason']}" for row in self.last_failures()[:20]]
-        text = "The known figures were kept. The rest will be asked again at the next collection."
-        say(self, "Some figures could not be read", "\n".join([*lines, "", text]))
+        text = "The known figures were kept. The rest will be tried again at the next collection."
+        say(self, "The last collection is not complete", "\n".join([*lines, "", text]))
 
     def _schedule_read(self, state):
         self.scheduled = state if isinstance(state, schedule.State) else None
@@ -495,6 +511,9 @@ class Application(Gtk.Application):
     def failed(self, kind, error, trace):
         """An error that nobody expected is shown, once: the window may not do what was asked."""
         traceback.print_exception(kind, error, trace)
+        if is_damaged(error) and self.window:
+            GLib.idle_add(self.window._open)  # which replaces the history if it is damaged
+            return
         if not self.complained and issubclass(kind, Exception):
             self.complained = True
             text = f"{kind.__name__}: {error}\n\nYou can report it on the page of the project: {PAGE}/issues"

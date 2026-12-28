@@ -29,7 +29,8 @@ Python 3.9 or later, with its standard library, PyGObject and pycairo. Nothing e
 | --- | --- |
 | `github.py`, `queries.py`, `signin.py` | GitHub: requests, questions and answers, sign-in |
 | `collect.py`, `past.py`, `running.py` | one collection, the past that GitHub still knows; never two collections at once |
-| `store.py`, `rescue.py`, `legacy.py`, `exchange.py` | the history: tables, what they accept and merge rules; damaged files, version 2.0, export and import |
+| `store.py`, `opening.py` | the history: tables, what they accept and merge rules; daily copies, damaged files |
+| `exchange.py`, `legacy.py`, `rewriting.py` | export and import, version 2.0 |
 | `history.py`, `figures.py`, `scale.py`, `words.py` | calculations: totals, comparisons, charts, texts. No window, no file, no network |
 | `clones.py`, `launch.py`, `schedule.py`, `notify.py`, `update.py` | the computer: clones, editors, timer, notifications, updates |
 | `window.py`, `listing.py`, `panel.py`, `chart.py`… | the window |

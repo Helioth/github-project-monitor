@@ -1,6 +1,7 @@
 """The page of the first start: sign in, choose the repositories, collect every day."""
 
 from . import NAME, schedule
+from .actions import home_relative
 from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
 from .gtk import Gtk
 from .widgets import box, button, in_background, label, say, scrolled
@@ -56,21 +57,23 @@ class FirstRun(Gtk.Box):
         self.pack_start(scrolled(page), True, True, 0)
         self.pack_start(Gtk.Separator(), False, False, 0)
         self.pack_start(box(self.start, margin=10, halign=Gtk.Align.CENTER), False, False, 0)
-        in_background(self, schedule.mechanism, self._mechanism_found)
+        in_background(self, schedule.state, self._daily_found)
 
     @staticmethod
     def _title(text):
         return label(f"<b>{text}</b>", markup=True, margin_top=12)
 
-    def _mechanism_found(self, mechanism):
-        if mechanism in (schedule.SYSTEMD, schedule.CRON):
-            self.daily_note.set_text(
-                f"With {mechanism}, at {schedule.DEFAULT_TIME}. You can change it in the preferences."
-            )
+    def _daily_found(self, state):
+        """There may already be one: of version 2.0, or of another copy of the program, which is left as it is."""
+        if isinstance(state, schedule.State) and state.mechanism:
+            text = f"With {state.mechanism}, at {state.time or schedule.DEFAULT_TIME}."
+            if state.foreign:
+                text += f" Another copy of the program already does it: {home_relative(state.program)}"
+            self.daily_note.set_text(f"{text} You can change it in the preferences.")
         else:
             self.daily.set_active(False)
             self.daily.set_sensitive(False)
-            self.daily_note.set_text(NO_DAILY)
+            self.daily_note.set_text(NO_DAILY if isinstance(state, schedule.State) else str(state))
 
     def _account_found(self, account):
         self.start.set_sensitive(bool(account.login))

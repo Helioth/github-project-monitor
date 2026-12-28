@@ -14,7 +14,7 @@ from helpers import TestCase
 from published import Published
 
 from gpm import config
-from gpm.store import open_history
+from gpm.opening import open_history
 
 BUS = os.environ["DBUS_SESSION_BUS_ADDRESS"]
 # Runs inside the copy, in place of the user. Each “yield” waits for its condition

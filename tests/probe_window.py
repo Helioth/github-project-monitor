@@ -33,6 +33,7 @@ from gpm import (
     github,
     launch,
     notify,
+    opening,
     running,
     schedule,
     update,
@@ -43,8 +44,9 @@ from gpm import window as module
 from gpm.appearance import KEY, PORTAL, READER, is_dark
 from gpm.gtk import Gdk, Gio, GLib, Gtk
 from gpm.listing import EVERYTHING
+from gpm.opening import open_history
 from gpm.preferences import Preferences
-from gpm.store import open_history, stamp, utc_now
+from gpm.store import stamp, utc_now
 
 BUS = os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")  # optional: without it, the desktop cannot be followed
 APPLICATION = module.Application()
@@ -235,6 +237,23 @@ class FirstStart(Windows):
         page.start.clicked()
         wait(lambda: len(window.repositories) == 2 and not window.following)
 
+    def test_when_another_copy_already_collects_every_day(self):
+        self.settings["ready"] = False
+        os.environ["GH_TOKEN"] = "invented"
+        other = self.folder / "other"
+        other.mkdir()
+        (other / "collector.py").touch()
+        with mock.patch.object(config, "PROGRAM", other):
+            schedule.enable("06:40")
+        window = self.open()
+        page = window.stack.get_visible_child()
+        wait(page.start.get_sensitive)
+        wait(lambda: "at 06:40. Another copy of the program already does it" in page.daily_note.get_text())
+        page.start.clicked()
+        wait(lambda: not window.following)
+        found = schedule.state()
+        self.assertEqual((found.time, found.program), ("06:40", str(other / "collector.py")))
+
     def test_start_with_nothing(self):
         self.settings["ready"] = False
         os.environ["GH_TOKEN"] = "invented"
@@ -359,6 +378,26 @@ class Main(Windows):
         self.picture(window, "main-more")
         panel.tiles["stars"].clicked()
         self.assertEqual((panel.metric, panel.more.title.get_text()), ("stars", "More ▾"))
+        self.assertEqual(panel.more.note.get_text(), "6 others")
+
+    def test_no_percentage_of_others_beside_a_sum(self):  # H2
+        self.history(2, 365)
+        store = open_history()
+        week = (utc_now().date() - timedelta(days=6)).isoformat()
+        with store.writing():
+            store.connection.execute("UPDATE traffic SET views = views * 90 WHERE repository = 2")
+            store.connection.execute("DELETE FROM traffic WHERE repository = 2 AND day < ?", (week,))
+        store.close()
+        for theme, size in itertools.product(("light", "dark"), ((1100, 720), (900, 600))):
+            self.settings["theme"] = theme
+            window = self.open(*size)
+            tile = window.panel.tiles["views"]
+            self.assertRegex(tile.note.get_text(), r"^1 of 2 repositories before \d+ \w+$")
+            self.assertIn(
+                "Not compared with the 30 days before: not enough is known of tide-clock", tile.get_tooltip_text()
+            )
+            self.picture(window, f"main-no-percentage-{theme}-{size[0]}")
+            window.destroy()
 
     def test_search_without_result(self):
         self.history(2, 30)
@@ -621,8 +660,77 @@ class Damaged(Windows):
         config.write(config.history_file(), "garbage" * 1000)
         window = self.open()
         self.assertEqual(window.stack.get_visible_child_name(), "first run")
-        self.assertIn("could not be read any more. A new one was started", window.message.get_text())
+        self.assertIn("damaged, and there is no good copy of it. A new one was started", window.message.get_text())
         self.picture(window, "damaged-new-history")
+
+    def copied(self):
+        """A history with its daily copy, then a page of the file is lost. Returns how to lose it."""
+        self.history(2, 60)
+        store = open_history()
+        opening.make_copy(store, utc_now().date())
+        store.close()
+
+        def damage():
+            with contextlib.closing(sqlite3.connect(config.history_file())) as connection:
+                connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                page = connection.execute("SELECT rootpage FROM sqlite_master WHERE name = 'traffic'").fetchone()[0]
+            with open(config.history_file(), "r+b") as file:
+                file.seek((page - 1) * 4096)
+                file.write(os.urandom(4096))
+
+        return damage
+
+    def check_the_copy(self, window):
+        self.assertEqual((window.stack.get_visible_child_name(), len(window.repositories)), ("content", 2))
+        self.assertIn("The history was damaged: the copy of", window.message.get_text())
+        self.assertTrue(window.store.is_current())
+        self.assertGreater(len(window.repositories[0].series["views"]), 50)
+        self.assertEqual(dialogs(), [])
+
+    def test_a_copy_takes_the_place_of_a_damaged_history(self):  # H1
+        self.copied()()
+        window = self.open()
+        self.check_the_copy(window)
+        self.picture(window, "damaged-copy")
+
+    def test_damaged_while_the_window_is_open(self):
+        """The collector finds it and replaces the file: the window shows the new one, without being started again."""
+        damage = self.copied()
+        os.environ["GH_TOKEN"] = "invented"
+        window = self.open()
+        damage()
+        window.collect()
+        wait(lambda: not window.following)
+        self.check_the_copy(window)
+
+    def test_damage_met_by_the_window(self):
+        damage = self.copied()
+        window = self.open()
+        damage()
+        with contextlib.redirect_stderr(io.StringIO()):
+            APPLICATION.failed(sqlite3.DatabaseError, sqlite3.DatabaseError("database disk image is malformed"), None)
+        wait(window.messages.get_visible)
+        self.check_the_copy(window)
+
+    def test_a_history_that_only_the_window_cannot_read(self):
+        """SQLite finds nothing wrong. A copy proves that the file is at fault; without one, nothing is replaced."""
+        self.copied()
+        with contextlib.closing(sqlite3.connect(config.history_file())) as connection, connection:
+            connection.execute("CREATE TABLE other AS SELECT * FROM counts")
+            connection.execute("DROP TABLE counts")
+            connection.execute("ALTER TABLE other RENAME TO counts")
+            connection.execute("UPDATE counts SET day = 'someday' WHERE repository = 1")
+        bad = config.history_file().read_bytes()
+        window = self.open()
+        self.check_the_copy(window)
+        window.destroy()
+        shutil.rmtree(config.data_folder() / opening.FOLDER)
+        config.history_file().write_bytes(bad)
+        with mock.patch("traceback.print_exc"):
+            window = self.open()
+        self.assertIn("Something in it cannot be read, and there is no good copy", window.problem.get_text())
+        self.assertEqual(config.history_file().read_bytes(), bad)
+        self.check_that_the_menu_works(window)
 
     def test_collection_that_cannot_start(self):
         """The folder of its lock is a file: nothing can be written in the history about it."""
@@ -695,6 +803,7 @@ class PreferencesTabs(Windows):
             title = preferences.book.get_tab_label_text(preferences.book.get_nth_page(number))
             self.picture(preferences, f"preferences-{number}-{title.lower().replace(' ', '-')}")
 
+        self.assertIn("A copy is made every day in", preferences.about_data.get_text())
         preferences.book.set_current_page(0)
         guild = next(c for c in every(preferences, Gtk.CheckButton) if "octo-guild" in (c.get_label() or ""))
         guild.set_active(True)

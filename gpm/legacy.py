@@ -6,58 +6,64 @@ removed at the first collection, which tells the date of the creation (Store.sav
 """
 
 import contextlib
-import os
 import sqlite3
-import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from . import words
-from .rescue import Rewriting, copy_database
-from .store import stamp
+from .rewriting import Rewriting, copy_file
+from .store import is_damaged, stamp
 
 KINDS = {"issue_opened": "issue", "pull_request_opened": "pull", "external_comment": "comment"}
 ATTENTION = {"assigned_issue": "assigned", "review_requested": "review"}
 COUNTED = "stars", "forks", "release_downloads", "open_issues", "open_pulls"
 
 
-def is_from_2_0(path):
-    with contextlib.closing(sqlite3.connect(path)) as old:
-        return bool(old.execute("SELECT 1 FROM sqlite_master WHERE name = 'traffic_daily'").fetchone())
+def take_over(old_path, new_path, folder):
+    """Makes the history of this version from that of version 2.0, with the help of a folder. Returns what to say."""
+    try:
+        rows, lost = convert(_copy(old_path, folder), new_path)
+    except sqlite3.DatabaseError as error:
+        if not is_damaged(error):
+            raise  # it is busy, the disk is full…: nothing is lost, and it can be tried again
+        rows, lost = 0, "all"
+    if lost and not rows:
+        return (
+            "The history of version 2.0 could not be read: it is damaged. A new one was started, and the old one"
+            f" was left as it is: {old_path}"
+        )
+    if lost:
+        return (
+            f"The history of version 2.0 was taken over, except {lost} that could not be read. The old file was left"
+            f" as it is: {old_path}"
+        )
+    return f"The history of version 2.0 was taken over. The old file is no longer used, you may delete it: {old_path}"
 
 
-def take_over(old_path, new_path):
-    """Makes the history of this version from that of version 2.0. Returns what to tell the user."""
-    with tempfile.TemporaryDirectory(dir=new_path.parent) as folder:
-        ready = Path(folder) / "ready.sqlite3"
-        try:
-            rows, left_out = convert(copy_database(old_path, folder), ready)
-            reason = "" if rows or not left_out else "it is damaged"
-        except (sqlite3.Error, OSError) as error:
-            reason = words.reason(error)
-        if reason:
-            return [
-                f"The history of version 2.0 could not be read: {reason}. A new one was started, and the old one"
-                f" was left as it is: {old_path}"
-            ]
-        os.replace(ready, new_path)
-    if left_out:
-        return [
-            f"The history of version 2.0 was taken over, except {words.plural(left_out, 'line')} that could not be"
-            f" read. The old file was left as it is: {old_path}"
-        ]
-    return [f"The history of version 2.0 was taken over. The old file is no longer used, you may delete it: {old_path}"]
+def _copy(path, folder):
+    """A copy to read of a database that version 2.0 may be writing."""
+    source = Path(folder) / "source.sqlite3"
+    address = f"{Path(path).resolve().as_uri()}?mode=ro"
+    try:
+        old, copy = sqlite3.connect(address, uri=True, timeout=20), sqlite3.connect(source)
+        with contextlib.closing(old), contextlib.closing(copy):
+            old.backup(copy)
+        return source
+    except sqlite3.DatabaseError as error:
+        if not is_damaged(error):
+            raise
+        source.unlink(missing_ok=True)
+        return copy_file(path, folder)
 
 
 def convert(old_path, new_path):
-    """Writes a new database at ``new_path``. Returns (lines, how many others could not be used)."""
+    """Writes a new database at ``new_path``. Returns (lines, what could not be used, in words)."""
     with Rewriting(old_path, new_path) as copy:
         copy.old.row_factory = sqlite3.Row
         numbers = _repositories(copy)
         _traffic(copy, numbers)
         _counts(copy, {name: number for name, (number, _) in numbers.items()})
         _activity(copy, {name: number for name, (number, _) in numbers.items()})
-    return copy.rows, copy.left_out
+    return copy.rows, copy.lost
 
 
 def _utc(text):
@@ -69,11 +75,10 @@ def _utc(text):
 
 
 def _insert(copy, table, **values):
-    with copy.one_row():
-        return copy.new.connection.execute(
-            f"INSERT INTO {table}({', '.join(values)}) VALUES({', '.join('?' * len(values))}) ON CONFLICT DO NOTHING",
-            tuple(values.values()),
-        ).lastrowid
+    return copy.write(
+        f"INSERT INTO {table}({', '.join(values)}) VALUES({', '.join('?' * len(values))}) ON CONFLICT DO NOTHING",
+        tuple(values.values()),
+    )
 
 
 def _repositories(copy):

@@ -75,7 +75,10 @@ def _repository(store, chance, now, read_at, name, github_id, length, gap):
             (number, text, views, (views + 1) // 3, clones, (clones + 1) // 2, read_at, read_at),
         )
         counts = {"stars": stars, "watchers": size, "forks": stars // 9, "downloads": downloads}
-        store.save_counts(number, text, {**counts, "issues": ago // 60 % 7, "pulls": ago // 90 % 3})
+        # The messages of below: an issue was opened two days ago, and another one is older
+        store.save_counts(
+            number, text, {**counts, "issues": 1 + ago // 60 % 7 if ago > 2 else 2, "pulls": 1 + ago // 90 % 3}
+        )
     store.save_past(number, {"stars": given}, "stars", today.isoformat())
     store.save_counts(number, today.isoformat(), {"stars": stars, "watchers": size, "forks": stars // 9, "issues": 2,
                                                   "pulls": 1, "downloads": downloads})  # fmt: skip

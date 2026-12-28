@@ -3,19 +3,22 @@
 import contextlib
 import io
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
 import time
 import unittest
+from datetime import timedelta
 from unittest import mock
 
 from fake_github import FakeGitHub, issue, release, review, word
 from helpers import ROOT, TestCase
 
-from gpm import command, config, github, past, running
+from gpm import command, config, figures, github, past, running
 from gpm.collect import NOT_YOURS, add_by_name, collect
-from gpm.store import Store, open_history
+from gpm.opening import open_history
+from gpm.store import Store, expected
 
 LIMIT = "GitHub allows no more requests until"
 
@@ -608,6 +611,122 @@ class Counters(Collections):
         self.collect()
 
 
+class AfterADamage(Collections):
+    """A copy takes the place of a damaged history, and one collection fills the gap."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake.add(
+            "octo/tool", stars={"2025-01-05": 2}, forks=["2025-02-01"], releases=[release("v1", "2026-01-01", 5)]
+        )
+        self.fake.add("octo/late", created="2026-05-20")
+
+    def live(self, days):
+        """Something of each kind happens every day, and it is collected every day."""
+        for number in range(days):
+            self.fake.advance(days=1)
+            for name, size in (("octo/tool", 10), ("octo/late", 3)):
+                repository, day = self.fake.repositories[name], self.fake.day(1)
+                repository["views"][day] = (size + number, size)
+                repository["clones"][day] = (size * number, 1)
+                repository["stars"][day] = size + number
+                repository["forks"].append(day)
+                repository["issues"].append(issue("alice", self.fake.ago(hours=20), title=f"Day {number}", name=name))
+                repository["pulls"].append(
+                    issue("bob", self.fake.ago(hours=19), closed=self.fake.ago(hours=2), name=name)
+                )
+                repository["referrers"] = [{"referrer": "news.example", "count": 5 + number, "uniques": 2}]
+            self.fake.repositories["octo/tool"]["releases"][0]["assets"][0]["download_count"] += 7
+            self.collect()
+
+    def content(self, *tables):
+        return {table: set(self.rows(f"SELECT * FROM {table}")) for table in tables}
+
+    def series(self):
+        """What the window draws."""
+        store = open_history()
+        self.addCleanup(store.close)
+        return {
+            (repository.name, key): repository.series[key]
+            for repository in figures.load(store, {**self.settings, "accounts": {"octo": True}})
+            for key in figures.METRICS
+        }
+
+    def at_the_end_of(self, day, name, key):
+        """The true total, from what the invented GitHub holds."""
+        found, day = self.fake.repositories[name][key], day.isoformat()
+        if key == "stars":
+            return sum(number for given, number in found.items() if given <= day)
+        if key == "forks":
+            return sum(created <= day for created in found)
+        return sum(item["createdAt"][:10] <= day < (item["closedAt"] or "9")[:10] for item in found)
+
+    def compare_after(self, days, *tables):
+        """Collects after a damage, and after none, when the last copy is this old. Returns both series."""
+        self.live(3)
+        old = config.data_folder() / "backups" / f"history-{self.fake.now.date()}.sqlite3"
+        kept = old.read_bytes()
+        self.live(days - 1)
+        self.fake.advance(days=1)
+        healthy = shutil.copytree(config.data_folder(), self.folder / "healthy")
+        self.collect()
+        expected, series = self.content(*tables), self.series()
+        shutil.rmtree(config.data_folder())
+        shutil.copytree(healthy, config.data_folder())
+        shutil.rmtree(config.data_folder() / "backups")
+        config.make_folder(old.parent)
+        old.write_bytes(kept)
+        config.history_file().write_bytes(b"damaged" * 5000)
+        self.collect()
+        for table, rows in self.content(*tables).items():
+            with self.subTest(table):
+                self.assertEqual(rows, expected[table])
+        self.assertEqual(len(self.rows("SELECT * FROM notes")), 1)
+        return self.series(), series
+
+    def test_the_copy_of_the_day_before_loses_nothing(self):
+        every = [table for table in expected() if table not in ("runs", "failures", "notes")]
+        found, series = self.compare_after(1, *every)
+        self.assertEqual(found, series)
+
+    def test_the_copy_of_nine_days_before_loses_what_has_no_date(self):
+        """GitHub does not say how many downloads and watchers there were on a day of the past.
+
+        The dates of the stars, forks, issues and pull requests give the totals at the end of these days, and not at
+        the hour of the collection.
+        """
+        found, series = self.compare_after(9, "releases", "events", "attention", "cursors", "repositories")
+        today = self.fake.now.date()
+        gap = {today - timedelta(days=number) for number in range(1, 9)}
+        for (name, key), values in series.items():
+            again = found[name, key]
+            with self.subTest(name=name, key=key):
+                if key in ("downloads", "watchers"):
+                    self.assertEqual(again, {day: number for day, number in values.items() if day not in gap})
+                elif figures.METRICS[key].kind == figures.STOCK:
+                    self.assertEqual(again, {**values, **{day: self.at_the_end_of(day, name, key) for day in gap}})
+                else:
+                    self.assertEqual(again, values)
+
+    def test_the_collector_finds_what_sqlite_does_not_see(self):
+        self.live(2)
+        with contextlib.closing(sqlite3.connect(config.history_file())) as history, history:
+            history.execute("CREATE TABLE other AS SELECT * FROM past")
+            history.execute("DROP TABLE past")
+            history.execute("ALTER TABLE other RENAME TO past")
+            history.execute("UPDATE past SET day = 'someday'")
+        self.collect()
+        self.assertIn("The history was damaged", self.rows("SELECT text FROM notes")[0][0])
+        self.assertEqual(self.rows("SELECT count(*) FROM past WHERE day = 'someday'"), [(0,)])
+
+    def test_a_copy_that_cannot_be_made_is_said(self):
+        self.replace(Store, "copy_to", mock.Mock(side_effect=sqlite3.OperationalError("database or disk is full")))
+        result = self.collect(clean=False)
+        failure = "This computer", "daily copy of the history", "database or disk is full"
+        self.assertEqual((result.collected, result.problem, result.failures), (2, "", [failure]))
+        self.assertEqual(self.rows("SELECT name, what, reason FROM failures"), [failure])
+
+
 class Repositories(Collections):
     """F9, F12: which repositories are followed, whatever becomes of them."""
 
@@ -752,7 +871,7 @@ class Concurrency(Collections):
         self.assertEqual(process.returncode, 0)
 
     def test_first_opening_by_several_processes(self):
-        code = "from gpm.store import open_history; print(open_history().value('SELECT count(*) FROM runs'))"
+        code = "from gpm.opening import open_history; print(open_history().value('SELECT count(*) FROM runs'))"
         processes = [subprocess.Popen([sys.executable, "-c", code], cwd=ROOT, stdout=subprocess.PIPE) for _ in range(6)]
         self.assertEqual([process.communicate()[0].strip() for process in processes], [b"0"] * 6)
 

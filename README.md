@@ -59,7 +59,7 @@ Everything stays on your computer. The program talks to GitHub only, reads and n
 
 | What | Where |
 | --- | --- |
-| History | `~/.local/share/github-project-monitor/history.sqlite3` |
+| History | `~/.local/share/github-project-monitor/history.sqlite3`, copied every day in `backups/` beside it |
 | Settings | `~/.config/github-project-monitor/settings.json` |
 
 ## Command line

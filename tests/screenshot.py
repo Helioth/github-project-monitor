@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix="gpm-screenshot-") as home:
 
     from gpm import clones, config, window
     from gpm.gtk import Gdk, Gtk
-    from gpm.store import open_history
+    from gpm.opening import open_history
 
     config.HISTORY_OF_2_0 = Path(home) / "none"
     store = open_history()

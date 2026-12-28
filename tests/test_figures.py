@@ -7,7 +7,8 @@ import invented
 from helpers import TestCase, d
 
 from gpm import config, figures, scale, words
-from gpm.store import open_history, stamp, utc_now
+from gpm.opening import open_history
+from gpm.store import stamp, utc_now
 
 TODAY = d("2026-06-15")
 
@@ -47,17 +48,28 @@ class Figures(unittest.TestCase):
     def test_no_comparison_with_what_is_unknown(self):
         recent = self.figure("views", repository(views=daily(40, 30)))
         self.assertEqual(recent.change, "")
-        self.assertIn("Not enough data", recent.help)
+        self.assertIn("not enough is known of tool-1", recent.help)
         everything = self.figure("views", repository(views=daily(60, 30)), period="all")
         self.assertEqual((everything.value, everything.change), ("1,800", ""))
 
     def test_the_new_repositories_do_not_make_a_growth(self):
         old, new = repository(1, views=daily(80, 10)), repository(2, "2026-06-01", views=daily(14, 500))
-        other = repository(3, views=daily(20, 700))  # older than what is known of it
         self.assertEqual(self.figure("views", new).change, "")
-        both = self.figure("views", old, other)
-        self.assertEqual(both.change, "stable")
-        self.assertIn("1 of 2 repositories", both.help)
+        self.assertIn("Not enough data", self.figure("views", new).help)
+        self.assertEqual(self.figure("views", old).change, "stable")
+
+    def test_a_percentage_is_that_of_the_sum_beside_it(self):  # H2
+        quiet, popular = repository(1, views=daily(300, 11)), repository(2, views=daily(6, 4000))
+        both = self.figure("views", quiet, popular)
+        self.assertEqual((both.value, both.change), ("24,319", ""))
+        self.assertIn("Not compared with the 30 days before: not enough is known of tool-2.", both.help)
+        refused = repository(3, views=daily(300, 50, TODAY - timedelta(days=11)))
+        self.assertEqual(self.figure("views", quiet, refused).change, "")
+        young = repository(4, "2026-05-01", views=daily(45, 11))  # created during the period before: zero until then
+        both = self.figure("views", quiet, young)
+        self.assertEqual((both.value, both.change), ("638", "+33%"))
+        self.assertIn("660 from 16 May to 14 Jun 2026, 495 in the 30 days before.", both.help)
+        self.assertIn("Nothing is counted for tool-4 before the creation", both.help)
 
     def test_a_repository_that_arrives_late_is_not_a_growth(self):  # G3
         old = repository(1, downloads=dict.fromkeys(daily(365), 10))

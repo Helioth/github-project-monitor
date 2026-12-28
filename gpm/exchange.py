@@ -12,8 +12,9 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import legacy, rescue, running
-from .store import HISTORY, TooRecent, greatest, utc_now
+from . import legacy, opening, running
+from .rewriting import Rewriting, copy_file, is_impossible
+from .store import HISTORY, VERSION, Damaged, TooRecent, expected, greatest, is_damaged, utc_now
 from .words import plural, reason
 
 DATABASE = "history.sqlite3"
@@ -40,7 +41,7 @@ class Merge:
     days: int  # new, or known better
     details: int  # everything else: releases, messages, where the visitors come from…
     repositories: int  # that receive them
-    left_out: int = 0  # lines of an old history that cannot be used
+    left_out: str = ""  # what cannot be used of an old history
 
     def __bool__(self):
         return bool(self.days or self.details)
@@ -53,19 +54,10 @@ class Merge:
             text = "This file adds details to the history: releases, messages, origins of the visitors…"
         else:
             text = "Everything in this file is already in the history."
-        return text + (
-            f" {plural(self.left_out, 'line')} cannot be read and will be left out." if self.left_out else ""
-        )
+        return text + (f" It cannot be read completely: {self.left_out} will be left out." if self.left_out else "")
 
 
 # ---------------------------------------------------------------------------- export
-
-
-def copy_database(store, path):
-    """A complete copy in one file, even while a collection is writing."""
-    with contextlib.closing(sqlite3.connect(path)) as copy:
-        store.connection.backup(copy)
-        copy.execute("PRAGMA journal_mode = DELETE")
 
 
 def export(store, path):
@@ -75,7 +67,7 @@ def export(store, path):
     try:
         with tempfile.TemporaryDirectory() as folder:
             copy = Path(folder) / DATABASE
-            copy_database(store, copy)
+            store.copy_to(copy)
             with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
                 archive.write(copy, DATABASE)
                 for name, query in TABLES.items():
@@ -111,9 +103,9 @@ def merge(store, path):
     with _readable(path) as (file, left_out), running.collection(patience=0) as mine:
         if not mine:
             raise Unusable("A collection is running. Try again when it is finished.")
-        backup = store.path.parent / "backups" / f"before-import-{utc_now():%Y%m%d-%H%M%S-%f}.sqlite3"
+        backup = store.path.parent / opening.FOLDER / f"before-import-{utc_now():%Y%m%d-%H%M%S-%f}.sqlite3"
         backup.parent.mkdir(exist_ok=True)
-        copy_database(store, backup)
+        store.copy_to(backup)
         return _merge(store, file, left_out, keep=True), backup
 
 
@@ -121,25 +113,27 @@ def merge(store, path):
 def _readable(path):
     """The history of an export, as a file of this version where every value was checked.
 
-    Yields (file, how many lines of an old version cannot be used).
+    Yields (file, what cannot be used in an old version).
     """
     with tempfile.TemporaryDirectory() as folder:
         ready = Path(folder) / "ready.sqlite3"
         try:
-            source, left_out = _unpacked(Path(path), folder), 0
-            if legacy.is_from_2_0(source):
+            source, left_out = _unpacked(Path(path), folder), ""
+            tables = _tables(source)
+            if "traffic_daily" in tables:  # of version 2.0
                 rows, left_out = legacy.convert(source, ready)
                 if left_out and not rows:
-                    raise sqlite3.DatabaseError("nothing in it can be read")
-            elif _is_a_history(source):
-                rescue.rewrite(source, ready, strict=True)
+                    raise Damaged("nothing in it can be read")
+            elif "counts" in tables:
+                _rewrite(source, ready)
             else:
                 raise Unusable("This file is not a history of GitHub Project Monitor.")
         except TooRecent:
             raise Unusable("This history was made by a later version of the program: see Menu › About.") from None
-        except sqlite3.Error as error:
-            raise Unusable(f"This history is damaged, nothing was imported: {error}.") from None
-        except (OSError, EOFError, zipfile.BadZipFile, zlib.error) as error:
+        except (sqlite3.Error, OSError, EOFError, zipfile.BadZipFile, zlib.error) as error:
+            if is_damaged(error):
+                why = error if isinstance(error, Damaged) else "it cannot be read"
+                raise Unusable(f"This history is damaged, nothing was imported: {why}.") from None
             raise Unusable(f"This file could not be read: {reason(error)}.") from None
         yield ready, left_out
 
@@ -148,7 +142,7 @@ def _unpacked(path, folder):
     """The database, alone or in an archive, in a folder of ours."""
     if not zipfile.is_zipfile(path):
         _check_size(path.stat().st_size)
-        return rescue.copy_file(path, folder)
+        return copy_file(path, folder)
     source = Path(folder) / "source.sqlite3"
     with zipfile.ZipFile(path) as archive:
         if DATABASE not in archive.namelist():
@@ -164,12 +158,29 @@ def _check_size(size):
         raise Unusable(f"This file is too large to be a history ({size // 1_000_000:,} MB).")
 
 
-def _is_a_history(path):
+def _tables(path):
+    """The names of its tables; nothing if it is not a database."""
     with contextlib.closing(sqlite3.connect(path)) as file:
         try:
-            return bool(file.execute("SELECT 1 FROM sqlite_master WHERE name = 'counts'").fetchone())
+            file.execute("PRAGMA writable_schema = ON")  # else SQLite refuses to read anything in a file that was cut
+            return {name for (name,) in file.execute("SELECT name FROM sqlite_master")}
         except sqlite3.DatabaseError:
-            return False
+            return set()
+
+
+def _rewrite(source, path):
+    """Every row of a file of this version, in a new history. One value that is not possible refuses the file."""
+    with Rewriting(source, path, strict=True) as copy:
+        if copy.old.execute("PRAGMA user_version").fetchone()[0] > VERSION:
+            raise TooRecent
+        for table, columns in expected().items():
+            question = f"INSERT INTO {table} VALUES({', '.join('?' * len(columns))})"
+            try:
+                copy.new.connection.executemany(question, copy.read(table, columns))
+            except sqlite3.Error as error:
+                if is_impossible(error):
+                    raise Damaged(f"“{table}” holds a value that is not possible") from error
+                raise
 
 
 class _Undo(Exception):

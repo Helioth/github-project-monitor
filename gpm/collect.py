@@ -11,9 +11,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import partial
 
-from . import config, past, queries, running, signin
+from . import config, past, queries, running, signin, words
 from .github import Client, Failed, NotFound, NotPermitted, Problem, Stop, dig, graphql_problem
-from .store import open_history, stamp
+from .opening import make_copy, open_history
+from .store import stamp
 
 FIRST_LOOK = timedelta(days=90)  # how far back the issues are read the first time
 OVERLAP = timedelta(minutes=10)  # read twice rather than never
@@ -37,7 +38,7 @@ def collect(settings=None):
         if not mine:
             return Result(busy=True)
         running.report(0, 0, "")
-        store = open_history()
+        store = open_history(thorough=True)
         try:
             return _collect(store, settings or config.load())
         finally:
@@ -90,6 +91,11 @@ class Collection:
             self._read_past()
         except Problem as reason:
             self.result.problem = str(reason)
+        if self.result.collected:
+            try:
+                make_copy(self.store, self.client.now.date())
+            except (sqlite3.Error, OSError) as error:  # what was read is in the history all the same
+                self._failed("This computer", "daily copy of the history", words.reason(error))
 
     def _attempt(self, name, what, action):
         """What the action returns, or None after having recorded why it failed."""

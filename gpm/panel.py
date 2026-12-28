@@ -210,7 +210,7 @@ class Panel(Gtk.ScrolledWindow):
         self._mark_tile()
         if self.metric in self.tiles:
             names = [figures.METRICS[key].name for key in figures.METRICS if key not in figures.MAIN]
-            self.more.show_figure(figures.Figure(None, "", note=", ".join(names), help="\n".join(names)), MORE)
+            self.more.show_figure(figures.Figure(None, "", note=f"{len(names)} others", help="\n".join(names)), MORE)
         else:
             self.more.show_figure(figure, f"{figures.METRICS[self.metric].name} ▾")
         self.filling = True

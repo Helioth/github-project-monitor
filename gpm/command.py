@@ -8,7 +8,8 @@ import sys
 from . import NAME, VERSION, config, exchange, notify, schedule, words
 from .collect import collect
 from .github import elsewhere
-from .store import TooRecent, open_history
+from .opening import open_history
+from .store import TooRecent
 
 
 def main(arguments=None):
@@ -113,6 +114,8 @@ def _status():
             views, clones = words.plural(row["views"], "view"), words.plural(row["clones"], "clone")
             print(f"{row['name']}: {row['days']} days from {row['first']} to {row['last']}, {views}, {clones}")
         print(f"Last collection: {f'{success} (UTC)' if success else 'never'}")
+        for note in store.rows("SELECT text FROM notes"):  # the window will say it too
+            print(note["text"])
         if run and run["problem"]:
             print(f"The last one stopped: {run['problem']}")
         daily = schedule.state()
