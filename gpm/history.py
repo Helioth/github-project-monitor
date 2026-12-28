@@ -10,13 +10,12 @@ from datetime import date, datetime, timedelta
 
 ONE_DAY = timedelta(days=1)
 ENOUGH = 0.9  # share of the days that must be known to compare two periods
-RECENT = 5  # days: beyond, the last known figures say nothing about the present
 UNITS = "day", "week", "month", "year"
 
 
 def days(first, last):
     """Every day from the first to the last, both included."""
-    return [first + timedelta(days=number) for number in range((last - first).days + 1)]
+    return list(map(date.fromordinal, range(first.toordinal(), last.toordinal() + 1)))
 
 
 def last_final_day(read_at):
@@ -89,17 +88,20 @@ class Comparison:
     last: date  # last day of the present period
 
 
-def compare(series, provisional, length, today):
-    """The last ``length`` final days and as many days before, or None if too many are unknown."""
-    final = {day: number for day, number in series.items() if day not in provisional}
-    if not final or max(final) < today - RECENT * ONE_DAY:
-        return None
-    last = max(final)
-    now = total(final, last - (length - 1) * ONE_DAY, last)
-    before = total(final, last - (2 * length - 1) * ONE_DAY, last - length * ONE_DAY)
-    if min(now.known, before.known) < ENOUGH * length:
-        return None
-    return Comparison(now.value, before.value, last)
+def compare(series, provisional, length, last, born=None):
+    """The ``length`` days up to ``last`` and as many before, or None if too many are unknown.
+
+    Provisional days are unknown here. With ``born``, the days before the creation count as zeros.
+    """
+    totals = []
+    for end in (last, last - length * ONE_DAY):
+        period = days(end - (length - 1) * ONE_DAY, end)
+        found = [series[day] for day in period if day in series and day not in provisional]
+        known = len(found) + sum(born is not None and day < born for day in period)
+        if known < ENOUGH * length:
+            return None
+        totals.append(sum(found))
+    return Comparison(*totals, last)
 
 
 # ---------------------------------------------------------------------------- what the chart draws

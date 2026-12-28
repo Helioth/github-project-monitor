@@ -83,7 +83,7 @@ def _notify(settings):
     try:
         followed = {row["id"] for row in store.repositories() if config.is_followed(row, settings, store.login())}
         items = notify.visible(store.attention(), followed, settings["notify_kinds"])
-        news = [item for item in items if (item["notified"] or "") < item["at"]]
+        news = notify.news(items)
         store.mark("notified", news)
     finally:
         store.close()

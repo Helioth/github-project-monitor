@@ -180,15 +180,15 @@ class Opening(TestCase):
             launch.open_terminal("/tmp", self.settings)
         self.add("gnome-terminal", "konsole", "xterm")
         os.environ["XDG_CURRENT_DESKTOP"] = "KDE"
-        words = launch.terminal_command("/my dir/it's", "/bin/claude", self.settings)
+        words = launch.terminal_command("/my dir/it's", ["/bin/claude"], self.settings)
         self.assertEqual(words, [f"{self.programs}/konsole", "--workdir", "/my dir/it's", "-e", "/bin/claude"])
         self.settings["terminal"] = "gnome-terminal"
-        words = launch.terminal_command("/my dir/it's", None, self.settings)
+        words = launch.terminal_command("/my dir/it's", [], self.settings)
         self.assertEqual(words, [f"{self.programs}/gnome-terminal", "--working-directory=/my dir/it's"])
 
     def test_own_commands(self):
         self.settings.update(terminal="own", terminal_command="myterm --in {folder} -e", editor_command="emacs -n")
-        self.assertEqual(launch.terminal_command("/a b", "x", self.settings), ["myterm", "--in", "/a b", "-e", "x"])
+        self.assertEqual(launch.terminal_command("/a b", ["x"], self.settings), ["myterm", "--in", "/a b", "-e", "x"])
         launch.open_in_editor("/a b", None, self.settings)
         self.assertEqual(self.started[-1][0], ["emacs", "-n", "/a b"])
         for line in ("", 'emacs "'):

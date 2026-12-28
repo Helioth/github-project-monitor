@@ -54,9 +54,9 @@ class Periods(unittest.TestCase):
 
     def test_comparison_leaves_the_provisional_days_out(self):
         views = series("2026-05-31", *[1] * 7, *[2] * 7, 0, 0)  # 31 May to 15 June
-        provisional = {d("2026-06-14"), d("2026-06-15")}
-        found = history.compare(views, provisional, 7, TODAY)
+        found = history.compare(views, {d("2026-06-14"), d("2026-06-15")}, 7, d("2026-06-13"))
         self.assertEqual((found.now, found.before, found.last), (14, 7, d("2026-06-13")))
+        self.assertIsNone(history.compare(views, {d("2026-06-13")}, 7, d("2026-06-13")))
 
     def test_no_comparison_with_too_many_unknown_days(self):
         ten = series("2026-05-27", *[1] * 10, *[2] * 10)
@@ -66,8 +66,11 @@ class Periods(unittest.TestCase):
         del ten[d("2026-05-31")]
         self.assertIsNone(history.compare(ten, set(), 10, TODAY))
 
-    def test_no_comparison_when_the_last_figures_are_old(self):
-        self.assertIsNone(history.compare(series("2026-01-01", *[1] * 60), set(), 7, TODAY))
+    def test_comparison_with_the_time_before_the_creation(self):
+        views = series("2026-06-01", *[2] * 15)
+        self.assertIsNone(history.compare(views, set(), 15, TODAY))
+        found = history.compare(views, set(), 15, TODAY, born=d("2026-06-01"))
+        self.assertEqual((found.now, found.before), (30, 0))
 
 
 class Buckets(unittest.TestCase):

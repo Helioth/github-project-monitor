@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from . import config, queries, running, signin
+from . import clones, config, queries, running, signin
 from .github import Client, Failed, NotFound, NotPermitted, Problem, Stop, dig, graphql_problem
 from .store import open_history, stamp
 
@@ -356,3 +356,65 @@ def find_by_name(client, name):
     if not data.get("repository"):
         raise graphql_problem(errors)
     return data["repository"]
+
+
+# ---------------------------------------------------------------------------- without a collection
+
+
+@dataclass
+class Account:
+    """The account that is signed in, for the first-run page and for the preferences."""
+
+    login: str = ""
+    origin: str = ""  # where the sign-in comes from
+    organisations: list = field(default_factory=list)
+    missing: str = ""  # rights that the sign-in does not have, and how to get them
+    problem: str = ""
+
+
+def look_at_account(settings):
+    """Who is signed in, and the repositories of this account, which are written in the history."""
+    sign_in = signin.find()
+    if not sign_in:
+        return Account(problem="You are not signed in to GitHub.")
+    store = open_history()
+    try:
+        client = Client(sign_in.token)
+        collection = Collection(store, client, settings)
+        organisations = collection.find_repositories()
+        problem = "\n".join(reason for _, _, reason in collection.result.failures)
+        return Account(collection.login, sign_in.origin, organisations, _missing(client.scopes), problem)
+    except Problem as reason:
+        return Account(origin=sign_in.origin, problem=str(reason))
+    finally:
+        store.close()
+
+
+def _missing(scopes):
+    """Fine-grained tokens do not tell their rights: then nothing is said here."""
+    if scopes is None:
+        return ""
+    if "repo" not in scopes:
+        only = "Private repositories" if "public_repo" in scopes else "The traffic of the repositories"
+        return f"{only} cannot be read with this sign-in. To allow it: gh auth refresh --scopes repo"
+    if not scopes & {"read:org", "write:org", "admin:org"}:
+        return "Your organisations cannot be listed with this sign-in. To allow it: gh auth refresh --scopes read:org"
+    return ""
+
+
+def add_by_name(name):
+    """Follows a repository of anyone, given as owner/name or by its address. Returns its exact name."""
+    name = clones.repository_name(name.strip()) or name.strip().strip("/")
+    if name.count("/") != 1:
+        raise Problem("Write it as owner/name, or paste the address of its page.")
+    sign_in = signin.find()
+    if not sign_in:
+        raise Problem(NO_SIGN_IN)
+    node = find_by_name(Client(sign_in.token), name)
+    store = open_history()
+    try:
+        with store.writing():
+            store.save_repository({**queries.repository_facts(node), "choice": 1})
+    finally:
+        store.close()
+    return node["nameWithOwner"]

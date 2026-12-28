@@ -22,6 +22,7 @@ DEFAULTS = {
     "theme": "system",
     "columns": ["views", "stars", "downloads"],
     "period": "30",
+    "remind_daily": True,  # that nothing is collected while the window is closed
     "editor": "",  # the first one found
     "terminal": "",
     "editor_command": "",

@@ -140,19 +140,19 @@ def clone_in_editor(name, editor):
 
 
 def terminal_command(folder, program, settings):
-    """The words that open a terminal in a folder, maybe with a program in it."""
+    """The words that open a terminal in a folder, maybe with a program (a list of words) in it."""
     if settings["terminal"] == OWN:
-        return [*_own_command(settings["terminal_command"], folder), *([program] if program else [])]
+        return [*_own_command(settings["terminal_command"], folder), *program]
     installed = terminals()
     if not installed:
         raise Missing("No terminal was found. Choose one in Preferences › Tools.")
     name = settings["terminal"] if settings["terminal"] in installed else installed[0]
     options, before = TERMINALS[name]
     words = [find_program(name), *(option.replace(FOLDER, folder) for option in options)]
-    return [*words, *before, program] if program else words
+    return [*words, *before, *program] if program else words
 
 
-def open_terminal(folder, settings, program=None):
+def open_terminal(folder, settings, *program):
     _start(terminal_command(folder, program, settings), folder)
 
 

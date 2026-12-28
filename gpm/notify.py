@@ -36,6 +36,11 @@ def visible(items, followed, kinds=None):
     return sorted(chosen.values(), key=lambda item: item["at"], reverse=True)
 
 
+def news(items):
+    """Those that changed since they were last shown."""
+    return [item for item in items if (item["notified"] or "") < item["at"]]
+
+
 def text_of(items):
     """Title and body of the notification."""
     title = "1 item needs your attention" if len(items) == 1 else f"{len(items)} items need your attention"

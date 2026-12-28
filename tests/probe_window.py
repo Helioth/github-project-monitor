@@ -1,0 +1,509 @@
+"""The real window, with an invented GitHub. Needs a display and dbus-run-session: see run_tests.sh.
+
+PICTURES=folder keeps a picture of what each test shows.
+"""
+
+import itertools
+import os
+import sys
+import time
+import unittest
+from datetime import timedelta
+from pathlib import Path
+from unittest import mock
+
+import invented
+from fake_github import FakeGitHub, release
+from helpers import ROOT, TestCase
+
+from gpm import (
+    about,
+    actions,
+    clones,
+    config,
+    exchange,
+    figures,
+    first_run,
+    github,
+    notify,
+    panel,
+    running,
+    schedule,
+    update,
+)
+from gpm import window as module
+from gpm.appearance import KEY, PORTAL, READER, is_dark
+from gpm.gtk import Gdk, Gio, GLib, Gtk
+from gpm.listing import EVERYTHING
+from gpm.preferences import Preferences
+from gpm.store import open_history, stamp, utc_now
+
+BUS = os.environ["DBUS_SESSION_BUS_ADDRESS"]
+APPLICATION = module.Application()
+APPLICATION.register(None)
+PICTURES = os.environ.get("PICTURES")
+PORTAL_INTERFACE = f"""<node><interface name="{READER}">
+<method name="Read"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+<signal name="SettingChanged"><arg type="s"/><arg type="s"/><arg type="v"/></signal></interface></node>"""
+
+
+class Desktop:
+    """A desktop that asks for a dark appearance, then for what the tests decide."""
+
+    DARK, LIGHT = 1, 2
+
+    def __init__(self):
+        self.scheme = self.DARK
+        self.connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        interface = Gio.DBusNodeInfo.new_for_xml(PORTAL_INTERFACE).interfaces[0]
+        self.connection.register_object(PORTAL[1], interface, self._answer, None, None)
+        Gio.bus_own_name_on_connection(self.connection, PORTAL[0], 0, None, None)
+
+    def _answer(self, _connection, _sender, _path, _interface, _method, _parameters, invocation):
+        invocation.return_value(GLib.Variant("(v)", (GLib.Variant("v", GLib.Variant("u", self.scheme)),)))
+
+    def ask_for(self, scheme):
+        self.scheme = scheme
+        change = GLib.Variant("(ssv)", (*KEY, GLib.Variant("u", scheme)))
+        self.connection.emit_signal(None, PORTAL[1], READER, "SettingChanged", change)
+        wait(lambda: APPLICATION.appearance.desktop == scheme)
+
+
+def wait(condition, limit=20):
+    end = time.monotonic() + limit
+    while not condition():
+        assert time.monotonic() < end, "nothing happens any more"
+        Gtk.main_iteration_do(False) or time.sleep(0.002)
+
+
+def settle(seconds=0.15):
+    end = time.monotonic() + seconds
+    wait(lambda: time.monotonic() > end)
+
+
+def every(widget, kind):
+    """All the widgets of a kind inside another one."""
+    found = [widget] if isinstance(widget, kind) else []
+    children = widget.get_children() if isinstance(widget, Gtk.Container) else []
+    return found + [one for child in children for one in every(child, kind)]
+
+
+def find_button(widget, text):
+    return next(
+        b for b in every(widget, Gtk.Button) if b.get_visible() and text in (b.get_label(), b.get_tooltip_text())
+    )
+
+
+def dialogs():
+    return [w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.Dialog) and w.get_visible()]
+
+
+DESKTOP = Desktop()
+
+
+def setUpModule():
+    """The desktop is dark when the program starts: this is read, then followed."""
+    APPLICATION.show_theme("system")
+    wait(lambda: APPLICATION.appearance.desktop == DESKTOP.DARK)
+    DESKTOP.ask_for(DESKTOP.LIGHT)
+
+
+class Windows(TestCase):
+    def setUp(self):
+        super().setUp()
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = BUS  # a private one: see the end of this file
+        self.replace(config, "PROGRAM", ROOT)
+        self.fake = FakeGitHub(now=stamp(utc_now()))
+        self.addCleanup(self.fake.close)
+        os.environ["GPM_GITHUB_API"] = self.fake.address
+        self.replace(github, "API", self.fake.address)
+        self.replace(sys, "excepthook", lambda *error: (errors.append(error), sys.__excepthook__(*error)))
+        errors = []  # those of the callbacks, which GTK does not pass on
+        self.addCleanup(lambda: self.assertEqual(errors, []))
+        self.opened = []
+        for owner in (module, actions, panel):
+            self.replace(owner, "open_page", lambda _widget, address: self.opened.append(address))
+        self.settings = config.load()
+        self.settings.update(ready=True, remind_daily=False)
+
+    def history(self, *arguments, **options):
+        store = open_history()
+        invented.fill(store, *arguments, **options)
+        store.close()
+
+    def open(self, width=1100, height=720):
+        config.save(self.settings)
+        APPLICATION.restart, APPLICATION.window = False, None
+        APPLICATION.activate()
+        window = APPLICATION.window
+        self.addCleanup(lambda: window.destroy() if window.get_window() else None)
+        window.resize(width, height)
+        wait(window.get_mapped)
+        settle()
+        return window
+
+    def picture(self, widget, name):
+        settle()
+        if PICTURES:
+            surface = widget.get_window()
+            pixels = Gdk.pixbuf_get_from_window(surface, 0, 0, surface.get_width(), surface.get_height())
+            pixels.savev(str(Path(PICTURES, f"{name}.png")), "png", [], [])
+
+    def said(self):
+        """The last message, which is closed."""
+        wait(lambda: any(isinstance(dialog, Gtk.MessageDialog) for dialog in dialogs()))
+        dialog = next(dialog for dialog in dialogs() if isinstance(dialog, Gtk.MessageDialog))
+        text = f"{dialog.props.text}\n{dialog.props.secondary_text}"
+        dialog.response(Gtk.ResponseType.CLOSE)
+        settle(0.02)
+        return text
+
+
+class FirstStart(Windows):
+    def test_from_nothing_to_the_figures(self):
+        self.settings["ready"] = False
+        yesterday = {self.fake.day(1): (30, 9), self.fake.day(2): (12, 5)}
+        self.fake.add(
+            "octo/tool", views=yesterday, stars={self.fake.day(40): 7}, releases=[release("v1", "2026-01-05", 3)]
+        )
+        self.fake.add("octo/secret", private=True)
+        self.fake.add("octo/copy", fork=True)
+        self.fake.add("octo/second")
+        window = self.open()
+        page = window.stack.get_visible_child()
+        self.assertIsInstance(page, first_run.FirstRun)
+        wait(lambda: "not signed in" in page.sign_in.state.get_text())
+        self.assertTrue(page.sign_in.ways.get_visible())
+        self.assertFalse(page.start.get_sensitive() or window.toolbar.get_visible())
+        self.picture(window, "first-1-not-signed-in")
+
+        os.environ["FAKE_GH"] = "invented"
+        page.sign_in.again.clicked()
+        wait(lambda: "Signed in as octo" in page.sign_in.state.get_text())
+        ticked = {row[2]: row[1] for row in page.choice.model}
+        self.assertEqual(ticked, {"octo/tool": True, "octo/secret": False, "octo/copy": False, "octo/second": True})
+        page.choice._toggled(next(row for row in page.choice.model if row[2] == "octo/second"))
+        self.assertTrue(page.start.get_sensitive())
+        self.picture(window, "first-2-signed-in")
+
+        wait(lambda: "systemd" in page.daily_note.get_text())
+        page.start.clicked()
+        self.assertEqual(schedule.state().time, schedule.DEFAULT_TIME)
+        wait(lambda: window.repositories and window.repositories[0].series["views"] and not window.following)
+        self.assertEqual([r.name for r in window.repositories], ["octo/tool"])
+        self.assertIn("42", window.panel.tiles["views"].value.get_text())
+        self.assertIn("7", window.panel.tiles["stars"].value.get_text())
+        self.picture(window, "first-3-figures")
+        self.assertTrue(config.load()["ready"])
+
+    def test_token_without_keyring(self):
+        self.settings["ready"] = False
+        window = self.open()
+        sign_in = window.page.sign_in
+        wait(sign_in.again.get_sensitive)
+        sign_in.token.set_text("ghp_invented")
+        find_button(sign_in, "Sign in").clicked()
+        self.assertIn("gh auth login", self.said())
+        self.assertEqual(sign_in.token.get_text(), "")
+        self.assertNotIn("ghp_invented", config.settings_file().read_text())
+
+
+class Main(Windows):
+    def test_periods_metrics_search_and_columns(self):
+        self.history(5, 730)
+        window = self.open()
+        self.assertEqual(window.list.current(), EVERYTHING)
+        chart = window.panel.chart
+        for period, key in itertools.product(figures.PERIODS, figures.METRICS):
+            window.periods[period].set_active(True)
+            window.panel.metrics.set_active_id(key)
+            for unit in figures.units_of(key):
+                window.panel.units.set_active_id(unit)
+                settle(0)
+                self.assertFalse(chart.drawing.empty)
+        self.assertEqual(config.load()["period"], "all")
+        self.picture(window, "main-all-by-year")
+        window.search.set_text("TIDE")
+        settle(0.3)
+        self.assertEqual([row[0].title for row in window.list.sorted], ["tide-clock"])
+        window.search.set_text("")
+        settle(0.3)
+        for column in window.list.view.get_columns():
+            column.clicked()
+            self.assertEqual(window.list.sorted[0][0].number, EVERYTHING)
+            column.clicked()
+            self.assertEqual(window.list.sorted[0][0].number, EVERYTHING)
+        self.settings_of(window, columns=["clones"])
+        self.assertEqual(len(window.list.view.get_columns()), 2)
+
+    def settings_of(self, window, **values):
+        for key, value in values.items():
+            window.settings[key] = value
+            window.settings_changed(key)
+
+    def test_keyboard_reads_the_chart(self):
+        self.history(1, 60)
+        window = self.open()
+        chart = window.panel.chart
+        chart.grab_focus()
+        event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+        event.window, event.keyval = window.get_window(), Gdk.KEY_Left
+        chart.event(event)
+        self.assertIsNotNone(chart.pointed)
+        columns = sum(column.get_width() for column in window.list.view.get_columns())
+        self.assertLessEqual(columns, window.list.view.get_allocated_width())
+        self.picture(window, "main-pointed")
+
+    def test_small_window_and_long_names(self):
+        self.history(40, 60, long_names=True)
+        window = self.open(900, 600)
+        self.assertLessEqual(window.get_preferred_width()[0], 900)
+        window.list.select(2)
+        settle()
+        self.assertEqual(window.get_size(), (900, 600))
+        self.picture(window, "main-long-names")
+
+    def test_attention(self):
+        self.history(9, 30)
+        window = self.open()
+        items = list(window.attention.items)
+        self.assertIn("(4)", window.get_title())
+        self.assertEqual(notify.news(window.store.attention()), [])  # no notification for what was seen here
+        window._open_item(items[0])
+        self.assertEqual(self.opened, [items[0]["url"]])
+        window.attention.grid.get_child_at(4, 0).clicked()  # Done
+        rest = [item["url"] for item in items[1:]]
+        self.assertEqual([item["url"] for item in window.attention.items], rest)
+        window.reload()
+        self.assertEqual([item["url"] for item in window.attention.items], rest)
+        for item in items[1:]:
+            window._set_done(item)
+        self.assertIn("Nothing needs your attention", window.attention.title.get_text())
+
+    def test_collection_keeps_the_selection_and_the_order(self):
+        os.environ["GH_TOKEN"] = "invented"
+        for name in ("octo/b", "octo/a", "octo/c"):
+            self.fake.add(name, views={self.fake.day(1): (30, 9)})
+        window = self.open()  # nothing is known: it collects without being asked
+        wait(lambda: len(window.repositories) == 3 and not window.following)
+        chosen = window.repositories[2].id
+        window.list.sorted.set_sort_column_id(0, Gtk.SortType.DESCENDING)
+        window.list.select(chosen)
+        self.fake.repositories["octo/a"]["views"][self.fake.day(1)] = (50, 9)
+        self.fake.delay = 0.05
+        window.refresh.clicked()
+        self.assertTrue(window.following)
+        self.assertFalse(window.refresh.get_sensitive())
+        wait(lambda: " of 3)" in window.updated.get_text())
+        self.picture(window, "main-collecting")
+        wait(lambda: not window.following)
+        self.assertEqual((window.list.current(), window.selected), (chosen, chosen))
+        self.assertEqual([row[0].title for row in window.list.sorted], ["All repositories", "c", "b", "a"])
+        self.assertEqual(sum(sum(r.series["views"].values()) for r in window.repositories), 110)
+
+    def test_collection_of_the_timer_is_followed(self):
+        self.history(2, 30)
+        window = self.open()
+        with running.collection():
+            running.report(0, 2, "octo/tool")
+            wait(lambda: window.following)
+            wait(lambda: "(1 of 2)" in window.updated.get_text())
+        wait(lambda: not window.following)
+
+    def test_problems_are_said(self):
+        os.environ["GH_TOKEN"] = "invented"
+        self.fake.add("octo/tool", views={self.fake.day(1): (30, 9)})
+        self.fake.failures["traffic/clones"] = 404, "Not Found"
+        window = self.open()
+        wait(lambda: window.repositories and not window.following)
+        self.assertEqual(window.failures.get_label(), "1 incomplete")
+        window.failures.clicked()
+        self.assertIn("octo/tool, clones", self.said())
+        self.fake.failures = {"viewer": (401, "Bad credentials")}
+        window.collect()
+        wait(lambda: not window.following)
+        self.assertTrue(window.messages.get_visible())
+        self.assertIn("sign", window.message.get_text())
+        self.picture(window, "main-problem")
+
+    def test_eleven_days_without_collection(self):
+        self.history(2, 30)
+        store = open_history()
+        old = stamp(utc_now() - timedelta(days=11))
+        store.connection.execute("UPDATE runs SET started = ?, finished = ?", (old, old))
+        store.connection.commit()
+        store.close()
+        with mock.patch.object(module.Window, "_collect_if_stale"):
+            window = self.open()
+        self.assertIn("In 3 days, figures will be lost", window.message.get_text())
+
+    def test_no_daily_collection(self):
+        self.history(2, 30)
+        self.settings["remind_daily"] = True
+        window = self.open()
+        wait(window.messages.get_visible)
+        find_button(window.messages, "Collect every day").clicked()
+        self.assertEqual(schedule.state().time, schedule.DEFAULT_TIME)
+        self.assertFalse(window.messages.get_visible())
+
+    def test_right_click_and_hide(self):
+        self.history(3, 30)
+        window = self.open()
+        repository = window.repositories[1]
+        menu = window.list.menu_of(repository)
+        entries = menu.get_children()
+        entries[1].activate()
+        self.assertEqual(self.opened, [f"https://github.com/{repository.name}/issues"])
+        entries[-1].activate()
+        self.assertEqual(len(window.repositories), 2)
+
+    def test_local_clone(self):
+        self.history(1, 30)
+        folder = str(self.folder / "code" / "paper-lantern")
+        self.replace(clones, "find", lambda _folders: {"octo/paper-lantern": [folder]})
+        self.replace(clones, "state", lambda *_: clones.State("clean, 2 commits behind GitHub", can_pull=True))
+        pulled = []
+        self.replace(clones, "pull", pulled.append)
+        window = self.open()
+        wait(window.panel.pull.get_visible)
+        self.assertIn("2 commits behind", window.panel.clone_text.get_text())
+        self.picture(window, "main-clone")
+        window.panel.pull.clicked()
+        wait(lambda: pulled == [folder])
+
+    def test_history_from_a_later_version(self):
+        self.history(1, 3)
+        store = open_history()
+        store.connection.execute("PRAGMA user_version = 99")
+        store.close()
+        window = self.open()
+        self.assertIn("cannot be opened", window.get_children()[0].get_text())
+
+    def test_nothing_followed(self):
+        store = open_history()
+        store.save_run(stamp(utc_now()), stamp(utc_now()), "octo", 0, 0, None, [])
+        store.close()
+        window = self.open()
+        self.assertEqual(window.stack.get_visible_child_name(), "nothing")
+        self.picture(window, "main-nothing")
+
+
+class Themes(Windows):
+    def test_follows_the_desktop_while_running(self):
+        self.history(3, 60)
+        window = self.open()
+        DESKTOP.ask_for(DESKTOP.DARK)
+        self.assertTrue(is_dark(window))
+        self.picture(window, "theme-dark")
+        DESKTOP.ask_for(DESKTOP.LIGHT)
+        self.assertFalse(is_dark(window))
+        self.picture(window, "theme-light")
+        for theme, dark in (("dark", True), ("light", False), ("system", False)):
+            window.settings["theme"] = theme
+            window.settings_changed("theme")
+            settle(0.05)
+            self.assertIs(is_dark(window), dark, theme)
+
+
+class PreferencesTabs(Windows):
+    def open_preferences(self, **options):
+        os.environ["GH_TOKEN"] = "invented"
+        window = self.open(**options)
+        window.show_preferences()
+        self.addCleanup(lambda: window.preferences and window.preferences.destroy())
+        return window, window.preferences
+
+    def test_every_tab(self):
+        self.history(5, 730)
+        for number in range(5):
+            self.fake.add(f"octo/other-{number}")
+        self.fake.organisations = {"octo-guild": None}
+        window, preferences = self.open_preferences()
+        self.assertIsInstance(preferences, Preferences)
+        wait(lambda: preferences.accounts.get_children() and preferences.daily.get_sensitive())
+        for number in range(preferences.book.get_n_pages()):
+            preferences.book.set_current_page(number)
+            title = preferences.book.get_tab_label_text(preferences.book.get_nth_page(number))
+            self.picture(preferences, f"preferences-{number}-{title.lower().replace(' ', '-')}")
+
+        preferences.book.set_current_page(0)
+        guild = next(c for c in every(preferences, Gtk.CheckButton) if "octo-guild" in (c.get_label() or ""))
+        guild.set_active(True)
+        self.assertEqual(config.load()["accounts"]["octo-guild"], True)
+        find_button(preferences, "Archived repositories too").set_active(True)
+        self.assertTrue(config.load()["archived"])
+        wait(lambda: not window.following)
+
+        preferences.daily.set_active(True)
+        wait(lambda: schedule.state().time == schedule.DEFAULT_TIME)
+        wait(preferences.time.get_sensitive)
+        preferences.time.set_active_id("21:00")
+        wait(lambda: schedule.state().time == "21:00")
+        wait(lambda: "21:00" in preferences.mechanism.get_text())
+
+        preferences.columns["downloads"].set_active(False)
+        preferences.columns["forks"].set_active(True)
+        self.assertEqual(config.load()["columns"], ["views", "stars", "forks"])
+        self.assertEqual(window.list.columns, ["views", "stars", "forks"])
+
+    def test_repository_of_someone_else(self):
+        self.history(1, 30)
+        self.fake.add("guild/great-tool", permission="READ", stars={self.fake.day(3): 5})
+        window, preferences = self.open_preferences()
+        preferences.other.set_text("https://github.com/guild/great-tool")
+        preferences.add_other.clicked()
+        wait(lambda: any(r.name == "guild/great-tool" and r.series["stars"] for r in window.repositories))
+        wait(lambda: not window.following)
+        preferences.other.set_text("guild/absent")
+        preferences.add_other.clicked()
+        self.assertIn("could not be added", self.said())
+
+    def test_export_then_import(self):
+        self.history(2, 40)
+        window, preferences = self.open_preferences()
+        file = str(self.folder / "history.zip")
+        exchange.export(window.store, file)
+        preferences.import_file(file)
+        self.assertIn("Nothing to import", self.said())
+        with window.store.writing():
+            window.store.connection.execute("DELETE FROM traffic WHERE day > (SELECT min(day) FROM traffic)")
+        self.replace(preferences, "_agree", lambda *_: True)
+        preferences.import_file(file)
+        self.assertIn("was imported", self.said())
+        self.assertGreater(len(window.repositories[0].series["views"]), 35)
+        name = window.repositories[0].name
+        preferences.forgotten.set_active_id(str(window.repositories[0].id))
+        preferences.forget.clicked()
+        self.assertNotIn(name, [r.name for r in window.repositories])
+
+    def test_own_commands(self):
+        self.history(1, 30)
+        window, preferences = self.open_preferences()
+        combo = next(c for c in every(preferences, Gtk.ComboBoxText) if c.get_accessible().get_name() == "Editor")
+        combo.set_active_id("own")
+        entry = next(e for e in every(preferences, Gtk.Entry) if e.get_placeholder_text() == "emacs {folder}")
+        self.assertTrue(entry.get_visible())
+        entry.set_text("my-editor -n")
+        self.assertEqual((config.load()["editor"], config.load()["editor_command"]), ("own", "my-editor -n"))
+
+
+class About(Windows):
+    def test_states(self):
+        self.history(1, 30)
+        new = update.Outcome("Version 9.0.0 is available", "You have 3.0.0.", "- Something new.", "install")
+        self.replace(update, "check", lambda: new)
+        self.replace(update, "install", lambda: update.Outcome("Update installed", "Restart to use it.", "", "restart"))
+        window = self.open()
+        window.show_about()
+        dialog = dialogs()[-1]
+        self.assertIsInstance(dialog, about.AboutDialog)
+        wait(dialog.actions["install"].get_visible)
+        self.picture(dialog, "about-available")
+        dialog.actions["install"].clicked()
+        wait(dialog.actions["restart"].get_visible)
+        dialog.actions["restart"].clicked()
+        self.assertTrue(APPLICATION.restart)
+
+
+if __name__ == "__main__":
+    unittest.main()
