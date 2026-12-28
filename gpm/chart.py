@@ -1,5 +1,6 @@
 """The chart. It draws a “Drawing” of figures.py with the colours of the theme."""
 
+import itertools
 import math
 
 from . import scale, words
@@ -21,6 +22,7 @@ class Chart(Gtk.DrawingArea):
         self.set_size_request(WIDTH, HEIGHT)
         self.drawing, self.slots = None, []
         self.left, self.top, self.bottom = LEFT, TOP, BOTTOM
+        self.below = 5  # from the lowest line of the axis to the dates
         self.covered = None  # the place of what is said under the pointer: left, top, right and bottom
         self.pointed = None  # number of the bar or of the day that is looked at
         self.add_events(
@@ -69,7 +71,10 @@ class Chart(Gtk.DrawingArea):
             self.get_allocated_height(),
             self._text("0").get_pixel_size()[1],
         )
-        self.top, self.bottom = max(TOP, line // 2 + 1), max(BOTTOM, line + 7)
+        number, date = (self._text(text).get_pixel_extents()[0] for text in ("0,000", "30 Feb Jul"))
+        low = number.y + number.height - line / 2  # half of the lowest number is below its line, where a date may be
+        self.below = max(5, math.ceil(low) - date.y + 1)
+        self.top, self.bottom = max(TOP, line // 2 + 1), max(BOTTOM, self.below + line + 2)
         for most in range(5, 1, -1):  # fewer numbers if they would touch each other
             self.ticks = self._axis(most)
             if (len(self.ticks) - 1) * line <= height - self.top - self.bottom:
@@ -90,8 +95,9 @@ class Chart(Gtk.DrawingArea):
         found = []
         for day, text in scale.dates(self.drawing.first, self.drawing.last, room):
             layout = self._text(text)
-            width = layout.get_pixel_size()[0]
-            found.append((max(0, min(self._x(day) - width / 2, self.get_allocated_width() - width)), layout))
+            ink, box = layout.get_pixel_extents()
+            width = max(box.width, ink.x + ink.width)
+            found.append((max(0, min(self._x(day) - box.width / 2, self.get_allocated_width() - width)), layout))
         return found
 
     def _x(self, day, side=0):
@@ -192,7 +198,7 @@ class Chart(Gtk.DrawingArea):
             box = layout.get_pixel_extents()[1]
             self._write(cairo, layout, self.left - 6 - box.width, y - box.height / 2)
         for x, layout in self.dates:
-            self._write(cairo, layout, x, self._y(self.ticks[0]) + 5)
+            self._write(cairo, layout, x, self._y(self.ticks[0]) + self.below)
 
     def _draw_gaps(self, cairo):
         """Hatched: nothing is known there, which is not the same as nothing happened."""
@@ -314,9 +320,9 @@ class Chart(Gtk.DrawingArea):
 
     def _note_layouts(self):
         """The same in lines that leave the axes free if possible: wrapped, and with fewer releases if they are many."""
-        widest = int(self.get_allocated_width() - self.left - 18)
-        highest = self.get_allocated_height() - self.bottom - 14
-        for most in range(4, -1, -1):
+        width, height = self.get_allocated_width() - 18, self.get_allocated_height() - 14
+        rooms = ((width - int(self.left), height - self.bottom), (width, height - self.bottom), (width, height))
+        for (widest, highest), most in itertools.product(rooms, range(4, -1, -1)):
             head, *rest = self.note(most)
             layouts = [self._text(head, bold=True, size=1), *(self._text(line) for line in rest)]
             for line, layout in zip(rest, layouts[1:]):

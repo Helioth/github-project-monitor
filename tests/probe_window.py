@@ -266,7 +266,9 @@ class Figures(Windows):
                 self.assertLessEqual(needed, tile.value.get_allocated_width(), tile.value.get_text())
                 self.assertFalse(any(part.get_layout().is_ellipsized() for part in (tile.title, tile.value)))
             rows = {tile.translate_coordinates(window.panel, 0, 0)[1] for tile in tiles}
-            self.assertEqual(len(rows) == 1, size == 1, "they go below one another only if they have to")
+            line, widest = tiles[0].get_ancestor(Gtk.FlowBox), max(tile.get_preferred_width()[1] for tile in tiles)
+            room = line.get_allocated_width() >= len(tiles) * (widest + line.get_column_spacing()) - 4
+            self.assertEqual(len(rows) == 1, room, "they go below one another only if they have to")
             self.picture(window, f"main-letters-{size}-{times}")
             window.destroy()
 
@@ -318,7 +320,9 @@ class Letters(Windows):
 
         self.replace(module_chart, "PangoCairo", mock.Mock(show_layout=record))
         desktop = Gtk.Settings.get_default()
-        self.addCleanup(desktop.set_property, "gtk-xft-dpi", desktop.props.gtk_xft_dpi)
+        for name in ("gtk-xft-dpi", "gtk-font-name"):
+            self.addCleanup(desktop.set_property, name, desktop.get_property(name))
+        fonts = (desktop.props.gtk_font_name, "DejaVu Sans 11")  # the second one is smaller in its line
 
         def look(chart, what):
             width, height = chart.get_allocated_width(), chart.get_allocated_height()
@@ -332,8 +336,8 @@ class Letters(Windows):
                 apart = one[3] <= other[1] or other[3] <= one[1] or one[4] <= other[2] or other[4] <= one[2]
                 self.assertTrue(apart, (one, other, what))
 
-        for size in (1, 1.25, 1.5, 2):
-            desktop.props.gtk_xft_dpi = int(96 * 1024 * size)
+        for size, font in ((1, 0), (1.25, 1), (1.5, 0), (2, 0), (2, 1)):
+            desktop.props.gtk_xft_dpi, desktop.props.gtk_font_name = int(96 * 1024 * size), fonts[font]
             window = self.open(900, 600)
             chart, today = window.panel.chart, window.panel.today
             for times in (1, 7000):
@@ -345,16 +349,16 @@ class Letters(Windows):
                     chart.show_drawing(drawing, "")
                     for pointed in (None, len(chart.slots) // 2, len(chart.slots) - 1):
                         chart.pointed = pointed
-                        look(chart, (times, size, period, metric, pointed))
+                        look(chart, (times, size, font, period, metric, pointed))
             names = [f"Version {number}, {'quite ' * number * 5}" for number in range(9)]
             drawing.marks[:] = [(chart.slots[-1][0], name) for name in names]
             chart.show_drawing(drawing, "")
             chart.pointed = len(chart.slots) - 1
-            look(chart, (size, "releases"))
+            look(chart, (size, font, "releases"))
             chart.pointed = None
             chart.show_drawing(dataclasses.replace(drawing, empty="It is not allowed, and this is why. " * 12), "")
             settle()  # it may need more room
-            look(chart, (size, "sentence"))
+            look(chart, (size, font, "sentence"))
             window.destroy()
 
 
