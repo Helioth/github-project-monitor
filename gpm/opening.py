@@ -43,7 +43,7 @@ def _alone(path):
 
 
 def _open(path, thorough):
-    store = Store(path)
+    store = Store(path, create=False)
     try:
         if thorough:
             for row in store.repositories():
@@ -65,17 +65,18 @@ def _replace(path, error):
             return  # SQLite finds nothing wrong, and copies do not help: this program may be what is wrong
         kept = path.with_name(f"{path.stem}-damaged-{utc_now():%Y%m%d-%H%M%S}{path.suffix}")
         ready, notes = folder / "new.sqlite3", []
+        lost = "damaged" if error else "missing" if copies(path) else ""  # or there was none yet
         if copy:
             day, ready = copy
             notes.append(
-                f"The history was {'damaged' if error else 'missing'}: the copy of {words.day(day)} took its place."
+                f"The history was {lost}: the copy of {words.day(day)} took its place."
                 " The next collection reads again what is missing since then (of the traffic, the last 14 days)."
             )
-        elif error:
-            notes.append("The history was damaged, and there is no good copy of it.")
+        elif lost:
+            notes.append(f"The history was {lost}, and there is no good copy of it.")
         if not copy and config.HISTORY_OF_2_0.exists():
             notes.append(legacy.take_over(config.HISTORY_OF_2_0, ready, folder))
-        elif not copy and error:
+        elif not copy and lost:
             notes.append("A new one was started.")
         if error:
             shutil.copyfile(path, kept)

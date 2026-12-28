@@ -1,5 +1,6 @@
 """The daily copies of the history, and what happens to a history that is damaged, whoever finds it and when."""
 
+import contextlib
 import os
 import shutil
 import sqlite3
@@ -189,6 +190,50 @@ class Replacing(Copies):
             self.assertIn("The history was missing: the copy of 15 Jun 2026 took its place", again.take_notes()[0])
             again.close()
         self.assertEqual(self.kept(), [])
+
+    def without_any_table(self, path):
+        path.unlink(missing_ok=True)
+        with contextlib.closing(sqlite3.connect(path)) as nothing:
+            nothing.execute("VACUUM")
+
+    def test_a_file_without_a_history_is_not_one(self):  # I1
+        """SQLite opens it, as an empty database: neither a copy nor the history itself."""
+        history = self.fill("tool", views=5)
+        make_copy(history, TODAY - timedelta(days=3))
+        self.fill("tool", views=9, history=history)
+        make_copy(history, TODAY)
+        history.close()
+        last = copies(self.path)[0][1]
+        damaged = lambda path: path.write_bytes(b"damaged" * 1000)  # noqa: E731
+        for name, spoil in {
+            "empty": lambda path: path.write_bytes(b""),
+            "one byte": lambda path: path.write_bytes(b"\n"),
+            "no table": self.without_any_table,
+        }.items():
+            for file, is_history in ((self.path, True), (last, False)):
+                good = file.read_bytes() if file == last else None
+                with self.subTest(name, history=is_history):
+                    (spoil if is_history else damaged)(self.path)
+                    if not is_history:
+                        spoil(last)
+                    again = self.open()
+                    self.assertEqual(self.views(again), {"tool": 9 if is_history else 5})
+                    [note] = again.take_notes()
+                    self.assertIn(f"the copy of {15 if is_history else 12} Jun 2026 took its place", note)
+                    again.close()
+                if good:
+                    last.write_bytes(good)
+
+    def test_a_missing_history_without_any_good_copy(self):  # I1
+        """Without copies there was never a history: this is a first start, and there is nothing to say."""
+        self.assertEqual(self.open().take_notes(), [])
+        self.path.unlink()
+        config.make_folder(self.path.parent / opening.FOLDER)
+        (self.path.parent / opening.FOLDER / "history-2026-06-14.sqlite3").write_bytes(b"damaged" * 1000)
+        self.assertEqual(
+            self.open().take_notes(),
+            ["The history was missing, and there is no good copy of it. A new one was started."],
+        )
 
     def test_a_copy_of_a_later_version(self):
         history = self.fill("tool")

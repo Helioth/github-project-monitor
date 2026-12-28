@@ -180,10 +180,13 @@ def expected():
 
 
 class Store:
-    """The open file. Rows are read by the name of their columns."""
+    """The open file. Rows are read by the name of their columns.
 
-    def __init__(self, path):
-        self.path = path
+    Without ``create``, a file that holds nothing is not a history: SQLite would open it as an empty one.
+    """
+
+    def __init__(self, path, create=True):
+        self.path, self.create = path, create
         self.connection = sqlite3.connect(path, timeout=20, isolation_level=None)
         self.connection.row_factory = sqlite3.Row
         self.connection.text_factory = functools.partial(str, encoding="utf-8", errors="replace")
@@ -198,6 +201,8 @@ class Store:
         version = self.value("PRAGMA user_version")
         if version > VERSION:
             raise TooRecent
+        if version == 0 and not self.create:
+            raise Damaged("it holds no history")
         if self.rows("PRAGMA quick_check(1)")[0][0] != "ok":  # also a value that is not of its domain
             raise Damaged("it is damaged")
         self.connection.execute("PRAGMA journal_mode = WAL")  # who reads does not wait for who writes
