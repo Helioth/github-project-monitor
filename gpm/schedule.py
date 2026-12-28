@@ -80,7 +80,7 @@ def _run(*command, text=None):
         return subprocess.CompletedProcess(command, 1, "", str(error))
 
 
-def _manager():
+def manager():
     """The environment that systemd gives to the programs of the user, or None if there is no systemd."""
     if not shutil.which("systemctl"):
         return None
@@ -125,7 +125,7 @@ def _cron_is_running():
 
 
 def state():
-    base = _manager()
+    base = manager()
     if base is not None:
         if _run("systemctl", "--user", "is-enabled", f"{UNIT}.timer").returncode:
             return State(SYSTEMD, "", base=base)

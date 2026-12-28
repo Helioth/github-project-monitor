@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from fake_github import FakeGitHub
@@ -254,16 +255,34 @@ class Folders(Around):
                 change()
 
     def test_the_window_of_a_notification(self):
-        """systemd starts it: it does not know the folders of the daily collection, even if they are the usual ones."""
+        """systemd starts it: it gets the folders that systemd does not know, and no other variable. Those would also
+        reach the programs that are opened from it: nvm looks elsewhere as soon as XDG_CONFIG_HOME is there."""  # P1
         started = []
-        self.replace(subprocess, "Popen", lambda words, **_: started.append(words))
+        popen = SimpleNamespace(Popen=lambda words, **_: started.append(words), DEVNULL=subprocess.DEVNULL)
+        self.replace(notify, "subprocess", popen)
         os.environ["INVOCATION_ID"] = "1"
-        usual = {"HOME": str(self.folder), "XDG_DATA_HOME": f"{self.folder}/.local/share"}
-        for places in (usual, self.moved):
-            places = places if places == usual else places()
+        self.usual_folders()
+
+        def given():
             notify.open_window()
-            self.assertEqual(started[-1][0], "systemd-run")
-            self.assertLessEqual({f"--setenv={name}={value}" for name, value in places.items()}, set(started[-1]))
+            words = started.pop()
+            self.assertEqual(words[:4], ["systemd-run", "--user", "--collect", "--quiet"])
+            self.assertEqual(words[-2:], [sys.executable, str(ROOT / "github_project_monitor.py")])
+            return dict(word.replace("--setenv=", "").split("=", 1) for word in words[4:-2])
+
+        self.assertEqual(given(), {})
+        data = f"{self.folder}/.local/share"
+        self.give("systemd", XDG_DATA_HOME=data, XDG_CACHE_HOME="")
+        self.assertEqual(given(), {})
+        self.give("systemd", XDG_DATA_HOME="/other")  # the daily collection has the usual one all the same
+        self.assertEqual(given(), {"XDG_DATA_HOME": data})
+        os.environ["XDG_DATA_HOME"] = "/other"
+        self.assertEqual(given(), {})
+        self.give("systemd")
+        self.assertEqual(given(), {"XDG_DATA_HOME": "/other"})
+        self.assertEqual(self.moved(), given())
+        os.environ["FAKE_SYSTEMD"] = "no"  # it does not answer
+        self.assertEqual(self.moved(), given())
 
     def usual_folders(self):
         """No variable at all, and a systemd that looks in the usual place."""

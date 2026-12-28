@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from . import ID, NAME, config, environment
+from . import ID, NAME, config, environment, schedule
 
 WAIT = 600  # seconds during which a click on the notification opens the window
 SHOWN = 4
@@ -102,8 +102,9 @@ def open_window():
     program = config.PROGRAM / "github_project_monitor.py"
     command = [sys.executable, str(program)]
     # Started by a timer, this process ends soon, and systemd would end the window with it. The window that systemd
-    # starts instead does not know the folders of the daily collection
+    # starts instead only gets the folders that it would not find: the programs opened from it get them too
     if "INVOCATION_ID" in os.environ:
-        kept = [f"--setenv={name}={environment.folder(name)}" for name in environment.FOLDERS]
+        missing = environment.different(schedule.manager() or {})
+        kept = [f"--setenv={name}={environment.folder(name)}" for name in missing]
         command = ["systemd-run", "--user", "--collect", "--quiet", *kept, *command]
     subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True)
