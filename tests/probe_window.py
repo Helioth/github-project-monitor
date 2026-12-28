@@ -660,6 +660,13 @@ class State(Windows):
         wait(lambda: not preferences.take.get_visible() and not window.messages.get_visible())
         preferences.destroy()
         self.assertEqual((schedule.state().time, schedule.state().elsewhere), ("07:30", ""))
+        os.environ["FAKE_MANAGER"] = "GH_CONFIG_DIR=/another/place"  # systemd has it, and this window does not
+        window.settings_changed("daily")
+        wait(window.messages.get_visible)
+        self.assertEqual(window.message.get_text(), "The daily collection uses other folders (GH_CONFIG_DIR).")
+        find_button(window.messages, "Repair it").clicked()
+        wait(lambda: not window.messages.get_visible())
+        self.assertEqual((schedule.state().time, schedule.state().elsewhere), ("07:30", ""))
 
     def test_settings_written_by_hand(self):
         self.history(2, 30)

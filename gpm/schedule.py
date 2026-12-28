@@ -3,7 +3,6 @@
 It does not have the environment of the window. The folders that were moved with a variable are thus written in it.
 """
 
-import itertools
 import os
 import re
 import shlex
@@ -32,9 +31,10 @@ class State:
     mechanism: str  # what this computer offers: SYSTEMD, CRON or NOTHING
     time: str  # HH:MM, or empty if there is no daily collection
     program: str = ""  # the file that it starts, which may be that of another copy of the program
-    # The variables that systemd or cron would give it anyway, and those that are written in it
+    # The variables that it has anyway, from systemd, from cron or from the user, and those that are in its command
     base: dict = field(default_factory=dict, compare=False, repr=False)
     written: dict = field(default_factory=dict, compare=False, repr=False)
+    unread: bool = False  # it also has those of a file of the user, which this program does not read
 
     @property
     def broken(self):
@@ -55,6 +55,7 @@ class State:
     def elsewhere(self):
         """That it does not use the folders of this program, which thus does not see its figures. Or nothing."""
         names = environment.different(self.given) if self.time and not self.foreign else []
+        names = [name for name in names if name != "XDG_CACHE_HOME"]  # what is there can be found again
         if not names:
             return ""
         text = f"The daily collection uses other folders ({words.names(names)})"
@@ -100,19 +101,16 @@ def _value(text):
 
 
 def _units():
-    """Where systemd looks for the units of the user: seldom where XDG_CONFIG_HOME says, which is not known so early."""
-    places = f" {_run('systemctl', '--user', 'show', '--property=UnitPath', '--value').stdout.strip()} "
-    folders = [
-        folder / "systemd" / "user"
-        for folder in (environment.folder("XDG_CONFIG_HOME"), environment.folder("HOME") / ".config")
-    ]
-    return next((folder for folder in folders if f" {folder} " in places), folders[0])
+    """Where systemd looks for the units of the user: seldom where XDG_CONFIG_HOME says, which is not known so early.
 
-
-def mechanism():
-    if _manager() is not None:
-        return SYSTEMD
-    return CRON if shutil.which("crontab") and _cron_is_running() else NOTHING
+    Never in another home than that of this program.
+    """
+    told = _run("systemctl", "--user", "show", "--property=UnitPath", "--value").stdout.strip()
+    usual = environment.folder("HOME") / ".config" / "systemd" / "user"
+    for folder in (environment.folder("XDG_CONFIG_HOME") / "systemd" / "user", usual):
+        if not told or any(environment.same(folder, place) for place in re.split(" (?=/)", told)):
+            return folder
+    raise Impossible(f"systemd does not look in {usual}: its variable HOME or XDG_CONFIG_HOME is another one.")
 
 
 def _cron_is_running():
@@ -127,52 +125,41 @@ def _cron_is_running():
 
 
 def state():
-    kind, base = mechanism(), {}
-    if kind == SYSTEMD:
-        base = _manager() or {}
+    base = _manager()
+    if base is not None:
         if _run("systemctl", "--user", "is-enabled", f"{UNIT}.timer").returncode:
-            return State(kind, "", base=base)
+            return State(SYSTEMD, "", base=base)
         # With what the user may have added to them
         timer, service = (_run("systemctl", "--user", "cat", f"{UNIT}.{part}").stdout for part in ("timer", "service"))
         found = re.search(r"^OnCalendar=.*?(\d\d:\d\d)", timer, re.M)
         command = re.search(r"^ExecStart=(.*)$", service, re.M)
         command = command[1].replace("%%", "%").replace("$$", "$") if command else ""
-        program = config.program_in(command, PROGRAM)
-        return State(kind, found[1] if found else DEFAULT_TIME, program, base, _written_in_unit(service))
-    if kind == CRON:
-        # Most distributions give these to cron too, but BusyBox does not, and does not read those of the crontab either
-        program = os.path.basename(os.path.realpath(shutil.which("crontab")))
-        others = _variables if program not in ("busybox", "bbsuid") else lambda _: {}
-        base = others(_read("/etc/environment").splitlines())
-        for line in _crontab():
-            found = re.match(rf"(\d+) (\d+) \* \* \* (.*) {MARK}$", line)
-            if found:
-                command = found[3].replace("\\%", "%")
-                time, program = f"{int(found[2]):02}:{int(found[1]):02}", config.program_in(command, PROGRAM)
-                return State(kind, time, program, base, _written_in_line(command))
-            base.update(others([line]))
-    return State(kind, "", base=base)
+        program, unread = config.program_in(command, PROGRAM), "\nEnvironmentFile=" in service
+        for line in re.findall(r"^Environment=(.*)$", service, re.M):
+            base.update(_pairs(line.replace("%%", "%")))
+        return State(SYSTEMD, found[1] if found else DEFAULT_TIME, program, base, _pairs(command), unread)
+    if not shutil.which("crontab") or not _cron_is_running():
+        return State(NOTHING, "")
+    # Most distributions give these to cron too, but BusyBox does not, and does not read those of the crontab either
+    program = os.path.basename(os.path.realpath(shutil.which("crontab")))
+    others = _variables if program not in ("busybox", "bbsuid") else lambda _: {}
+    base = others(_read("/etc/environment").splitlines())
+    for line in _crontab():
+        found = re.match(rf"(\d+) (\d+) \* \* \* (.*) {MARK}$", line)
+        if found:
+            command = found[3].replace("\\%", "%")
+            time, program = f"{int(found[2]):02}:{int(found[1]):02}", config.program_in(command, PROGRAM)
+            return State(CRON, time, program, base, _pairs(command))
+        base.update(others([line]))
+    return State(CRON, "", base=base)
 
 
-def _written_in_unit(service):
-    lines = re.findall(r"^Environment=(.*)$", service, re.M)
-    return _pairs(word.replace("%%", "%") for line in lines for word in _words(line))
-
-
-def _written_in_line(command):
-    return _pairs(_words(command)[1:]) if command.startswith("env ") else {}
-
-
-def _pairs(found):
-    """The variables at the start of a list of words."""
-    return dict(word.split("=", 1) for word in itertools.takewhile(lambda word: re.match(r"\w+=", word), found))
-
-
-def _words(text):
+def _pairs(text):
+    """The variables that are given in a command, or in a line of systemd."""
     try:
-        return shlex.split(text)
+        return dict(word.split("=", 1) for word in shlex.split(text) if re.match(r"\w+=", word))
     except ValueError:
-        return []
+        return {}
 
 
 def _read(path):
@@ -182,26 +169,28 @@ def _read(path):
         return ""
 
 
-def _command():
-    return [sys.executable, str(config.PROGRAM / PROGRAM), "--once"]
+def _command(given):
+    """What is started. Only these variables are ever written, wherever they come from: another one may be a secret."""
+    pairs = [f"{name}={given[name]}" for name in (*environment.FOLDERS, "PATH") if name in given]
+    words = [*(["/usr/bin/env", *pairs] if pairs else []), sys.executable, str(config.PROGRAM / PROGRAM), "--once"]
+    if any("\n" in word for word in words):
+        raise Impossible("A folder with a line break in its name cannot be used by the daily collection.")
+    return words
 
 
 def enable(time=DEFAULT_TIME, keep=False):
     """Collects every day at this local time, in the folders of this program.
 
-    With ``keep``, the daily collection that is already there keeps the folders that are written in it.
+    With ``keep``, the daily collection that is already there keeps those that are written in it.
     """
     if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", time):
         raise Impossible(f"“{time}” is not a time such as {DEFAULT_TIME}.")
     found = state()
-    kept = {**environment.moved(found.base), **(found.written if keep else {})}
-    pairs = [f"{name}={value}" for name, value in kept.items()]
-    if any("\n" in word for word in pairs + _command()):
-        raise Impossible("A folder with a line break in its name cannot be used by the daily collection.")
+    command = _command({**environment.moved({}), **found.written} if keep else environment.moved(found.base))
     if found.mechanism == SYSTEMD:
-        _enable_systemd(time, pairs)
+        _enable_systemd(time, command)
     elif found.mechanism == CRON:
-        _enable_cron(time, pairs)
+        _enable_cron(time, command)
     else:
         raise Impossible(
             "This computer has neither systemd nor cron: the figures are collected when the window is open."
@@ -240,16 +229,15 @@ def remove():
     return found
 
 
-def _enable_systemd(time, pairs):
+def _enable_systemd(time, command):
     def quoted(word):  # systemd reads some characters in its own way
         return '"' + word.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
 
     units = _units()
-    variables = "".join(f"Environment={quoted(pair)}\n" for pair in pairs)
-    command = " ".join(quoted(word).replace("$", "$$") for word in _command())
+    start = " ".join(quoted(word).replace("$", "$$") for word in command)
     config.write(
         units / f"{UNIT}.service",
-        f"[Unit]\nDescription=Collection of {NAME}\n\n[Service]\nType=oneshot\n{variables}ExecStart={command}\n",
+        f"[Unit]\nDescription=Collection of {NAME}\n\n[Service]\nType=oneshot\nExecStart={start}\n",
     )
     config.write(
         units / f"{UNIT}.timer",
@@ -272,17 +260,18 @@ def _crontab():
     raise Impossible(f"cron did not show your tasks: {done.stderr.strip()}")  # writing would lose them
 
 
-def _enable_cron(time, pairs):
+def _enable_cron(time, command):
     hour, minute = time.split(":")
-    line = [*(["env", *pairs] if pairs else []), *_command()]
     # cron reads \% as %, that of BusyBox leaves it to the shell, which does the same if it is not between quotes
-    command = " ".join("\\%".join(map(shlex.quote, word.split("%"))) for word in line)
-    _write_crontab([f"{int(minute)} {int(hour)} * * * {command} {MARK}"])
+    line = " ".join("\\%".join(map(shlex.quote, word.split("%"))) for word in command)
+    _write_crontab([f"{int(minute)} {int(hour)} * * * {line} {MARK}"])
 
 
 def _write_crontab(ours):
-    """Replaces our line and keeps all the others."""
-    lines = [line for line in _crontab() if not line.endswith(MARK)] + ours
+    """Replaces our line and keeps all the others, in the same order: a variable is for the lines after it."""
+    lines = _crontab()
+    place = next((number for number, line in enumerate(lines) if line.endswith(MARK)), len(lines))
+    lines = lines[:place] + ours + [line for line in lines[place:] if not line.endswith(MARK)]
     done = _run("crontab", "-", text="".join(f"{line}\n" for line in lines))
     if done.returncode:
         raise Impossible(f"cron refused the daily collection: {done.stderr.strip()}")

@@ -2,9 +2,9 @@
 
 import contextlib
 import io
+import itertools
 import os
 import re
-import shlex
 import socket
 import subprocess
 from pathlib import Path
@@ -35,6 +35,12 @@ signin.from_keyring, signin.keyring_can_be_read = keyring, lambda: os.environ[en
 def as_cron(line):
     """The command that cron gives to the shell: it ends at the first %, except if this one is written \\%."""
     return re.split(r"(?<!\\)%", line)[0].replace("\\%", "%")
+
+
+def as_systemd(unit):
+    """The words of the command that systemd starts."""
+    command = re.search("^ExecStart=(.*)$", unit, re.M)[1].replace("%%", "%").replace("$$", "$")
+    return [re.sub(r"\\(.)", r"\1", word) for word in re.findall(r'"((?:[^"\\]|\\.)*)"', command)]
 
 
 class Around(TestCase):
@@ -97,6 +103,14 @@ class Session(Around):
         self.process(9, HOME="/home/ann")
         self.assertEqual(self.prepared()[1], address)
 
+    def test_the_bus_of_someone_else(self):  # N3
+        """The address of a session that has ended is free: who takes it would read the notifications."""
+        for kind, place in (("path", str(self.runtime / "bus")), ("abstract", f"gpm-test-theirs-{os.getpid()}")):
+            self.listen(place if kind == "path" else f"\0{place}")
+            self.assertTrue(environment._answers(f"unix:{kind}={place}"))
+            with mock.patch.object(os, "getuid", return_value=os.getuid() + 1):
+                self.assertFalse(environment._answers(f"unix:{kind}={place}"))
+
     def test_no_session(self):
         """GitHub CLI must not start a bus: nobody would stop it."""
         self.runtime.rmdir()
@@ -117,7 +131,7 @@ class Folders(Around):
         """The variables that the daily collection has, read as systemd or cron and a shell do."""
         table = self.folder / "crontab"
         if os.environ.get("FAKE_SYSTEMD") == "no":
-            line = table.read_text().splitlines()[-1].split(" ", 5)[5]
+            line = next(line for line in table.read_text().splitlines() if schedule.MARK in line).split(" ", 5)[5]
             read = as_cron(line), line  # that of BusyBox leaves it to the shell
             shells, *shown = [
                 set(subprocess.run(["sh", "-c", one], capture_output=True, env={}).stdout.splitlines())
@@ -125,9 +139,8 @@ class Folders(Around):
             ]
             self.assertEqual(*shown)
             return dict(os.fsdecode(one).split("=", 1) for one in shown[0] - shells)
-        unit = schedule._units() / f"{schedule.UNIT}.service"
-        written = re.findall('^Environment="(.*)"$', unit.read_text(), re.M)
-        return dict(re.sub(r"\\(.)", r"\1", one).replace("%%", "%").split("=", 1) for one in written)
+        words = as_systemd((schedule._units() / f"{schedule.UNIT}.service").read_text())
+        return dict(word.split("=", 1) for word in words[1:-3])
 
     def test_those_that_were_moved_are_written(self):
         for systemd in ("yes", "no"):
@@ -139,6 +152,9 @@ class Folders(Around):
                 schedule.enable("07:30")
                 state, daily = schedule.state(), self.daily()
                 self.assertLessEqual(places.items(), daily.items())
+                with mock.patch.dict(os.environ, FAKE_MANAGER="\n".join(f"{k}={v}" for k, v in places.items())):
+                    schedule.enable("07:30")  # systemd has them for now, from this session
+                    self.assertEqual(self.daily(), daily)
                 self.assertEqual(daily, state.written)
                 self.assertEqual((state.time, state.broken, state.elsewhere), ("07:30", False, ""))
                 files = [self.folder / "crontab", *self.folder.rglob("*.service")]
@@ -161,8 +177,9 @@ class Folders(Around):
 
     def test_github_cli_that_a_timer_would_not_find(self):
         self.replace(environment, "PLACES", ("/nowhere",))
-        self.assertEqual(environment.moved({"PATH": "/nothing"})["PATH"], f"{FAKES}:/nothing")
-        self.assertNotIn("PATH", environment.moved({"PATH": str(FAKES)}))
+        self.assertEqual(environment.moved({})["PATH"], f"{FAKES}:/nowhere")
+        self.replace(environment, "PLACES", (str(FAKES),))
+        self.assertNotIn("PATH", environment.moved({}))
 
     def test_a_change_is_noticed(self):
         """Never a second history that grows in silence."""
@@ -229,17 +246,98 @@ class Folders(Around):
             schedule.disable()
             self.assertEqual([file.name for file in units.iterdir()], [])
         os.environ["FAKE_UNITS"] = "/home/someone/.config/systemd/user"  # never in the home of someone else
-        self.assertEqual(schedule._units(), self.folder / "mine" / "systemd" / "user")
+        for change in (schedule.enable, schedule.disable):
+            with self.assertRaisesRegex(schedule.Impossible, "its variable HOME or XDG_CONFIG_HOME is another one"):
+                change()
 
     def test_the_window_of_a_notification(self):
-        """systemd starts it: it does not know what is written in the timer."""
+        """systemd starts it: it does not know the folders of the daily collection, even if they are the usual ones."""
         started = []
         self.replace(subprocess, "Popen", lambda words, **_: started.append(words))
-        places = self.moved()
         os.environ["INVOCATION_ID"] = "1"
-        notify.open_window()
-        self.assertEqual(started[0][0], "systemd-run")
-        self.assertLessEqual({f"--setenv={name}={value}" for name, value in places.items()}, set(started[0]))
+        usual = {"HOME": str(self.folder), "XDG_DATA_HOME": f"{self.folder}/.local/share"}
+        for places in (usual, self.moved):
+            places = places if places == usual else places()
+            notify.open_window()
+            self.assertEqual(started[-1][0], "systemd-run")
+            self.assertLessEqual({f"--setenv={name}={value}" for name, value in places.items()}, set(started[-1]))
+
+    def usual_folders(self):
+        """No variable at all, and a systemd that looks in the usual place."""
+        self.replace(environment, "_home", lambda: str(self.folder))
+        del os.environ["XDG_STATE_HOME"]
+        units = self.folder / ".config" / "systemd" / "user"
+        os.environ["FAKE_UNITS"] = str(units)
+        return units
+
+    def give(self, kind, **variables):
+        """Someone else than this program gives them to the daily collection."""
+        lines = "".join(f"{name}={value}\n" for name, value in variables.items())
+        if kind == "systemd":
+            os.environ["FAKE_MANAGER"] = f"HOME={self.folder}\n{lines}"
+        elif kind == "override":  # systemctl --user edit
+            file = schedule._units() / f"{schedule.UNIT}.service.d" / "override.conf"
+            file.parent.mkdir(exist_ok=True)
+            file.write_text("[Service]\n" + re.sub("(.+)", r'Environment="\1"', lines))
+        else:
+            ours = "".join(f"{line}\n" for line in schedule._crontab() if line.endswith(schedule.MARK))
+            table = self.folder / "crontab"
+            table.write_text(ours + lines if kind == "after our line" else lines + ours)
+
+    def test_repair_it_repairs(self):  # N2
+        """Whoever has the variables, the daily collection then uses the folders of this program."""
+        self.usual_folders()
+        for kind, theirs, ours in itertools.product(
+            ("systemd", "override", "before our line", "after our line"), ("", "/theirs"), ("", "/ours")
+        ):
+            cron = "line" in kind
+            # For HOME with systemd, see test_units_are_where_systemd_looks
+            names = [name for name in environment.FOLDERS if name != "HOME" or (cron and not ours)]
+            given = {name: f"{theirs}/{name}" for name in names} if theirs else {}
+            with self.subTest(kind=kind, theirs=theirs, ours=ours), mock.patch.dict(os.environ):
+                os.environ["FAKE_SYSTEMD"] = "no" if cron else "yes"
+                schedule.enable("07:30")
+                self.give(kind, **given)
+                os.environ.update({name: f"{ours}/{name}" for name in names} if ours else {})
+                seen = {} if kind == "after our line" else given
+                self.assertEqual(environment.different(schedule.state().given), names if ours or seen else [])
+                for _ in range(2):  # it stays so
+                    schedule.renew(replace=True)
+                    self.assertEqual(schedule.state().elsewhere, "")
+                    self.assertEqual(environment.different({**seen, **self.daily()}), [])
+                self.give(kind)
+                schedule.disable()
+
+    def test_what_someone_else_gives_is_never_copied(self):  # N1
+        """It may be a secret, from a file that nobody else can read."""
+        units = self.usual_folders()
+        secrets = {"GH_TOKEN": "ghp_secret", "https_proxy": "http://me:secret@proxy", "PATH": "/secret"}
+        for kind in ("systemd", "override", "before our line"):
+            cron = kind == "before our line"
+            os.environ["FAKE_SYSTEMD"] = "no" if cron else "yes"
+            file = self.folder / "crontab" if cron else units / f"{schedule.UNIT}.service"
+            schedule.enable("07:30")
+            usual = file.read_text()
+            for change in (lambda: schedule.renew(keep=True), lambda: schedule.renew(replace=True), schedule.enable):
+                with self.subTest(kind=kind):
+                    self.give(kind, **secrets)
+                    change()
+                    self.assertEqual(schedule.state().given["GH_TOKEN"], "ghp_secret", "it is used all the same")
+                    self.give(kind)
+                    self.assertEqual(file.read_text().replace("0 9 *", "30 7 *"), usual)
+            schedule.disable()
+
+    def test_what_an_unfinished_version_copied_is_removed(self):  # N1
+        file = self.usual_folders() / f"{schedule.UNIT}.service"
+        schedule.enable("07:30")
+        usual = file.read_text()
+        for before, after in (
+            ("ExecStart=", 'Environment="GH_TOKEN=ghp_secret"\nExecStart='),
+            ("ExecStart=", 'ExecStart="/usr/bin/env" "GH_TOKEN=ghp_secret" '),
+        ):
+            file.write_text(usual.replace(before, after))
+            self.assertEqual(command.main(["--renew-daily"]), 0)
+            self.assertEqual(file.read_text(), usual)
 
 
 class SignIn(Around):
@@ -269,6 +367,12 @@ class SignIn(Around):
             with mock.patch.dict(os.environ, ours), contextlib.redirect_stdout(io.StringIO()) as shown:
                 self.assertEqual(command.main(["--daily", "07:30"]), 0)
             self.assertIn(f"every day at 07:30. {hidden}", shown.getvalue())
+        os.environ["FAKE_SYSTEMD"] = "yes"
+        schedule.enable("07:30")
+        more = schedule._units() / f"{schedule.UNIT}.service.d" / "override.conf"
+        more.parent.mkdir()
+        more.write_text("[Service]\nEnvironmentFile=%h/.secret\n")
+        self.assertEqual(self.said({"GH_TOKEN": "one"}), "", "nobody knows what is in this file")
         self.replace(schedule, "_cron_is_running", lambda: False)
         self.assertEqual(self.said(ours), "", "nothing is collected every day")
 
@@ -318,10 +422,9 @@ class EveryStart(Around):
             line = (self.folder / "crontab").read_text().splitlines()[-1].split(" ", 5)[5]
             words, given = ["/bin/sh", "-c", as_cron(line)], self.nothing_else
         else:
-            unit = (schedule._units() / f"{schedule.UNIT}.service").read_text()
-            words = shlex.split(re.search("^ExecStart=(.*)$", unit, re.M)[1].replace("%%", "%"))
+            words = as_systemd((schedule._units() / f"{schedule.UNIT}.service").read_text())
             bus = {"XDG_RUNTIME_DIR": str(self.runtime), environment.BUS: f"unix:path={self.runtime}/bus"}
-            given = {**self.nothing_else, **bus, **schedule.state().written}
+            given = {**self.nothing_else, **bus}
         done = subprocess.run(words, env=given, cwd="/", capture_output=True, text=True, timeout=60)
         return done.stderr + done.stdout, set(self.folder.rglob("history.sqlite3"))
 
@@ -359,7 +462,7 @@ class EveryStart(Around):
         )
         store = opening.open_history()
         self.addCleanup(store.close)
-        self.assertIn("your session is open and this keyring unlocked", store.last_run()["problem"])
+        self.assertRegex(store.last_run()["problem"], "your session is open and this keyring unlocked.*“gh auth login”")
         folder = self.folder / ".config" / "gh"
         folder.mkdir(parents=True)
         (folder / "token").write_text("invented")

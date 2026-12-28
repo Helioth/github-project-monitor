@@ -102,8 +102,8 @@ def open_window():
     program = config.PROGRAM / "github_project_monitor.py"
     command = [sys.executable, str(program)]
     # Started by a timer, this process ends soon, and systemd would end the window with it. The window that systemd
-    # starts instead does not know what is written in the timer only
+    # starts instead does not know the folders of the daily collection
     if "INVOCATION_ID" in os.environ:
-        kept = [f"--setenv={name}={value}" for name, value in environment.moved({}).items()]
+        kept = [f"--setenv={name}={environment.folder(name)}" for name in environment.FOLDERS]
         command = ["systemd-run", "--user", "--collect", "--quiet", *kept, *command]
     subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True)

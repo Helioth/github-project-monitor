@@ -9,6 +9,7 @@ import pwd
 import re
 import shutil
 import socket
+import struct
 from collections import Counter
 from pathlib import Path
 from urllib.parse import unquote
@@ -27,7 +28,6 @@ PLACES = (
     "~/.local/bin", "~/bin", "/usr/local/bin", "/usr/bin", "/bin", "/snap/bin", "/home/linuxbrew/.linuxbrew/bin",
     "~/.nix-profile/bin", "/run/current-system/sw/bin",
 )  # fmt: skip
-PATH_OF_CRON = "/usr/local/bin:/usr/bin:/bin"
 BUS, NO_BUS = "DBUS_SESSION_BUS_ADDRESS", "disabled:"
 RUNTIME, PROCESSES = Path("/run/user"), Path("/proc")
 
@@ -61,7 +61,7 @@ def _buses():
 
 
 def _answers(address):
-    """Whether there is still someone at this address."""
+    """Whether there is still a bus of this user at this address: once it is free, anyone may take it."""
     found = re.match("unix:(path|abstract)=([^,;]+)", address)
     if not found:
         return False
@@ -69,9 +69,10 @@ def _answers(address):
         one.settimeout(1)
         try:
             one.connect(("\0" if found[1] == "abstract" else "") + unquote(found[2]))
+            _, user, _ = struct.unpack("3i", one.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
         except OSError:
             return False
-    return True
+    return user == os.getuid()
 
 
 def folder(name, given=None):
@@ -94,36 +95,29 @@ def _home():
 def moved(given):
     """The variables that a program with the environment ``given`` also needs to find what this one finds.
 
-    None of them ever holds a token.
+    Those that it has already too: systemd may have them from the session, and not before it is open.
     """
-    found = {name: os.environ[name] for name in FOLDERS if os.path.isabs(os.environ.get(name, ""))}
-    if _same(folder("HOME"), _home()):
-        found.pop("HOME", None)
-    path, program = given.get("PATH") or PATH_OF_CRON, shutil.which("gh")
-    if program and not find_program("gh", path):
-        found["PATH"] = f"{os.path.dirname(program)}{os.pathsep}{path}"
+    found = {name: str(folder(name)) for name in FOLDERS if name in different({}) + different(given)}
+    program = shutil.which("gh")
+    if program and not shutil.which("gh", path=_places()):
+        found["PATH"] = f"{os.path.dirname(program)}{os.pathsep}{_places()}"
     return found
 
 
 def different(given):
-    """The variables because of which a program with this environment does not use the same folders as this one.
-
-    That of the cache does not matter: what is there can be found again.
-    """
-    return [
-        name
-        for name in FOLDERS
-        if given.get(name) != os.environ.get(name)
-        and name != "XDG_CACHE_HOME"
-        and not _same(folder(name), folder(name, given))
-    ]
+    """The variables because of which a program with this environment does not use the same folders as this one."""
+    others = {name: {**os.environ, name: given.get(name, "")} for name in FOLDERS}
+    return [name for name, other in others.items() if not same(folder(name), folder(name, other))]
 
 
-def _same(one, other):
+def same(one, other):
     return os.path.realpath(one) == os.path.realpath(other)
 
 
-def find_program(name, path=None):
+def find_program(name):
     """The full path of a program, also where a timer would not look."""
-    places = [str(Path(place).expanduser()) for place in PLACES]
-    return shutil.which(name, path=path) or shutil.which(name, path=os.pathsep.join(places))
+    return shutil.which(name) or shutil.which(name, path=_places())
+
+
+def _places():
+    return os.pathsep.join(str(Path(place).expanduser()) for place in PLACES)

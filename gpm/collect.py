@@ -34,7 +34,7 @@ STEPS = 8  # what is read of a repository each day, a request each if nothing mu
 NO_SIGN_IN = "You are not signed in to GitHub. See Preferences › Account, or run “gh auth login”."
 NO_KEYRING = (
     "You are not signed in to GitHub, or your sign-in is in the keyring of the desktop, which can only be read while"
-    " your session is open and this keyring unlocked. See Preferences › Account."
+    " your session is open and this keyring unlocked. See Preferences › Account, or run “gh auth login”."
 )
 NOT_YOURS = "GitHub shows the traffic of a repository to its maintainers only."
 # The right that a fine-grained token needs for each thing. For a classic one, it is always “repo”

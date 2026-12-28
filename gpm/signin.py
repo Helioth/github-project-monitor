@@ -80,7 +80,7 @@ def for_the_daily_collection(sign_in):
         return ""
     others = {name: value for name, value in os.environ.items() if name not in VARIABLES}
     used, said = sign_in, []
-    if daily.mechanism and sign_in.variable and not daily.given.get(sign_in.variable):
+    if daily.mechanism and sign_in.variable and not (daily.given.get(sign_in.variable) or daily.unread):
         used = find({**others, **{name: daily.given[name] for name in VARIABLES if name in daily.given}})
         hidden = f"The daily collection does not see the variable {sign_in.variable}"
         instead = f"{hidden}: it uses {used.origin} instead." if used else ""
