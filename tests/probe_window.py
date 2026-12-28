@@ -344,6 +344,13 @@ class Lists(Windows):
         self.assertIn(text, panel.clone_text.get_tooltip_text())
         self.assertFalse(panel.clone_text.get_layout().is_ellipsized())
         self.picture(window, "main-clone")
+        settings = Gtk.Settings.get_default()
+        self.addCleanup(settings.reset_property, "gtk-font-name")
+        settings.props.gtk_font_name = "Sans 13"  # larger letters take two lines
+        settle()
+        self.assertEqual(panel.clone_text.get_layout().get_line_count(), 2)
+        self.assertFalse(panel.clone_text.get_layout().is_ellipsized())
+        self.picture(window, "main-clone-large")
         panel.pull.clicked()
         wait(lambda: pulled == [folder])
 

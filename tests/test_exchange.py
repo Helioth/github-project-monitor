@@ -220,7 +220,8 @@ class Exchange(Histories):
         exchange.merge(there, self.folder / "here.zip")
         totals = "SELECT sum(views), sum(visitors), count(*) FROM traffic"
         self.assertEqual(tuple(here.rows(totals)[0]), tuple(there.rows(totals)[0]), "the order matters")
-        self.assertEqual(Store(backup).value("SELECT count(*) FROM traffic"), 2, "the copy made before")
+        with contextlib.closing(Store(backup)) as before:
+            self.assertEqual(before.value("SELECT count(*) FROM traffic"), 2, "the copy made before")
 
     def test_what_is_done_stays_done(self):
         here, there = self.open(), self.other()
@@ -317,9 +318,12 @@ class Exchange(Histories):
         (self.folder / "text.zip").write_text("nothing")
         with zipfile.ZipFile(self.folder / "other.zip", "w") as archive:
             archive.writestr("a.txt", "a")
-        sqlite3.connect(self.folder / "music.sqlite3").execute("CREATE TABLE songs(title)")
-        later = sqlite3.connect(self.folder / "later.sqlite3")
-        later.executescript("CREATE TABLE counts(a); PRAGMA user_version = 99")
+        for name, content in (
+            ("music", "CREATE TABLE songs(title)"),
+            ("later", "CREATE TABLE counts(a); PRAGMA user_version = 99"),
+        ):
+            with contextlib.closing(sqlite3.connect(self.folder / f"{name}.sqlite3")) as database:
+                database.executescript(content)
         (self.folder / "folder").mkdir()
         for name in ("text.zip", "other.zip", "music.sqlite3", "later.sqlite3", "absent.zip", "folder"):
             with self.subTest(name), self.assertRaises(exchange.Unusable):

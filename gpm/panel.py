@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from . import clones, figures, words
 from .chart import Chart
-from .gtk import Gdk, Gtk
+from .gtk import Gdk, Gtk, Pango
 from .queries import CAN_PUSH
 from .widgets import box, button, changed, clear, escape, in_background, label, menu, open_on_github, say
 
@@ -52,7 +52,7 @@ class Panel(Gtk.ScrolledWindow):
         open_box = box(self.open_button, self.open_menu, spacing=0)
         open_box.get_style_context().add_class("linked")
         self.buttons = box(open_box, button("GitHub", help="Opens its page on GitHub", clicked=self._open_page))
-        self.clone_text = label(hexpand=True)
+        self.clone_text = label(hexpand=True, wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END)
         self.pull = button("Pull", help="Brings the new commits of GitHub into the local clone", clicked=self._pull)
         self.spinner = Gtk.Spinner(active=True, no_show_all=True)
         self.clone = box(Gtk.Image(icon_name="folder-symbolic"), self.clone_text, self.spinner, self.pull)
