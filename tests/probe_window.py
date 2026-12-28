@@ -268,7 +268,9 @@ class Main(Windows):
         window = self.open()
         items = list(window.attention.items)
         self.assertIn("(4)", window.get_title())
-        self.assertEqual(notify.news(window.store.attention()), [])  # no notification for what was seen here
+        shown = {item["url"] for item in items}
+        seen = [item for item in window.store.attention() if item["url"] in shown]
+        self.assertEqual((len(seen), notify.news(seen)), (4, []))  # no notification for what was seen here
         window._open_item(items[0])
         self.assertEqual(self.opened, [items[0]["url"]])
         window.attention.grid.get_child_at(4, 0).clicked()  # Done
