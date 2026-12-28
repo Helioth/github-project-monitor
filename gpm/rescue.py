@@ -58,9 +58,8 @@ class Rewriting:
         try:
             yield
             self.rows += 1
-        except (sqlite3.IntegrityError, sqlite3.OperationalError) as error:
-            # A day called “now” is not an IntegrityError; that the disk is full is another matter
-            if not isinstance(error, sqlite3.IntegrityError) and "non-deterministic" not in str(error):
+        except sqlite3.Error as error:
+            if not is_impossible(error):  # the disk is full…
                 raise
             self.left_out += 1
 
@@ -73,6 +72,11 @@ class Rewriting:
                 if late and self.strict:
                     raise sqlite3.IntegrityError("it holds days of the future")
                 self.left_out += late
+
+
+def is_impossible(error):
+    """Whether a value was refused by the rules of the history. A day called “now” is not an IntegrityError."""
+    return isinstance(error, sqlite3.IntegrityError) or "non-deterministic" in str(error)
 
 
 def tables(store):
@@ -89,7 +93,12 @@ def rewrite(source, path, strict=False):
         for table, columns in tables(copy.new).items():
             question = f"INSERT INTO {table} VALUES({', '.join('?' * len(columns))})"
             if strict:
-                copy.new.connection.executemany(question, copy.read(table, columns))
+                try:
+                    copy.new.connection.executemany(question, copy.read(table, columns))
+                except sqlite3.Error as error:
+                    if is_impossible(error):
+                        raise sqlite3.DatabaseError(f"“{table}” holds a value that is not possible") from error
+                    raise
                 continue
             for row in copy.read(table, columns):
                 with copy.one_row():

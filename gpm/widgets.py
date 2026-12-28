@@ -24,6 +24,7 @@ def label(text="", dim=False, markup=False, **properties):
         properties.setdefault("max_width_chars", WIDE)
     else:
         properties.setdefault("ellipsize", Pango.EllipsizeMode.END)
+        properties.setdefault("single_line_mode", True)  # a text of GitHub may hold several
     widget = Gtk.Label(xalign=0, **properties)
     if dim:
         widget.get_style_context().add_class("dim-label")

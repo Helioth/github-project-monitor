@@ -122,7 +122,7 @@ class Buckets(unittest.TestCase):
         found = history.flow_buckets(views, set(), d("2026-01-01"), d("2026-06-07"), d("2026-06-20"), "week")
         self.assertEqual([(b.value, b.complete) for b in found], [(10, False), (70, True), (60, False)])
         found = history.flow_buckets(views, set(), d("2026-06-07"), d("2026-06-07"), d("2026-06-20"), "week")
-        self.assertEqual([b.complete for b in found], [True, True, False], "nothing was cut: it was created that day")
+        self.assertEqual([b.complete for b in found], [False, True, False], "one day beside seven, even if born then")
 
     def test_an_unknown_day_is_not_zero(self):
         views = series("2026-06-01", 0, None, 5)
@@ -141,10 +141,11 @@ class Buckets(unittest.TestCase):
     def test_nothing_is_missing_before_the_creation(self):
         views = series("2026-06-03", 4)
         found = history.flow_buckets(views, set(), d("2026-06-03"), d("2026-05-28"), d("2026-06-08"), "week")
-        self.assertEqual([(b.value, b.complete) for b in found], [(None, True), (4, False), (None, False)])
+        self.assertEqual([(b.value, b.complete) for b in found], [(None, False), (4, False), (None, False)])
+        self.assertEqual([b.known for b in found], [1, 1, 0], "nothing is missing before it existed")
         views |= series("2026-06-04", 1, 1, 1, 1)
         found = history.flow_buckets(views, set(), d("2026-06-03"), d("2026-05-28"), d("2026-06-08"), "week")
-        self.assertEqual([(b.value, b.complete) for b in found], [(None, True), (8, True), (None, False)])
+        self.assertEqual([(b.value, b.complete) for b in found], [(None, False), (8, True), (None, False)])
 
     def test_gains(self):
         stars = series("2026-05-31", 10, 11, None, 15, 15)

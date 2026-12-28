@@ -90,7 +90,9 @@ class Figures(unittest.TestCase):
     def test_a_past_that_is_too_long_is_said(self):  # G17
         busy = repository(issues=daily(3, 9000, TODAY))
         busy.too_many = {"issues"}
-        self.assertIn("tool-1: there are too many of them to read those of the past", self.figure("issues", busy).help)
+        found = self.figure("issues", busy)
+        self.assertEqual(found.note, "since 13 Jun, the past is too long to be read")
+        self.assertIn("tool-1: there are too many of them to read those of the past", found.help)
 
     def test_incomplete_period_is_said(self):
         self.assertEqual(self.figure("views", repository(views=daily(14, 3))).note, "14 of 30 days")

@@ -11,6 +11,7 @@ import sqlite3
 import sys
 import time
 import unittest
+import zipfile
 from datetime import timedelta
 from pathlib import Path
 from unittest import mock
@@ -706,6 +707,27 @@ class PreferencesTabs(Windows):
         other.entry.set_text("guild/absent")
         other.button.clicked()
         self.assertIn("could not be added", self.said())
+
+    def test_import_of_a_damaged_file(self):  # G5
+        self.history(1, 10)
+        window, preferences = self.open_preferences()
+        file = self.folder / "history.zip"
+        exchange.export(window.store, file)
+        damaged = self.folder / "damaged.sqlite3"
+        with zipfile.ZipFile(file) as archive:
+            damaged.write_bytes(archive.read(exchange.DATABASE))
+        with contextlib.closing(sqlite3.connect(damaged)) as connection:
+            connection.execute("PRAGMA ignore_check_constraints = ON")
+            connection.execute("UPDATE traffic SET day = '2026-13-45' WHERE day = (SELECT max(day) FROM traffic)")
+            connection.commit()
+        preferences.import_file(damaged)
+        self.assertFalse(preferences.book.get_sensitive())
+        preferences.response(Gtk.ResponseType.DELETE_EVENT)  # closed too early: it waits for the end
+        self.assertIn("“traffic” holds a value that is not possible", self.said())
+        self.assertTrue(preferences.book.get_sensitive())
+        self.replace(exchange, "preview", mock.Mock(side_effect=RuntimeError("surprise")))
+        preferences.import_file(damaged)
+        self.assertIn("surprise", self.said())
 
     def test_export_then_import(self):
         self.history(2, 40)

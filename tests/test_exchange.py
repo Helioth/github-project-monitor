@@ -269,8 +269,9 @@ class Exchange(Histories):
                     path = self.altered("DROP TABLE sources", change.replace(" x ", " sources "))
                 else:
                     path = self.altered(change)
-                with self.assertRaisesRegex(exchange.Unusable, "damaged, nothing was imported"):
+                with self.assertRaisesRegex(exchange.Unusable, "damaged, nothing was imported") as raised:
                     exchange.merge(history, path)
+                self.assertNotRegex(str(raised.exception), "CHECK|non-deterministic")  # for people, not for SQLite
                 self.assertEqual(self.content(history), before)
 
     def test_foreign_columns_are_ignored(self):

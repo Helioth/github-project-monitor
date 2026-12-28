@@ -160,7 +160,7 @@ class Bucket:
     last: date
     value: "float | None"  # None is unknown
     complete: bool  # it is over, and every day is known and final
-    known: int = 1  # repositories of which something is known
+    known: int = 1  # repositories of which something is known, or that did not exist yet
 
 
 def start_of(day, unit):
@@ -177,16 +177,15 @@ def next_start(start, unit):
     return start_of(start + timedelta(days=31 if unit == "month" else 366), unit)
 
 
-def intervals(first, last, unit, born=date.min):
+def intervals(first, last, unit):
     """The days, weeks, months or years of a period that ends today, cut at its ends.
 
-    As (first day, last day, whole): one that began before the period is not whole, except if there was
-    nothing before (``born``), nor is that of today.
+    As (first day, last day, whole): one that began before the period is not whole, nor is that of today.
     """
     found, start = [], start_of(first, unit)
     while start <= last:
         following = next_start(start, unit)
-        whole = (start >= first or born >= first) and following <= last
+        whole = start >= first and following <= last
         found.append((max(start, first), min(following - ONE_DAY, last), whole))
         start = following
     return found
@@ -195,23 +194,23 @@ def intervals(first, last, unit, born=date.min):
 def flow_buckets(series, provisional, born, first, last, unit, averaged=False):
     """Sums, or averages per day for what cannot be summed, such as unique visitors."""
     result = []
-    for start, end, whole in intervals(first, last, unit, born):
+    for start, end, whole in intervals(first, last, unit):
         expected = days(max(start, born), end)  # nothing can be missing before the creation
         found = [series[day] for day in expected if day in series]
         value = None
         if found:
             value = sum(found) / len(found) if averaged else sum(found)
         final = len(found) == len(expected) and not any(day in provisional for day in expected)
-        result.append(Bucket(start, end, value, whole and final))
+        result.append(Bucket(start, end, value, whole and final, int(value is not None or end < born)))
     return result
 
 
 def gain_buckets(series, born, first, last, unit):
     """What a running total gained in each interval. Their sum is the change of the period."""
     known, result = sorted(day for day in series if day >= first - ONE_DAY), []
-    for start, end, whole in intervals(first, last, unit, born):
+    for start, end, whole in intervals(first, last, unit):
         value, complete = _gain(series, known, born, start, end)
-        result.append(Bucket(start, end, value, whole and complete))
+        result.append(Bucket(start, end, value, whole and complete, int(value is not None or end < born)))
     return result
 
 
@@ -221,7 +220,7 @@ def summed(several):
     for group in zip(*several):
         values = [bucket.value for bucket in group if bucket.value is not None]
         complete = all(bucket.complete for bucket in group)
-        known = sum(bucket.value is not None or bucket.complete for bucket in group)
+        known = sum(bucket.known for bucket in group)
         result.append(Bucket(group[0].first, group[0].last, sum(values) if values else None, complete, known))
     return result
 

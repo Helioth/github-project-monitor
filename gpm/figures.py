@@ -307,6 +307,7 @@ def _stock_figure(repositories, metric, period, first, today):
         sentences.append("Nothing is known before.")
     too_many = [r.short for r in found.repositories if key in r.too_many]
     if too_many:
+        note = note and f"{note}, the past is too long to be read"
         sentences.append(f"{_names(too_many)}: there are too many of them to read those of the past.")
     text = "\n".join([metric.help, *sentences])
     return Figure(value, words.number(value), words.signed(gained), gained, note, text)

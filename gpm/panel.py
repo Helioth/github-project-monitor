@@ -78,6 +78,7 @@ class Panel(Gtk.ScrolledWindow):
     def _make_chart(self):
         self.title, self.note = label(), label(dim=True, hexpand=True)
         self.units = Gtk.ComboBoxText(tooltip_text="How the days are grouped")
+        self.units.get_accessible().set_name("How the days are grouped")
         self.units.connect("changed", self._unit_chosen)
         self.chart = Chart()
         return box(box(self.title, self.note, self.units), self.chart, vertical=True, spacing=4)
