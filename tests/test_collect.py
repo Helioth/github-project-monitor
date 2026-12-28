@@ -309,6 +309,7 @@ class Rights(Collections):
                 found = self.days(1)
                 self.assertEqual([failure[:2] for failure in found], [("octo/tool", what)], "said once")
                 self.assertIn(f"with the right to read “{right}”", found[0][2])
+                self.assertEqual("GitHub Actions" in found[0][2], what == "tests of the branch")
                 everything.append(counted)
                 self.assertEqual(self.rows("SELECT issues, pulls, stars, downloads FROM counts"), everything)
                 self.assertEqual(self.attention(), waiting, "nothing that is known is lost")

@@ -137,10 +137,13 @@ class Collection:
         scopes = self.client.scopes
         if not right or "organization" in reason or scopes and "repo" in scopes:  # GitHub says what its owners decided
             return ""
-        if scopes is None:  # a fine-grained token does not tell its rights
+        if (
+            scopes is None
+        ):  # a fine-grained token does not tell its rights, and never reads the checks of GitHub Actions
+            also = ", which reads those of GitHub Actions too" if what.endswith("tests of the branch") else ""
             return (
                 f"Give the token access to the repository, with the right to read “{right}”,"
-                " or sign in with “gh auth login”."
+                f" or sign in with “gh auth login”{also}."
             )
         return "To allow it: gh auth refresh --scopes repo"
 
