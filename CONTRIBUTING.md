@@ -11,7 +11,7 @@ cd github-project-monitor
 ./run_tests.sh
 ```
 
-The tests take about half a minute. They need `git`, and for the window `xvfb-run` and `dbus-run-session` (packages `xvfb` and `dbus` on Debian and Ubuntu). They use an invented GitHub on your own computer, and folders of their own: neither your history, nor your desktop, nor your account is touched.
+The tests take less than a minute. They need `git`, and for the window `xvfb-run` and `dbus-run-session` (packages `xvfb` and `dbus` on Debian and Ubuntu). They use an invented GitHub on your own computer, and folders of their own: neither your history, nor your desktop, nor your account is touched.
 
 | Command | What it does |
 | --- | --- |
@@ -28,8 +28,8 @@ Python 3.9 or later, with its standard library, PyGObject and pycairo. Nothing e
 | Files in `gpm/` | Role |
 | --- | --- |
 | `github.py`, `queries.py`, `signin.py` | GitHub: requests, questions and answers, sign-in |
-| `collect.py`, `running.py` | one collection; never two at once |
-| `store.py`, `legacy.py`, `exchange.py` | the history: tables and merge rules, version 2.0, export and import |
+| `collect.py`, `past.py`, `running.py` | one collection, the past that GitHub still knows; never two collections at once |
+| `store.py`, `rescue.py`, `legacy.py`, `exchange.py` | the history: tables, what they accept and merge rules; damaged files, version 2.0, export and import |
 | `history.py`, `figures.py`, `scale.py`, `words.py` | calculations: totals, comparisons, charts, texts. No window, no file, no network |
 | `clones.py`, `launch.py`, `schedule.py`, `notify.py`, `update.py` | the computer: clones, editors, timer, notifications, updates |
 | `window.py`, `listing.py`, `panel.py`, `chart.py`… | the window |
@@ -40,7 +40,8 @@ Rules that matter:
 1. Only an answer of GitHub writes data. Unknown is never zero.
 2. A good value is never replaced by a worse one, and merging twice changes nothing.
 3. A number shown says what it is. Unique visitors are never added.
-4. A correction comes with a test that fails without it.
+4. Whatever the state of the files, the window opens, says what is wrong in one sentence, and its menu can be used.
+5. A correction comes with a test that fails without it.
 
 ## Releases
 

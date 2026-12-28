@@ -4,13 +4,13 @@
 
 GitHub shows the visitors of a repository for the last 14 days, then forgets them. This program reads them every day and keeps them on your computer. It also recovers the past that GitHub still knows: stars, forks, issues and pull requests since the first day of each repository.
 
-![The window with invented repositories: a list, four figures, a chart of the views](docs/window-light.png)
+![The window with invented repositories: what needs attention, a list, the main figures, a chart of the views](docs/window-light.png)
 
 - **What waits for you**, on top: review requests, issues assigned to you, failed tests of the default branch, issues and comments from other people without an answer.
 - **How it evolves**: views, visitors, downloads, stars, clones, forks and more, by day, week, month or year, compared with the period before, with your releases on the chart.
-- **Where visitors come from** and which pages they read.
+- **Where visitors come from** in the last 14 days, and which pages they read.
 - **Your local clones**: their state, a pull in one click, and “Open in” VS Code, VSCodium, Cursor, Windsurf, Zed, a terminal, or with your own command. Without a clone, VS Code makes one, or the repository opens in vscode.dev, in the browser.
-- One notification a day at most, only if something new needs you.
+- One notification after the daily collection, only if something new needs you.
 - Light or dark, like your desktop.
 
 ![The same window in the dark theme: a year of stars of one repository, and its local clone](docs/window-dark.png)
@@ -28,12 +28,13 @@ cd github-project-monitor
 `install.sh` asks before it installs what is missing (Python 3.9 or later, GTK 3, GitHub CLI), then adds the program to the menu of your account. It also works from the ZIP archive of GitHub, but only a clone receives the updates, which are in the menu under **About**.
 
 - Distributions where it was tested: Debian 12, Ubuntu 22.04, Fedora, AlmaLinux 9, openSUSE Tumbleweed, Arch Linux and Alpine Linux. It also knows their relatives. Elsewhere, it tells what to install.
+- Only one copy of the program is the installed one. In another copy, `install.sh` names it and asks before it takes its place.
 - To remove it: `./install.sh --uninstall`. The history and the settings are kept.
 
 ## First start
 
 1. **Sign in.** The program uses [GitHub CLI](https://cli.github.com): run `gh auth login` once. Or paste a token, which is kept in the keyring of the desktop. The variables `GH_TOKEN` and `GITHUB_TOKEN` work too.
-2. **Choose your repositories.** The public ones are ticked. Private ones, forks, archived ones and those of your organisations are up to you, now or later in the preferences. You can also follow the repositories of other people, by name.
+2. **Choose your repositories.** Your public ones are ticked. Private ones, forks, archived ones and those of your organisations are up to you, now or later in the preferences. You can also add the repositories of other people, by name or by the address of any of their pages.
 3. **Leave the daily collection on.** It uses systemd, or cron. Without either, open the window at least every ten days.
 
 ## What the figures mean
@@ -44,10 +45,10 @@ cd github-project-monitor
 | Visitors/day | different people in one day, on average | a number of different people over a month: GitHub does not tell it, so it is never shown |
 | Clones, cloners/day | copies made with Git, most of them by machines | users |
 | Downloads | downloads of the files of the releases | downloads of the source archives, which GitHub does not count |
-| Stars | present total; in the past, the stars given | stars taken back before the first collection |
+| Stars | present total; before the first collection, those that are still given today | the stars that were taken back before the first collection |
 
 - **Unknown is never zero.** A day that nobody collected is a hatched gap on the chart. Periods are compared only when nine days out of ten are known in both.
-- **The last days are pale**: GitHub publishes the traffic up to two days late, in UTC, and may still correct it.
+- **Pale is not complete**: GitHub publishes the traffic up to two days late, in UTC, and may still correct it. So are a week that is not over, and the days when only some of your repositories were followed.
 - **Traffic is private**: GitHub shows it only to those who can push to the repository.
 
 More in [How it works](docs/how-it-works.md).

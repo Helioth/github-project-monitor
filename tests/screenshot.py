@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory(prefix="gpm-screenshot-") as home:
         wait(0.5)
         if repository:
             shown.list.select(next(r.id for r in shown.repositories if r.short == repository))
-        shown.panel.metrics.set_active_id(metric)
+        shown.panel.tiles[metric].set_active(True)
         wait(0.8)
         surface = shown.get_window()
         pixels = Gdk.pixbuf_get_from_window(surface, 0, 0, surface.get_width(), surface.get_height())
