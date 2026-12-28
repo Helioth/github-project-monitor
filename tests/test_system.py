@@ -1,0 +1,261 @@
+"""What surrounds the program: daily collection, local clones, editors, terminals, sign-in, notifications."""
+
+import os
+import subprocess
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+from helpers import TestCase
+from published import git
+
+from gpm import clones, config, launch, notify, schedule, signin
+
+
+class Daily(TestCase):
+    def units(self):
+        return self.folder / "config" / "systemd" / "user"
+
+    def test_systemd(self):
+        self.assertEqual(schedule.state(), schedule.State("systemd", ""))
+        self.replace(config, "PROGRAM", Path("/opt/my tools/100% $free"))
+        schedule.enable("07:30")
+        self.assertEqual(schedule.state(), schedule.State("systemd", "07:30"))
+        service = (self.units() / "github-project-monitor.service").read_text()
+        self.assertIn('"/opt/my tools/100%% $$free/collector.py" "--once"\n', service)
+        schedule.disable()
+        self.assertEqual(schedule.state().time, "")
+        self.assertEqual([file for file in self.units().iterdir() if file.suffix != ".enabled"], [])
+
+    def test_cron(self):
+        os.environ["FAKE_SYSTEMD"] = "no"
+        self.replace(schedule, "_cron_is_running", lambda: True)
+        self.replace(config, "PROGRAM", Path("/opt/my tools/100%"))
+        table = self.folder / "state" / "crontab"
+        table.write_text("# mine\n5 4 * * * backup\n")
+        for time in ("07:30", "18:05"):
+            schedule.enable(time)
+            self.assertEqual(schedule.state(), schedule.State("cron", time))
+        lines = table.read_text().splitlines()
+        self.assertEqual(lines[:2], ["# mine", "5 4 * * * backup"])
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(lines[2].startswith("5 18 * * * "), lines[2])
+        self.assertIn("'/opt/my tools/100\\%/collector.py' --once", lines[2])
+        schedule.disable()
+        self.assertEqual(table.read_text(), "# mine\n5 4 * * * backup\n")
+
+    def test_crontab_that_cannot_be_read_is_not_replaced(self):
+        os.environ["FAKE_SYSTEMD"] = "no"
+        self.replace(schedule, "_cron_is_running", lambda: True)
+        self.replace(schedule, "_run", lambda *command, **_: subprocess.CompletedProcess(command, 1, "", "denied"))
+        with self.assertRaises(schedule.Impossible):
+            schedule.enable()
+
+    def test_neither(self):
+        os.environ["FAKE_SYSTEMD"] = "no"
+        self.replace(schedule, "_cron_is_running", lambda: False)
+        self.assertEqual(schedule.state(), schedule.State("", ""))
+        with self.assertRaises(schedule.Impossible):
+            schedule.enable()
+
+    def test_times(self):
+        for time in ("9:00", "24:00", "12:60", "noon"):
+            with self.subTest(time), self.assertRaises(schedule.Impossible):
+                schedule.enable(time)
+        state = schedule.State("systemd", "09:00")
+        self.assertEqual(state.next(datetime(2026, 6, 15, 8, 0)), datetime(2026, 6, 15, 9, 0))
+        self.assertEqual(state.next(datetime(2026, 6, 15, 9, 0)), datetime(2026, 6, 16, 9, 0))
+
+
+class Clones(TestCase):
+    def make(self, path, address="https://github.com/octo/tool.git"):
+        path = self.folder / "code" / path
+        path.mkdir(parents=True)
+        git(path, "init", "--quiet", "--initial-branch=main")
+        git(path, "remote", "add", "origin", address)
+        return str(path)
+
+    def find(self):
+        return clones.find([str(self.folder / "code")])
+
+    def test_addresses(self):
+        good = """https://github.com/octo/tool  https://github.com/octo/tool.git/  https://GitHub.com/octo/tool
+            git@github.com:octo/tool.git  ssh://git@github.com/octo/tool  ssh://git@ssh.github.com:443/octo/tool.git
+            https://name:token@github.com/octo/tool.git  git://github.com/octo/tool.git  git@work:octo/tool.git"""
+        hosts = {"github.com", "ssh.github.com", "work"}
+        for address in good.split():
+            with self.subTest(address):
+                self.assertEqual(clones.repository_name(address, hosts), "octo/tool")
+        for address in [
+            "https://gitlab.com/octo/tool",
+            "/srv/octo/tool",
+            "https://github.com/octo",
+            "https://a.example/b/c/d",
+        ]:
+            with self.subTest(address):
+                self.assertIsNone(clones.repository_name(address, hosts))
+
+    def test_the_real_clone_comes_first(self):  # F17
+        real = self.make("tools/tool")
+        self.make("tools/tool/build/copy")  # inside another repository
+        self.make("trash/Trash/tool")
+        self.make("a/b/c/other-copy")
+        self.assertEqual(self.find(), {"octo/tool": [real, str(self.folder / "code/a/b/c/other-copy")]})
+
+    def test_worktree_ssh_alias_and_second_remote(self):
+        (self.folder / ".ssh").mkdir()
+        (self.folder / ".ssh" / "config").write_text("Host work other\n  HostName github.com\nHost x\n  HostName y\n")
+        real = self.make("tool", "git@work:octo/tool.git")
+        git(real, "commit", "--quiet", "--allow-empty", "-m", "First")
+        git(real, "remote", "add", "upstream", "https://github.com/guild/tool")
+        git(real, "worktree", "add", "--quiet", str(self.folder / "code" / "deep" / "tree"))
+        tree = str(self.folder / "code" / "deep" / "tree")
+        self.assertEqual(self.find(), {"octo/tool": [real, tree], "guild/tool": [real, tree]})
+
+    def test_remembered(self):
+        real = self.make("tool")
+        clones.remember({"octo/tool": [real, "/gone"], "octo/other": ["/gone"]})
+        self.assertEqual(clones.remembered(), {"octo/tool": [real]})
+
+    def test_state_and_pull(self):
+        source, copy = self.make("source"), str(self.folder / "copy")
+        git(source, "commit", "--quiet", "--allow-empty", "-m", "First")
+        git(self.folder, "clone", "--quiet", source, copy)
+        self.assertEqual(clones.state(copy, "main", git(copy, "rev-parse", "HEAD")), clones.State("up to date"))
+        git(source, "commit", "--quiet", "--allow-empty", "-m", "Second")
+        head = git(source, "rev-parse", "HEAD")
+        self.assertEqual(clones.state(copy, "main", head), clones.State("new commits on GitHub", True))
+        Path(copy, "new file").touch()
+        found = clones.state(copy, "main", head)
+        self.assertEqual(found, clones.State("new commits on GitHub · 1 uncommitted change", False))
+        Path(copy, "new file").unlink()
+        self.assertEqual(clones.pull(copy), "")
+        self.assertEqual(git(copy, "rev-parse", "HEAD"), head)
+        git(copy, "commit", "--quiet", "--allow-empty", "-m", "Mine")
+        self.assertEqual(clones.state(copy, "main", head).text, "1 commit not pushed")
+        git(source, "commit", "--quiet", "--allow-empty", "-m", "Third")
+        self.assertFalse(clones.state(copy, "main", git(source, "rev-parse", "HEAD")).can_pull)
+        self.assertIn("Nothing was changed", clones.pull(copy))
+        self.assertIn("Git cannot read it", clones.state(str(self.folder)).text)
+
+
+class Opening(TestCase):
+    def setUp(self):
+        super().setUp()
+        self.programs = self.folder / "bin"
+        self.programs.mkdir()
+        os.environ["PATH"] = str(self.programs)
+        self.replace(signin, "PLACES", ())
+        self.settings = config.load()
+        self.started = []
+        self.replace(launch, "_start", lambda command, folder=None: self.started.append((command, folder)))
+
+    def add(self, *names):
+        for name in names:
+            (self.programs / name).write_text("#!/bin/sh\n")
+            (self.programs / name).chmod(0o755)
+
+    def test_editors(self):  # F22
+        self.assertIsNone(launch.preferred_editor(self.settings))
+        self.add("codium", "cursor")
+        (self.folder / "data" / "flatpak" / "app" / "com.visualstudio.code").mkdir(parents=True)
+        self.assertEqual([editor.name for editor in launch.editors()], ["VS Code", "VSCodium", "Cursor"])
+        self.settings["editor"] = "cursor"
+        self.assertEqual(launch.preferred_editor(self.settings).name, "Cursor")
+        self.settings["editor"] = "zed"
+        code = launch.preferred_editor(self.settings)
+        launch.open_in_editor("/my dir/it's", code, self.settings)
+        launch.clone_in_editor("octo/tool", launch.editors()[1])
+        self.assertEqual(self.started[0][0], ["flatpak", "run", "com.visualstudio.code", "/my dir/it's"])
+        self.assertEqual(
+            self.started[1][0][1:],
+            ["--open-url", "vscodium://vscode.git/clone?url=https%3A%2F%2Fgithub.com%2Focto%2Ftool.git"],
+        )
+        (self.programs / "cursor").unlink()
+        with self.assertRaises(launch.Missing):
+            launch.open_in_editor("/tmp", next(e for e in launch.EDITORS if e.key == "cursor"), self.settings)
+
+    def test_terminals(self):  # F22
+        with self.assertRaises(launch.Missing):
+            launch.open_terminal("/tmp", self.settings)
+        self.add("gnome-terminal", "konsole", "xterm")
+        os.environ["XDG_CURRENT_DESKTOP"] = "KDE"
+        words = launch.terminal_command("/my dir/it's", "/bin/claude", self.settings)
+        self.assertEqual(words, [f"{self.programs}/konsole", "--workdir", "/my dir/it's", "-e", "/bin/claude"])
+        self.settings["terminal"] = "gnome-terminal"
+        words = launch.terminal_command("/my dir/it's", None, self.settings)
+        self.assertEqual(words, [f"{self.programs}/gnome-terminal", "--working-directory=/my dir/it's"])
+
+    def test_own_commands(self):
+        self.settings.update(terminal="own", terminal_command="myterm --in {folder} -e", editor_command="emacs -n")
+        self.assertEqual(launch.terminal_command("/a b", "x", self.settings), ["myterm", "--in", "/a b", "-e", "x"])
+        launch.open_in_editor("/a b", None, self.settings)
+        self.assertEqual(self.started[-1][0], ["emacs", "-n", "/a b"])
+        for line in ("", 'emacs "'):
+            self.settings["editor_command"] = line
+            if line:
+                with self.assertRaises(launch.Missing):
+                    launch.open_in_editor("/a b", None, self.settings)
+
+
+class SignIn(TestCase):
+    def test_order(self):
+        self.assertIsNone(signin.find())
+        os.environ["GITHUB_TOKEN"] = "one"
+        self.assertEqual(signin.find(), signin.SignIn("one", "the variable GITHUB_TOKEN"))
+        os.environ["GH_TOKEN"] = "two"
+        self.assertEqual(signin.find().token, "two")
+        os.environ["FAKE_GH"] = "three"
+        self.assertEqual(signin.find(), signin.SignIn("three", "GitHub CLI"))
+        self.assertNotIn("three", repr(signin.find()))
+
+    def test_old_github_cli(self):
+        program = self.folder / "gh"
+        program.write_text('#!/bin/sh\n[ "$2" = status ] || exit 1\necho "  ✓ Token: gho_old" >&2\n')
+        program.chmod(0o755)
+        self.replace(signin, "find_program", lambda name: str(program))
+        self.assertEqual(signin.find().token, "gho_old")
+
+    def test_no_keyring(self):
+        with self.assertRaises(signin.NoKeyring):
+            signin.keep_in_keyring("secret")
+
+
+class Notifications(TestCase):
+    @staticmethod
+    def item(url, kind, at="2026-06-01", repository=1, title="It crashes"):
+        return {
+            "url": url,
+            "kind": kind,
+            "at": at,
+            "repository": repository,
+            "name": "octo/tool",
+            "title": title,
+            "actor": "alice",
+        }
+
+    def test_one_line_for_each_page(self):
+        items = [self.item("a", "waiting"), self.item("a", "review"), self.item("b", "assigned", repository=None),
+                 self.item("c", "failed", repository=2), self.item("d", "failed", "2026-06-02")]  # fmt: skip
+        found = notify.visible(items, followed={1})
+        self.assertEqual(
+            [(item["url"], item["kind"]) for item in found], [("d", "failed"), ("a", "review"), ("b", "assigned")]
+        )
+        found = notify.visible(items, {1}, {"review": False, "waiting": True, "failed": True})
+        self.assertEqual([(item["url"], item["kind"]) for item in found], [("d", "failed"), ("a", "waiting")])
+
+    def test_text(self):
+        one = self.item("a", "waiting", title="commented on “It crashes”")
+        self.assertEqual(
+            notify.text_of([one]), ("1 item needs your attention", "tool: alice commented on “It crashes”")
+        )
+        title, body = notify.text_of([one] * 6)
+        self.assertEqual(title, "6 items need your attention")
+        self.assertEqual(body.splitlines()[-1], "and 2 more")
+
+    def test_without_a_desktop(self):
+        self.assertFalse(notify.send("Title", "Body"))
+
+
+if __name__ == "__main__":
+    unittest.main()

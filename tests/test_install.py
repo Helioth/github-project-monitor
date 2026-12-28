@@ -1,0 +1,115 @@
+"""install.sh in a home of its own: from a clone, from an archive, and alone. Installs no package."""
+
+import re
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+from helpers import ROOT, TestCase, private_home
+
+from gpm import ID, NAME, VERSION
+
+ADDRESS = "https://github.com/Helioth/github-project-monitor.git"
+
+
+class Install(TestCase):
+    def setUp(self):
+        super().setUp()
+        self.data = self.folder / "data"
+        self.entry = self.data / "applications" / f"{ID}.desktop"
+        self.copy = self.data / "github-project-monitor" / "program"
+        # The program as it is now, in a repository that stands for GitHub
+        self.source = self.folder / "source"
+        self.unpack(self.source)
+        self.git("init", "--quiet", "--initial-branch=main")
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "-m", "Now")
+
+    @staticmethod
+    def unpack(folder):
+        shutil.copytree(ROOT, folder, ignore=shutil.ignore_patterns(".git", "__pycache__", "data"))
+
+    def git(self, *arguments):
+        author = ["-c", "user.name=Test", "-c", "user.email=test@example.org"]
+        subprocess.run(["git", "-C", str(self.source), *author, *arguments], check=True)
+
+    def install(self, script, *arguments):
+        environment = private_home(self.folder)
+        environment.update(
+            GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{self.source}.insteadOf", GIT_CONFIG_VALUE_0=ADDRESS
+        )
+        return subprocess.run(
+            ["sh", str(script), *arguments],
+            env=environment, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+        )  # fmt: skip
+
+    def check(self, done, folder):
+        self.assertEqual(done.returncode, 0, done.stderr)
+        text = self.entry.read_text()
+        python, program = re.search(r'^Exec="(.+)" "(.+)"$', text, re.M).groups()
+        self.assertEqual(Path(program), folder / "github_project_monitor.py")
+        self.assertTrue(Path(re.search("^Icon=(.+)$", text, re.M)[1]).is_file())
+        shown = subprocess.run([python, str(folder / "collector.py"), "--version"], capture_output=True, text=True)
+        self.assertEqual(shown.stdout.strip(), f"{NAME} {VERSION}")
+
+    def test_clone_stays_where_it_is(self):
+        folder = self.folder / "my programs" / "Monitor"
+        shutil.copytree(self.source, folder)
+        for _ in range(2):
+            self.check(self.install(folder / "install.sh"), folder)
+        self.assertFalse(self.copy.exists())
+        history = self.data / "github-project-monitor" / "history.sqlite3"
+        history.parent.mkdir()
+        history.write_text("history")
+        self.assertEqual(self.install(folder / "install.sh", "--uninstall").returncode, 0)
+        self.assertFalse(self.entry.exists())
+        self.assertTrue(history.exists() and (folder / "github_project_monitor.py").exists())
+
+    def test_archive_is_copied(self):
+        folder = self.folder / "github-project-monitor-main"
+        self.unpack(folder)
+        for _ in range(2):
+            self.check(self.install(folder / "install.sh"), self.copy)
+        shutil.rmtree(folder)
+        self.check(self.install(self.copy / "install.sh"), self.copy)
+        self.assertEqual(self.install(self.copy / "install.sh", "--uninstall").returncode, 0)
+        self.assertFalse(self.entry.exists() or self.copy.exists())
+
+    def test_script_alone_gets_the_program(self):
+        script = self.folder / "download" / "install.sh"
+        script.parent.mkdir()
+        shutil.copy(ROOT / "install.sh", script)
+        for _ in range(2):
+            self.check(self.install(script), self.copy)
+        self.assertTrue((self.copy / ".git").exists(), "it could not be updated")
+
+    def test_after_version_2(self):
+        """The old menu entry is replaced, and the daily collection keeps its time."""
+        old = self.data / "applications" / "github-project-monitor.desktop"
+        old.parent.mkdir(parents=True)
+        old.write_text(f'Exec=/usr/bin/python3 "{self.source}/github_project_monitor.py"\n')
+        units = self.folder / "config" / "systemd" / "user"
+        units.mkdir(parents=True)
+        (units / "github-project-monitor.timer").write_text("[Timer]\nOnCalendar=*-*-* 08:20:00\n")
+        (units / "github-project-monitor.timer.enabled").touch()
+        self.check(self.install(self.source / "install.sh"), self.source)
+        self.assertFalse(old.exists())
+        self.assertIn("08:20:00", (units / "github-project-monitor.timer").read_text())
+        self.assertIn(f'"{self.source}/collector.py" "--once"', (units / "github-project-monitor.service").read_text())
+
+    def test_what_is_refused(self):
+        folder = self.folder / "100% $HOME"
+        shutil.copytree(self.source, folder)
+        done = self.install(folder / "install.sh")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("name of a folder", done.stderr)
+        self.assertFalse(self.entry.exists())
+        done = self.install(ROOT / "install.sh", "--everything")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("Unknown option", done.stderr)
+        self.assertIn("--uninstall", self.install(ROOT / "install.sh", "--help").stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

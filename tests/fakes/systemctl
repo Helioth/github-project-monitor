@@ -1,0 +1,11 @@
+#!/bin/sh
+# A systemd of the user that only knows the folder of the tests. FAKE_SYSTEMD=no: there is none.
+units="$XDG_CONFIG_HOME/systemd/user"
+[ "$1" = --user ] && [ "${FAKE_SYSTEMD:-yes}" = yes ] || exit 1
+echo "$*" >> "$XDG_STATE_HOME/systemctl.log"
+case "$2" in
+    enable) [ -f "$units/$3" ] && touch "$units/$3.enabled" ;;
+    disable) rm -f "$units/$4.enabled" ;;
+    is-enabled) [ -f "$units/$3.enabled" ] ;;
+    cat) cat "$units/$3" ;;
+esac

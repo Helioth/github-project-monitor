@@ -1,0 +1,90 @@
+"""One desktop notification for what is new and needs your attention. Silent without a desktop."""
+
+import os
+import subprocess
+import sys
+
+from . import ID, NAME, config
+
+WAIT = 600  # seconds during which a click on the notification opens the window
+SHOWN = 4
+SENTENCES = {
+    "review": "{actor} asks for your review: {title}",
+    "assigned": "Assigned to you: {title}",
+    "failed": "Tests failed on {title}",
+    "waiting": "{actor} {title}",
+}
+
+
+def sentence(item):
+    """What an item that needs attention is about."""
+    return SENTENCES[item["kind"]].format(actor=item["actor"], title=item["title"])
+
+
+def visible(items, followed, kinds=None):
+    """One item for each page, about what is followed or belongs to others, the most pressing reason first."""
+    order = list(SENTENCES)
+    chosen = {}
+    for item in items:
+        if kinds is not None and not kinds.get(item["kind"]):
+            continue
+        if item["repository"] is not None and item["repository"] not in followed:
+            continue
+        kept = chosen.get(item["url"])
+        if kept is None or order.index(item["kind"]) < order.index(kept["kind"]):
+            chosen[item["url"]] = item
+    return sorted(chosen.values(), key=lambda item: item["at"], reverse=True)
+
+
+def text_of(items):
+    """Title and body of the notification."""
+    title = "1 item needs your attention" if len(items) == 1 else f"{len(items)} items need your attention"
+    lines = [f"{item['name'].split('/')[-1]}: {sentence(item)}" for item in items[:SHOWN]]
+    if len(items) > SHOWN:
+        lines.append(f"and {len(items) - SHOWN} more")
+    return title, "\n".join(lines)
+
+
+def send(title, body, wait=WAIT):
+    """Shows the notification, then waits a while for a click. Returns whether it was shown."""
+    socket = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "bus")
+    if os.path.exists(socket):  # a task of cron does not know the desktop
+        os.environ.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={socket}")
+    try:
+        from gi.repository import Gio, GLib
+    except ImportError:
+        return False
+    service = "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications"
+    escaped = GLib.markup_escape_text(body)
+    icon = str(config.PROGRAM / "assets" / "github-project-monitor.svg")
+    hints = {"desktop-entry": GLib.Variant("s", ID), "category": GLib.Variant("s", "network")}
+    arguments = GLib.Variant("(susssasa{sv}i)", (NAME, 0, icon, title, escaped, ["default", "Open"], hints, -1))
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        number = bus.call_sync(*service, "Notify", arguments, None, Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+    except GLib.Error:
+        return False
+    if not wait or not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return True
+    loop = GLib.MainLoop()
+
+    def answered(_bus, _sender, _path, _interface, signal, parameters):
+        if parameters.unpack()[0] == number:
+            if signal == "ActionInvoked":
+                open_window()
+            loop.quit()
+
+    for signal in ("ActionInvoked", "NotificationClosed"):
+        bus.signal_subscribe(service[0], service[2], signal, service[1], None, Gio.DBusSignalFlags.NONE, answered)
+    GLib.timeout_add_seconds(wait, loop.quit)
+    loop.run()
+    return True
+
+
+def open_window():
+    program = config.PROGRAM / "github_project_monitor.py"
+    command = [sys.executable, str(program)]
+    # Started by a timer, this process ends soon, and systemd would end the window with it
+    if "INVOCATION_ID" in os.environ:
+        command = ["systemd-run", "--user", "--collect", "--quiet", *command]
+    subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True)
