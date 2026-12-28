@@ -131,7 +131,8 @@ class State:
 def _git(path, *arguments, timeout=20):
     try:
         return subprocess.run(
-            ["git", "--no-optional-locks", "-C", str(path), *arguments],
+            # fsmonitor is a command that a clone can bring with it
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(path), *arguments],
             env={**os.environ, **QUIET}, stdin=subprocess.DEVNULL, capture_output=True,
             encoding="utf-8", errors="replace", timeout=timeout,
         )  # fmt: skip

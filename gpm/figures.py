@@ -154,7 +154,8 @@ def _flow_figure(repositories, metric, period, first, today):
     days = {day for r in repositories for day in r.series[metric.key] if day >= first}
     expected = (today - max(first, min(r.born for r in repositories))).days + 1
     if len(days) < history.ENOUGH * min(expected, max(1, expected - 2)):  # GitHub is up to two days late
-        note = f"{len(days)} of {expected} days known"
+        note = f"{len(days)} of {expected} days"
+        help_lines.append(f"Only {len(days)} of these {expected} days are known.")
     change = ""
     if period != "all":
         comparison = _compare(repositories, metric.key, int(period), today)
@@ -204,13 +205,21 @@ def _stock_figure(repositories, metric, period, first, today):
         return Figure(None, words.UNKNOWN, note="no data yet", help=metric.help)
     value = sum(series[max(series)] for series in known)
     gained = None if period == "all" else sum(history.change(series, first, today) or 0 for series in known)
-    note, last = "", max(map(max, known))
+    note, explained, last = "", "", max(map(max, known))
     since = min((day for series in known for day in series if day >= first), default=None)
     if last < today - 2 * ONE_DAY:
-        note = f"on {words.day(last, year=last.year != today.year)}"
+        note, explained = f"on {words.day(last, year=last.year != today.year)}", "Nothing more recent is known."
     elif since and since > max(first, min(r.born for r in repositories)) + ONE_DAY:
-        note = f"known since {words.day(since, year=since.year != today.year)}"
-    return Figure(value, words.number(value), words.signed(gained), gained, note, metric.help)
+        note = f"since {words.day(since, year=since.year != today.year)}"
+        explained = "Nothing is known before."
+    return Figure(
+        value,
+        words.number(value),
+        words.signed(gained),
+        gained,
+        note,
+        "\n".join(filter(None, [metric.help, explained])),
+    )
 
 
 # ---------------------------------------------------------------------------- chart

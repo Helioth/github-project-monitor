@@ -1,60 +1,76 @@
 # GitHub Project Monitor
 
-**Version 2.0** — a GTK 3 desktop dashboard for monitoring all public repositories owned by the authenticated GitHub account.
+**What needs your attention on GitHub, and how your projects evolve, for years.** A small desktop program for Linux.
 
-## Features
+GitHub shows the visitors of a repository for the last 14 days, then forgets them. This program reads them every day and keeps them on your computer. It also recovers the past that GitHub still knows: stars, forks, issues and pull requests since the first day of each repository.
 
-- Discovers public repositories owned by `Helioth` dynamically.
-- Tracks stars, watchers, forks, open issues and pull requests.
-- Makes explicit work visible with an **ACTION REQUIRED** status for issues assigned to the authenticated account and pull requests requesting their review.
-- Records release-asset download counts as daily snapshots.
-- Collects daily views and clone counts when the GitHub token has repository administrator access.
-- Displays historical charts over 30, 90 and 365 days.
-- Tracks top contributors and recent external issues, pull requests and comments.
-- Maintains a local activity feed with unread alerts for new external activity.
-- Provides repository menus for GitHub, VS Code, Claude Code, commit history, releases, issues and pull requests.
-- Provides application update checks and fast-forward installation, plus fetch-only update checks for local repositories.
-- Shows the application version in the window title and About dialog.
-- Stores observations locally in SQLite.
+![The window with invented repositories: a list, four figures, a chart of the views](docs/window-light.png)
 
-## Requirements
+- **What waits for you**, on top: review requests, issues assigned to you, failed tests of the default branch, issues and comments from other people without an answer.
+- **How it evolves**: views, visitors, downloads, stars, clones, forks and more, by day, week, month or year, compared with the period before, with your releases on the chart.
+- **Where visitors come from** and which pages they read.
+- **Your local clones**: their state, a pull in one click, and “Open in” VS Code, VSCodium, Cursor, Windsurf, Zed, a terminal, or with your own command. Without a clone, VS Code makes one, or the repository opens in the editor of the browser.
+- One notification a day at most, only if something new needs you.
+- Light or dark, like your desktop.
 
-Linux, Python 3, GTK 3 introspection, Requests, Git and GitHub CLI (`gh`) authenticated with an account that can access the repositories.
+![The same window in the dark theme: a year of stars of one repository, and its local clone](docs/window-dark.png)
 
-On Linux Mint:
+## Installation
+
+On any Linux distribution:
 
 ```bash
-sudo apt install python3-gi gir1.2-gtk-3.0 python3-requests gh git
-gh auth login
+git clone https://github.com/Helioth/github-project-monitor.git
+cd github-project-monitor
+./install.sh
 ```
 
-## Run
+`install.sh` asks before it installs what is missing (Python 3.9 or later, GTK 3, GitHub CLI), then adds the program to the menu of your account. It also works from the ZIP archive of GitHub, but only a clone receives the updates, which are in the menu under **About**.
+
+- Distributions where it was tested: Debian 12, Ubuntu 22.04, Fedora, AlmaLinux 9, openSUSE Tumbleweed, Arch Linux and Alpine Linux. It also knows their relatives. Elsewhere, it tells what to install.
+- To remove it: `./install.sh --uninstall`. The history and the settings are kept.
+
+## First start
+
+1. **Sign in.** The program uses [GitHub CLI](https://cli.github.com): run `gh auth login` once. Or paste a token, which is kept in the keyring of the desktop. The variables `GH_TOKEN` and `GITHUB_TOKEN` work too.
+2. **Choose your repositories.** The public ones are ticked. Private ones, forks, archived ones and those of your organisations are up to you, now or later in the preferences. You can also follow the repositories of other people, by name.
+3. **Leave the daily collection on.** It uses systemd, or cron. Without either, open the window at least every ten days.
+
+## What the figures mean
+
+| Figure | What it is | What it is not |
+| --- | --- | --- |
+| Views | pages of the repository opened on GitHub | visits of your web site |
+| Visitors/day | different people in one day, on average | a number of different people over a month: GitHub does not tell it, so it is never shown |
+| Clones, cloners/day | copies made with Git, most of them by machines | users |
+| Downloads | downloads of the files of the releases | downloads of the source archives, which GitHub does not count |
+| Stars | present total; in the past, the stars given | stars taken back before the first collection |
+
+- **Unknown is never zero.** A day that nobody collected is a hatched gap on the chart. Periods are compared only when nine days out of ten are known in both.
+- **The last days are pale**: GitHub publishes the traffic up to two days late, in UTC, and may still correct it.
+- **Traffic is private**: GitHub shows it only to those who can push to the repository.
+
+More in [How it works](docs/how-it-works.md).
+
+## Privacy
+
+Everything stays on your computer. The program talks to GitHub only, reads and never writes there. No account, no telemetry. The token stays where you put it: in GitHub CLI, in the environment or in the keyring, never in a file of this program.
+
+| What | Where |
+| --- | --- |
+| History | `~/.local/share/github-project-monitor/history.sqlite3` |
+| Settings | `~/.config/github-project-monitor/settings.json` |
+
+## Command line
 
 ```bash
-python3 github_project_monitor.py
+./collector.py --once              # collect now, as the timer does
+./collector.py --status            # what is known, and since when
+./collector.py --export FILE.zip   # the whole history, with CSV tables
+./collector.py --import FILE       # adds an export, nothing is counted twice
+./collector.py --daily 08:30       # collect every day at this time; “off” stops it
 ```
 
-Click **Refresh now** for an immediate collection. The collector can also run headlessly:
+## More
 
-```bash
-python3 collector.py --once
-```
-
-## Automatic daily collection
-
-The desktop installation uses a systemd user timer to collect once per day and write to the local SQLite database in `data/`.
-
-## Data and limitations
-
-- GitHub Traffic provides a rolling 14-day window. The application samples daily buckets and retains them in SQLite, extending the local history over time.
-- Traffic endpoints require suitable repository permissions; public visibility alone does not grant access. The app labels unavailable traffic rather than treating it as zero.
-- Release download counts are cumulative GitHub asset counters. GitHub-generated source ZIP downloads are not counted.
-- A clone or asset download does not prove that software was installed or executed.
-- GitHub does not disclose the identities of visitors or cloners.
-- Action-required detection currently covers explicit issue assignments and pull-request review requests to the authenticated account. It does not infer a task from ordinary mentions or general discussion.
-- External activity alerts are generated between successful collections. The first run establishes a baseline without generating a flood of historical alerts.
-- Local repository update checks use `git fetch`; they do not merge or overwrite working-tree changes. Application updates use `git pull --ff-only` and refuse to proceed when local changes are present.
-
-## License
-
-MIT
+[Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT licence](LICENSE). By Helioth.

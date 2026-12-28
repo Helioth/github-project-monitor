@@ -60,7 +60,7 @@ class Figures(unittest.TestCase):
         self.assertIn("1 of 2 repositories", both.help)
 
     def test_incomplete_period_is_said(self):
-        self.assertEqual(self.figure("views", repository(views=daily(14, 3))).note, "14 of 30 days known")
+        self.assertEqual(self.figure("views", repository(views=daily(14, 3))).note, "14 of 30 days")
         self.assertEqual(self.figure("views", repository(views=daily(29, 3))).note, "")
         self.assertEqual(self.figure("views", repository(born="2026-06-10", views=daily(5, 3))).note, "")
 
@@ -74,7 +74,7 @@ class Figures(unittest.TestCase):
         tool, other = repository(stars=stars), repository(2, stars={TODAY: 5})
         self.assertEqual((self.figure("stars", tool).value, self.figure("stars", tool).change), ("100", "+30"))
         self.assertEqual(self.figure("stars", tool, other).value, "105")
-        self.assertEqual(self.figure("stars", other).note, "known since 15 Jun")
+        self.assertEqual(self.figure("stars", other).note, "since 15 Jun")
 
 
 class Drawings(unittest.TestCase):

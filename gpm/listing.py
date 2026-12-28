@@ -77,7 +77,11 @@ class RepositoryList(Gtk.ScrolledWindow):
 
     def show_repositories(self, repositories, columns, period, today):
         """Updates the rows in place: the selection, the order and the position are kept."""
-        if columns != self.columns:
+        if self.columns is None:
+            self._make_columns(columns)
+            order = (1, Gtk.SortType.DESCENDING) if columns else (0, Gtk.SortType.ASCENDING)
+            self.sorted.set_sort_column_id(*order)
+        elif columns != self.columns:
             self._make_columns(columns)
         available = [r for r in repositories if not r.row["gone"]]
         owners = {r.name.split("/")[0] for r in repositories}

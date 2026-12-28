@@ -134,7 +134,7 @@ class Panel(Gtk.ScrolledWindow):
         self.pull.hide()
         self.folder = folders[0] if folders else None
         self.clone_text.set_tooltip_text(self.folder)
-        self.clone_text.set_text("Local clone: reading its state…" if folders else "No local clone on this computer")
+        self.clone_text.set_text("Clone: reading its state…" if folders else "No local clone on this computer")
         if folders:
             row, folder = self.single.row, self.folder
             in_background(
@@ -145,13 +145,13 @@ class Panel(Gtk.ScrolledWindow):
 
     def _state_read(self, folder, state):
         if folder == self.folder and isinstance(state, clones.State):
-            self.clone_text.set_text(f"Local clone: {state.text}")
+            self.clone_text.set_text(f"Clone: {state.text}")
             self.pull.set_visible(state.can_pull)
 
     def _pull(self):
         folder = self.folder
         self.pull.set_sensitive(False)
-        self.clone_text.set_text("Local clone: bringing the new commits…")
+        self.clone_text.set_text("Clone: bringing the new commits…")
 
         def done(problem):
             self.pull.set_sensitive(True)

@@ -1,0 +1,51 @@
+# Contributing
+
+Bug reports and pull requests are welcome, one subject at a time. This is a spare-time project: answers may take a while.
+
+## Setting up
+
+```bash
+git clone https://github.com/Helioth/github-project-monitor.git
+cd github-project-monitor
+./install.sh
+./run_tests.sh
+```
+
+The tests take about half a minute. They need `git`, and for the window `xvfb-run` and `dbus-run-session` (packages `xvfb` and `dbus` on Debian and Ubuntu). They use an invented GitHub on your own computer, and folders of their own: neither your history, nor your desktop, nor your account is touched.
+
+| Command | What it does |
+| --- | --- |
+| `cd tests && python3 -m unittest test_collect` | one file |
+| `PICTURES=/tmp/pictures ./run_tests.sh` | keeps a picture of what the window tests show (the folder must exist) |
+| `tests/distributions.sh` | installs and tries the program in containers of other distributions (Docker, several hundred MB) |
+| `tests/screenshot.py` | makes the pictures of the README again |
+| `ruff check . && ruff format .` | style; the settings are in `pyproject.toml` |
+
+## The code
+
+Python 3.9 or later, with its standard library, PyGObject and pycairo. Nothing else.
+
+| Files in `gpm/` | Role |
+| --- | --- |
+| `github.py`, `queries.py`, `signin.py` | GitHub: requests, questions and answers, sign-in |
+| `collect.py`, `running.py` | one collection; never two at once |
+| `store.py`, `legacy.py`, `exchange.py` | the history: tables and merge rules, version 2.0, export and import |
+| `history.py`, `figures.py`, `scale.py`, `words.py` | calculations: totals, comparisons, charts, texts. No window, no file, no network |
+| `clones.py`, `launch.py`, `schedule.py`, `notify.py`, `update.py` | the computer: clones, editors, timer, notifications, updates |
+| `window.py`, `listing.py`, `panel.py`, `chart.py`… | the window |
+| `command.py` | the command line |
+
+Rules that matter:
+
+1. Only an answer of GitHub writes data. Unknown is never zero.
+2. A good value is never replaced by a worse one, and merging twice changes nothing.
+3. A number shown says what it is. Unique visitors are never added.
+4. A correction comes with a test that fails without it.
+
+## Releases
+
+The version is in `gpm/__init__.py`. A release is that number, its entry in `CHANGELOG.md`, a commit on `main` and a tag `vX.Y.Z`. The programs already installed follow `main`: it must always work.
+
+## Ideas for later
+
+Without any promise: a calendar of the activity, targets (“tell me at 100 stars”), comments of the user on the chart, other forges such as GitLab or Forgejo, a report to share, packages (Flatpak, AUR).

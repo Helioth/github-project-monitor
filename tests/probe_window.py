@@ -38,7 +38,7 @@ from gpm.listing import EVERYTHING
 from gpm.preferences import Preferences
 from gpm.store import open_history, stamp, utc_now
 
-BUS = os.environ["DBUS_SESSION_BUS_ADDRESS"]
+BUS = os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")  # optional: without it, the desktop cannot be followed
 APPLICATION = module.Application()
 APPLICATION.register(None)
 PICTURES = os.environ.get("PICTURES")
@@ -98,20 +98,21 @@ def dialogs():
     return [w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.Dialog) and w.get_visible()]
 
 
-DESKTOP = Desktop()
+DESKTOP = Desktop() if BUS else None
 
 
 def setUpModule():
     """The desktop is dark when the program starts: this is read, then followed."""
     APPLICATION.show_theme("system")
-    wait(lambda: APPLICATION.appearance.desktop == DESKTOP.DARK)
-    DESKTOP.ask_for(DESKTOP.LIGHT)
+    if DESKTOP:
+        wait(lambda: APPLICATION.appearance.desktop == DESKTOP.DARK)
+        DESKTOP.ask_for(DESKTOP.LIGHT)
 
 
 class Windows(TestCase):
     def setUp(self):
         super().setUp()
-        os.environ["DBUS_SESSION_BUS_ADDRESS"] = BUS  # a private one: see the end of this file
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = BUS or os.environ["DBUS_SESSION_BUS_ADDRESS"]
         self.replace(config, "PROGRAM", ROOT)
         self.fake = FakeGitHub(now=stamp(utc_now()))
         self.addCleanup(self.fake.close)
@@ -363,7 +364,7 @@ class Main(Windows):
         self.history(1, 30)
         folder = str(self.folder / "code" / "paper-lantern")
         self.replace(clones, "find", lambda _folders: {"octo/paper-lantern": [folder]})
-        self.replace(clones, "state", lambda *_: clones.State("clean, 2 commits behind GitHub", can_pull=True))
+        self.replace(clones, "state", lambda *_: clones.State("2 commits behind GitHub", can_pull=True))
         pulled = []
         self.replace(clones, "pull", pulled.append)
         window = self.open()
@@ -391,6 +392,16 @@ class Main(Windows):
 
 
 class Themes(Windows):
+    def test_choice(self):
+        self.history(1, 30)
+        window = self.open()
+        for theme in ("dark", "light"):
+            window.settings["theme"] = theme
+            window.settings_changed("theme")
+            settle(0.05)
+            self.assertIs(is_dark(window), theme == "dark")
+
+    @unittest.skipUnless(DESKTOP, "there is no bus")
     def test_follows_the_desktop_while_running(self):
         self.history(3, 60)
         window = self.open()
@@ -400,11 +411,6 @@ class Themes(Windows):
         DESKTOP.ask_for(DESKTOP.LIGHT)
         self.assertFalse(is_dark(window))
         self.picture(window, "theme-light")
-        for theme, dark in (("dark", True), ("light", False), ("system", False)):
-            window.settings["theme"] = theme
-            window.settings_changed("theme")
-            settle(0.05)
-            self.assertIs(is_dark(window), dark, theme)
 
 
 class PreferencesTabs(Windows):

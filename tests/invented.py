@@ -18,6 +18,16 @@ NAMES = [
     "quiet-metronome",
     "seed-library",
 ]
+TITLES = [
+    "The clock stops at midnight",
+    "Larger letters for the headings",
+    "It starts slowly on an old computer",
+    "Crash when the file is empty",
+    "Could it work without a network?",
+    "Translate the menus into Spanish",
+    "Add a dark theme",
+]
+PEOPLE = [("alice", "bob"), ("carol", "dan"), ("erin", "frank")]
 
 
 def fill(store, repositories=5, length=730, gap=(400, 440), organisation=False, long_names=False):
@@ -81,16 +91,17 @@ def _repository(store, chance, now, read_at, name, github_id, length, gap):
     store.save_sources(number, "page", today.isoformat(), [
         (path, 35 * size, 20 * size), (f"{path}/releases", 9 * size, 5 * size), (f"{path}/issues", 4, 2)])  # fmt: skip
     url = f"https://github.com/{name}/issues/7"
+    title, author, other = TITLES[github_id % len(TITLES)], *PEOPLE[github_id % len(PEOPLE)]
+    opened, commented = stamp(now - timedelta(days=2, hours=github_id % 40)), stamp(now - timedelta(hours=5 + size))
     events = [
-        {"url": url, "kind": "issue", "title": "The clock stops at midnight", "actor": "alice",
-         "at": stamp(now - timedelta(days=2)), "text": "It works again after a restart."},
-        {"url": f"{url}#issuecomment-1", "kind": "comment", "title": "The clock stops at midnight", "actor": "bob",
-         "at": stamp(now - timedelta(hours=5)), "text": "Same here."},
+        {"url": url, "kind": "issue", "title": title, "actor": author, "at": opened, "text": "Since the last version."},
+        {"url": f"{url}#issuecomment-1", "kind": "comment", "title": title, "actor": other, "at": commented,
+         "text": "Same here."},
     ]  # fmt: skip
     waiting = {}
     if github_id % 4 == 1:
-        waiting[url] = {"url": url, "repository": number, "name": name, "at": stamp(now - timedelta(hours=5)),
-                        "actor": "bob", "title": "commented on “The clock stops at midnight”"}  # fmt: skip
+        waiting[url] = {"url": url, "repository": number, "name": name, "at": commented, "actor": other,
+                        "title": f"commented on “{title}”"}  # fmt: skip
     store.save_activity(number, "issue", events, waiting, read_at)
     if github_id % 4 == 0:
         failed = {"url": f"https://github.com/{name}/commit/c0ffee/checks", "repository": number, "name": name,
