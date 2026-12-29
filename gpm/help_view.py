@@ -18,6 +18,7 @@ SIZES = {1: "x-large", 2: "x-large", 3: "large"}
 class HelpWindow(Gtk.Window):
     def __init__(self, layout, save):
         super().__init__(title=f"Help – {NAME}")
+        Gtk.WindowGroup().add_window(self)  # it can be read while another window waits for an answer
         self.place = Place(self, "help", layout, save, (940, 720))
         self.parts = {}  # {title: its widget}, those that have a line on the left
         self.titles = {}  # {document: its first title}

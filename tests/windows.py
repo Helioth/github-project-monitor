@@ -95,6 +95,16 @@ def wheel(choices):
     settle(0.05)
 
 
+def scroll(area):
+    """A notch of the wheel over what a bar moves. Returns where the bar is then."""
+    event = Gdk.Event.new(Gdk.EventType.SCROLL)
+    event.window, event.direction = area.get_child().get_window(), Gdk.ScrollDirection.DOWN
+    event.set_device(Gdk.Display.get_default().get_default_seat().get_pointer())
+    Gtk.main_do_event(event)
+    settle(0.05)
+    return area.get_vadjustment().get_value()
+
+
 def find_button(widget, text):
     return next(
         b for b in every(widget, Gtk.Button) if b.get_visible() and text in (b.get_label(), b.get_tooltip_text())

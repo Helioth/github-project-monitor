@@ -29,6 +29,7 @@ from windows import (  # noqa: F401
     every,
     find_button,
     resize,
+    scroll,
     settle,
     setUpModule,
     wait,
@@ -800,6 +801,23 @@ class Help(Windows):
         self.assertGreater(len(seen), 5)
         window.destroy()
         self.assertFalse(pages.get_mapped(), "it is closed with the window")
+
+    def test_it_is_never_blocked(self):
+        """It can be read beside the preferences of the first start, or a message, that block the other windows."""
+        self.settings["ready"] = False
+        window = self.open()
+        page = every(window.stack.get_visible_child(), Gtk.ScrolledWindow)[0]
+        resize(window, 700, 300)
+        self.assertGreater(scroll(page), 0)
+        page.get_vadjustment().set_value(0)
+        window.show_preferences("Data")
+        find_button(window.preferences, "Help").clicked()
+        wait(window.help.get_mapped)
+        settle()
+        self.assertEqual(scroll(page), 0, "the preferences block this window")
+        window.help.scroll.get_vadjustment().set_value(0)
+        self.assertGreater(scroll(window.help.scroll), 0)
+        window.preferences.destroy()
 
     def test_it_opens_soon(self):
         """GTK also measures a text at its smallest width: with one letter in each line, all of it takes seconds."""
