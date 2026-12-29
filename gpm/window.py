@@ -111,7 +111,7 @@ class Window(Gtk.ApplicationWindow):
                 reason = "Something in it cannot be read, and there is no good copy of it"
             self._close()
             if str(config.data_folder()) not in reason:
-                reason = f"{reason}: {config.history_file()}"
+                reason = f"{reason.rstrip('.')}: {config.history_file()}"
             self.problem.set_text(f"The history cannot be opened.\n\n{reason}")
             self._show_page("problem")
             self._show_message()
@@ -257,7 +257,7 @@ class Window(Gtk.ApplicationWindow):
         self.add_accel_group(keys)
         for key, action in {
             "F5": self.collect, "F1": self.show_help, "<Control>q": self.destroy,
-            "<Control>f": self.search.grab_focus, "<Control>comma": self.show_preferences,
+            "<Control>f": self._start_search, "<Control>comma": self.show_preferences,
         }.items():  # fmt: skip
             keys.connect(
                 *Gtk.accelerator_parse(key), Gtk.AccelFlags.VISIBLE, lambda *_, action=action: action() or True
@@ -286,7 +286,7 @@ class Window(Gtk.ApplicationWindow):
         self.reload()
         if not self.store:
             return  # another one took its place, which cannot be opened: the window says so
-        self.list.names.grab_focus()
+        self._give_keyboard()
         self.find_clones()
         in_background(self, schedule.state, self._schedule_read)
         in_background(self, update.replace_old_entry, lambda _: None)
@@ -332,6 +332,8 @@ class Window(Gtk.ApplicationWindow):
         self.choose.set_visible(not self.following)
         self._show_page("content" if self.repositories else "nothing")
         self._show_selected()
+        if not self.get_focus():  # what had it is not shown any more
+            self._give_keyboard()
 
     def _select(self, number):
         self.selected = number
@@ -341,6 +343,16 @@ class Window(Gtk.ApplicationWindow):
     def _sorted(self, order):
         self.settings["sort"] = order
         self._save_settings()
+
+    def _give_keyboard(self):
+        """To what the page is for. What is not shown would take it too, and nobody could use it any more."""
+        widget = self.list.names if self.stack.get_visible_child_name() == "content" else self.choose
+        if widget.get_visible():
+            widget.grab_focus()
+
+    def _start_search(self):
+        if self.tools.get_visible():
+            self.search.grab_focus()
 
     def _choose_found(self, entry):
         self.list.search(entry.get_text())  # the last letters may have been typed just now
@@ -352,7 +364,7 @@ class Window(Gtk.ApplicationWindow):
         if not (self.search.get_text() or self.search.is_focus()):
             return False
         self.search.set_text("")
-        self.list.names.grab_focus()
+        self._give_keyboard()
         return True
 
     def _show_selected(self):

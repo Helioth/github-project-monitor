@@ -274,6 +274,53 @@ class FirstStart(Windows):
         self.assertGreater(len(window.repositories[0].series["views"]), 35)
         wait(lambda: not window.following)
 
+    def test_the_keyboard_is_never_lost(self):  # U8
+        """What is not shown would take it too: the search there, then the list while no repository is followed."""
+        self.settings["ready"] = False
+        os.environ["GH_TOKEN"] = "invented"
+        self.fake.organisations = {"octo-guild": None}
+        self.fake.add("octo/tool")
+        window = self.open()
+        page = window.stack.get_visible_child()
+        wait(page.start.get_sensitive)
+
+        def after(key, state=0):
+            Gtk.accel_groups_activate(window, key, state)
+            return window.get_focus()
+
+        control = Gdk.ModifierType.CONTROL_MASK
+        page.other.entry.grab_focus()
+        self.assertIs(after(Gdk.KEY_f, control), page.other.entry)
+        tick = find_button(page, "Those of the organisation (octo-guild)")
+        for _ in range(2):  # then off again
+            tick.grab_focus()
+            tick.clicked()  # with the Space key
+            wait(page.sign_in.again.get_sensitive)
+            self.assertIs(window.get_focus(), tick, "GitHub was looked at, and it stays")
+        page.choice._toggled(page.choice.model[0])
+        self.fake.delay = 0.5
+        page.start.clicked()
+        wait(lambda: window.following)
+        self.assertIs(after(Gdk.KEY_f, control), window.search)
+        self.assertIs(after(Gdk.KEY_Escape), window.search, "there is no button at this moment")
+        self.fake.delay = 0
+        window.set_focus(None)  # as when a button that has it cannot be used any more
+        wait(lambda: not window.following)
+        self.assertEqual(window.stack.get_visible_child_name(), "nothing")
+        self.assertIs(window.get_focus(), window.choose)
+        self.assertIs(after(Gdk.KEY_f, control), window.search)
+        self.assertIs(after(Gdk.KEY_Escape), window.choose)
+        [tool] = [row["id"] for row in window.store.repositories()]
+        for start, kept in ((window.choose, window.list.names), (window.search, window.search)):
+            start.grab_focus()
+            window.store.choose(tool, True)
+            window.reload()
+            self.assertEqual((window.stack.get_visible_child_name(), window.get_focus()), ("content", kept))
+            window.list.names.grab_focus()
+            window.store.choose(tool, False)
+            window.reload()
+            self.assertEqual((window.stack.get_visible_child_name(), window.get_focus()), ("nothing", window.choose))
+
     def test_without_a_repository_of_its_own(self):
         """An account whose repositories belong to an organisation, or that only follows those of others."""
         self.settings["ready"] = False
@@ -1631,6 +1678,8 @@ class Damaged(Windows):
         self.assertEqual(window.stack.get_visible_child_name(), "problem")
         self.assertFalse(window.tools.get_visible())
         self.assertFalse(window.problem.get_can_focus())  # else its text would be selected
+        Gtk.accel_groups_activate(window, Gdk.KEY_f, Gdk.ModifierType.CONTROL_MASK)
+        self.assertFalse(window.search.is_focus(), "it is not shown, and would take the keyboard for nothing")
         preferences, help_page, about_dialog = window.menu.get_children()
         preferences.activate()
         book = window.preferences.book
@@ -1680,6 +1729,7 @@ class Damaged(Windows):
         store.close()
         window = self.open()
         self.assertIn("later version", window.problem.get_text())
+        self.assertIn(f"The history was not changed: {config.history_file()}", window.problem.get_text())
         self.picture(window, "damaged-later-version")
         self.check_that_the_menu_works(window)
         with sqlite3.connect(config.history_file()) as connection:

@@ -123,18 +123,22 @@ class AccountChoice(Gtk.Box):
         self.settings, self.changed = settings, changed
 
     def show_account(self, account):
+        logins = filter(None, [account.login, *account.organisations])
+        ticks = {login: self.settings["accounts"].get(login, login == account.login) for login in logins}
+        if ticks == {check.login: check.get_active() for check in self.get_children()}:
+            return  # one of them may have the keyboard
         clear(self)
-        for login in filter(None, [account.login, *account.organisations]):
-            active = self.settings["accounts"].get(login, login == account.login)
+        for login, active in ticks.items():
             whose = "Your repositories" if login == account.login else "Those of the organisation"
             check = Gtk.CheckButton(label=f"{whose} ({login})", active=active)
-            check.connect("toggled", self._toggled, login)
+            check.login = login
+            check.connect("toggled", self._toggled)
             self.add(check)
         self.show_all()
 
-    def _toggled(self, check, login):
-        self.settings["accounts"][login] = check.get_active()
-        self.changed(login, check.get_active())
+    def _toggled(self, check):
+        self.settings["accounts"][check.login] = check.get_active()
+        self.changed(check.login, check.get_active())
 
 
 class OtherRepository(Gtk.Box):
