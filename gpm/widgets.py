@@ -175,6 +175,7 @@ class Split(Gtk.Paned):
         self.pack1(first, resize=False, shrink=False)  # GTK then leaves the line where it is put
         self.pack2(second, resize=True, shrink=False)
         self.placed = self.wanted = None  # where the line is, and what was asked for
+        self.on_change = lambda: None  # what to do once its size was chosen, or forgotten
 
     def do_size_allocate(self, area):
         length = area.height if self.vertical else area.width
@@ -182,6 +183,7 @@ class Split(Gtk.Paned):
             moved = self.get_position() - self.placed
             self.size = max(1, self._length_of_kept() + (moved if self.kept_first else -moved))
             self.wanted = self.size, length  # it is already there
+            self.on_change()
         wanted = self.size or self.usual(length), length
         if wanted != self.wanted:  # not each time: a part may need more than what is asked for
             self.wanted = wanted
@@ -198,6 +200,7 @@ class Split(Gtk.Paned):
         """Back to the usual size."""
         self.size = 0
         self.queue_resize()
+        self.on_change()
 
 
 def menu(*entries):

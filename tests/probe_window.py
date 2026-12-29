@@ -389,6 +389,7 @@ class Sizes(Windows):
             self.drag(window.panel.split, step)
         self.assertEqual(self.sizes(window), (names, chart - 40, lists + 40))
         self.picture(window, "main-dragged")
+        wait(lambda: config.load()["layout"].get("lists") == lists + 40)  # the session may end with the window open
         window.list.select(window.repositories[0].id)  # the same for each repository
         settle()
         self.assertEqual(self.sizes(window)[2], lists + 40)
@@ -431,6 +432,8 @@ class Sizes(Windows):
         row = window.panel.row
         self.assertGreaterEqual(row.get_allocated_width(), row.row_width(equal=False))
         self.assertLessEqual(window.get_size()[0], 1366)
+        window.destroy()
+        self.assertEqual(config.load()["layout"]["width"], 0, "nobody chose it: it will follow what there is to show")
         for wrong in ({"width": 1, "height": 1}, {"width": 90000, "height": 90000}, {"width": -4}):
             window.destroy()
             self.settings["layout"] = wrong

@@ -69,7 +69,9 @@ class Window(Gtk.ApplicationWindow):
         self.set_default_size(*self.size)
         if self.settings["layout"].get("maximized"):
             self.maximize()
+        self.saving = 0  # the timer that will write these sizes
         self.connect("size-allocate", lambda *_: GLib.idle_add(self._note_size))  # once it is told to be maximized
+        self.paned.on_change = self.panel.split.on_change = self._remember_soon
         self.connect("destroy", self._closed)
         self.connect("notify::is-active", lambda *_: application.appearance.look())
         GLib.timeout_add_seconds(60, self._each_minute)
@@ -162,12 +164,15 @@ class Window(Gtk.ApplicationWindow):
         area = Gdk.Display.get_default().get_monitor(0).get_workarea()
         layout = self.settings["layout"]
         width, height = layout.get("width", 0), layout.get("height", 0)
-        if width < SMALLEST[0] or height < SMALLEST[1]:
+        chosen = width >= SMALLEST[0] and height >= SMALLEST[1]
+        if not chosen:
             columns = len(self.settings["columns"])
             needed = self.list.natural_width(columns) + self.panel.natural_width() + 10
             width = min(max(USUAL[0], needed), area.width * 9 // 10)
             height = min(max(USUAL[1], width * 5 // 8), area.height * 9 // 10)
-        return min(width, area.width), min(height, area.height)
+        size = min(width, area.width), min(height, area.height)
+        self.usual_size = None if chosen else size
+        return size
 
     def _usual_list_width(self, length):
         """What the columns need, but no more than half of the window."""
@@ -180,18 +185,32 @@ class Window(Gtk.ApplicationWindow):
 
     def _note_size(self):
         """It cannot be asked for any more when the window is being closed."""
-        if self.get_mapped() and not self.is_maximized():
-            self.size = self.get_size()
+        if self.get_mapped():
+            if not self.is_maximized():
+                self.size = tuple(self.get_size())
+            self._remember_soon()
+
+    def _remember_soon(self):
+        """Soon after the last change, and not only at the end: the session may end while the window is open."""
+        self._forget_timer()
+        self.saving = GLib.timeout_add(300, self._remember_layout)
+
+    def _forget_timer(self):
+        if self.saving:
+            GLib.source_remove(self.saving)
+        self.saving = 0
 
     def _remember_layout(self):
-        before = self.settings["layout"]
+        """What was chosen. The usual size of the window is computed again each time, for what there is to show."""
+        self._forget_timer()
+        width, height = (0, 0) if self.size == self.usual_size else self.size
         layout = {
-            "width": self.size[0], "height": self.size[1], "maximized": int(self.is_maximized()),
+            "width": width, "height": height, "maximized": int(self.is_maximized()),
             "list": self.paned.size, "lists": self.panel.split.size,
         }  # fmt: skip
-        if layout != before:
+        if layout != self.settings["layout"]:
             self.settings["layout"] = layout
-            with contextlib.suppress(OSError):  # there is no window any more to say it
+            with contextlib.suppress(OSError):  # it is not worth a message
                 config.save(self.settings)
 
     @staticmethod
