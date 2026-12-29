@@ -199,6 +199,9 @@ class Pace(Asking):
         pace.add([(start, 0.3)])  # a collection asks first who you are
         self.work(pace, [0.3] * 250)
         self.assertLess(self.now - start, 5, "75 seconds of work, 16 at the same time")
+        start = self.now = self.now + 1000
+        self.work(github.Pace(80), [30, 30, 30] + [0.4] * 100, threads=4)
+        self.assertLess(self.now - start, 34, "three answers that never come count for ten seconds each, and no more")
 
     def test_what_others_have_just_asked(self):
         """Another collection, a moment ago. The clock begins again with the computer: what it says may be later."""
