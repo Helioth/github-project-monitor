@@ -228,6 +228,7 @@ class Window(Gtk.ApplicationWindow):
         self.search = Gtk.SearchEntry(placeholder_text="Search repositories", width_chars=8, max_width_chars=22)
         self.search.connect("search-changed", lambda entry: self.list.search(entry.get_text()))
         self.search.connect("stop-search", self._stop_search)  # the Escape key
+        self.search.connect("activate", self._choose_found)  # the Enter key
         periods = box(spacing=0)
         periods.get_style_context().add_class("linked")
         self.periods, group = {}, None
@@ -279,7 +280,7 @@ class Window(Gtk.ApplicationWindow):
     def _show_content(self):
         self.actions.clones = clones.remembered()
         self.reload()
-        self.list.view.grab_focus()
+        self.list.names.grab_focus()
         self.find_clones()
         in_background(self, schedule.state, self._schedule_read)
         in_background(self, update.replace_old_entry, lambda _: None)
@@ -328,9 +329,14 @@ class Window(Gtk.ApplicationWindow):
         self.settings["sort"] = order
         self._save_settings()
 
+    def _choose_found(self, entry):
+        self.list.search(entry.get_text())  # the last letters may have been typed just now
+        self.list.choose_first()
+        self.list.names.grab_focus()
+
     def _stop_search(self, entry):
         entry.set_text("")
-        self.list.view.grab_focus()
+        self.list.names.grab_focus()
 
     def _show_selected(self):
         available = [r for r in self.repositories if not r.row["gone"]]

@@ -15,7 +15,7 @@ The same text is in the program, under Menu › Help (F1).
 | --- | --- |
 | F1 | opens this help |
 | F5 | collects now |
-| Ctrl+F | goes to the search; Escape leaves it and shows all the repositories again |
+| Ctrl+F | goes to the search; Enter chooses the first repository that was found, Escape shows all of them again |
 | Ctrl+, | opens the preferences |
 | Ctrl+Q | closes the window |
 | ← and →, on the chart | tell the numbers of one bar after the other, or of one day after the other |

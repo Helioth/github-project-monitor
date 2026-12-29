@@ -52,7 +52,37 @@ class Row:
         self.curve = figures.spark(repositories, columns[0], period, today) if columns else []
 
 
+class Beside(Gtk.Fixed):
+    """The names, which are always seen, and their numbers, which have a bar when there is no room for all of them."""
+
+    def __init__(self, names, numbers, width_of_names):
+        super().__init__()
+        self.put(names, 0, 0)  # do_size_allocate gives them their real place
+        self.put(numbers, 0, 0)
+        self.names, self.numbers, self.width_of_names = names, numbers, width_of_names
+
+    def do_size_allocate(self, area):
+        self.set_allocation(area)
+        self.set_clip(area)
+        width, height = area.width, area.height
+        if self.numbers.get_visible():
+            width -= self.numbers.get_preferred_width()[1]
+            if width < NAME:  # there is a bar in any case: the names are whole, if they do not take more than half
+                width = max(NAME, min(self.width_of_names(), area.width // 2))
+            self._place(self.numbers, area, width, area.width - width, height)
+            height = self.numbers.get_child().get_allocated_height()  # without the bar
+        self._place(self.names, area, 0, width, height)
+
+    @staticmethod
+    def _place(widget, area, left, width, height):
+        place = Gdk.Rectangle()
+        place.x, place.y, place.width, place.height = area.x + left, area.y, width, height
+        widget.size_allocate(place)
+
+
 class RepositoryList(Gtk.Overlay):
+    """Two lists of the same rows, side by side: they are one for who looks at them."""
+
     def __init__(self, selected, menu_of, order="", sorted_by=lambda order: None):
         """``selected(number)`` follows the selection; ``menu_of(repository)`` gives the menu of a right click.
 
@@ -68,16 +98,27 @@ class RepositoryList(Gtk.Overlay):
         self.filtered = self.model.filter_new()
         self.filtered.set_visible_func(lambda model, position, _: self._matches(model[position][0]))
         self.sorted = Gtk.TreeModelSort(model=self.filtered)
-        self.view = Gtk.TreeView(model=self.sorted, enable_search=False)
-        self.view.get_accessible().set_name("Repositories")
-        self.view.get_selection().connect("changed", self._changed)
-        self.view.connect("button-press-event", self._pressed)
-        self.view.connect("popup-menu", lambda *_: self._popup(self._current()))
-        self.view.connect("query-tooltip", self._tooltip)
-        self.view.set_has_tooltip(True)
-        self.view.connect("style-updated", lambda _: self._measure())  # other letters
-        self.add(scrolled(self.view, shadow_type=Gtk.ShadowType.IN, hscrollbar_policy=Gtk.PolicyType.AUTOMATIC))
-        self.set_size_request(NAME + FIGURE, -1)  # the columns that have no room are reached with the bar
+        self.names, self.numbers = (Gtk.TreeView(model=self.sorted, enable_search=False) for _ in range(2))
+        self.names.get_selection().connect("changed", self._changed)
+        self.numbers.get_selection().connect("changed", lambda _: self._follow(self.numbers, self.names))
+        for view in (self.names, self.numbers):
+            view.connect("button-press-event", self._pressed)
+            view.connect("popup-menu", lambda *_: self._popup(self._current()))
+            view.connect("query-tooltip", self._tooltip)
+            view.set_has_tooltip(True)
+        self.names.get_accessible().set_name("Repositories")
+        self.numbers.get_accessible().set_name("Figures of the repositories")
+        self.names.connect("style-updated", lambda _: self._measure())  # other letters
+        self.titles = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
+        name = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=5, xpad=6)
+        self._add_column(self.names, "Repository", 0, [(name, True, self._write_name)], expand=True)
+        self.names.get_column(0).set_min_width(NAME)
+        self.right = scrolled(self.numbers, hscrollbar_policy=Gtk.PolicyType.AUTOMATIC, propagate_natural_width=True)
+        self.left = scrolled(self.names, vadjustment=self.right.get_vadjustment())  # they are scrolled together
+        frame = Gtk.Frame(shadow_type=Gtk.ShadowType.IN)
+        frame.add(Beside(self.left, self.right, lambda: self.name_width))
+        self.add(frame)
+        self.set_size_request(NAME + FIGURE, -1)
         self.nothing = label(dim=True, wrap=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, no_show_all=True)
         self.add_overlay(self.nothing)
 
@@ -108,13 +149,13 @@ class RepositoryList(Gtk.Overlay):
         self._measure()
         self._select_again()
         self._show_whether_found()
-        GLib.idle_add(self.view.columns_autosize)  # GTK leaves columns cut when their content has just changed
+        GLib.idle_add(self.numbers.columns_autosize)  # GTK leaves columns cut when their content has just changed
 
     def _measure(self):
         """The longest name."""
         needed = [NAME]
         for (row,) in self.model:
-            layout = self.view.create_pango_layout(row.title[:LONGEST])
+            layout = self.names.create_pango_layout(row.title[:LONGEST])
             if row.number == EVERYTHING:
                 layout.set_markup(f"<b>{row.title}</b>")
             needed.append(layout.get_pixel_size()[0])
@@ -124,32 +165,33 @@ class RepositoryList(Gtk.Overlay):
         """With all its columns, and the names whole unless they are very long. At the first start, for so many."""
         if self.columns is None:
             return NAME + FIGURE * columns
-        return self.view.get_preferred_width()[1] - NAME + self.name_width
+        return self.name_width + self.right.get_preferred_width()[1] + 2  # its frame
 
     def _make_columns(self, columns):
         self.columns = list(columns)
-        for column in self.view.get_columns():
-            self.view.remove_column(column)
-        name = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=5, xpad=6)
-        self._add_column("Repository", 0, [(name, True, self._write_name)], expand=True)
-        self.view.get_column(0).set_min_width(NAME)
+        self.right.set_visible(bool(columns))
+        only = Gtk.PolicyType.EXTERNAL if columns else Gtk.PolicyType.AUTOMATIC  # the bar is that of the numbers
+        self.left.set_policy(Gtk.PolicyType.NEVER, only)
+        for column in self.numbers.get_columns():
+            self.numbers.remove_column(column)
         for position, key in enumerate(columns, 1):
-            text = Gtk.CellRendererText(xalign=1, xpad=6)
+            text = Gtk.CellRendererText(xalign=1, ypad=5, xpad=6)
             cells = [(text, True, self._write_figure(key))]
             if position == 1:
                 cells.insert(0, (Curve(), False, self._draw_curve))
             metric = figures.METRICS[key]
             short = metric.short if metric.kind != figures.AVERAGE else ""  # a column does not say “/day” elsewhere
-            self._add_column(short or metric.name, position, cells, key)
+            self._add_column(self.numbers, short or metric.name, position, cells, key)
 
-    def _add_column(self, title, position, cells, key=None, expand=False):
+    def _add_column(self, view, title, position, cells, key=None, expand=False):
         column = Gtk.TreeViewColumn(title)
         column.set_expand(expand)
         for renderer, fills, write in cells:
             column.pack_start(renderer, fills)
             column.set_cell_data_func(renderer, write)
         self.sorted.set_sort_func(position, self._compare, (position, key))
-        self.view.append_column(column)
+        view.append_column(column)
+        self.titles.add_widget(column.get_button())
         column.set_sort_column_id(position)  # once it has its place: its title then keeps room for the arrow
         # After GTK has done the same, but always with the smallest first
         column.connect("clicked", lambda _: self._title_clicked(key or BY_NAME))
@@ -217,23 +259,37 @@ class RepositoryList(Gtk.Overlay):
         return row.number if row else None
 
     def _current(self):
-        model, position = self.view.get_selection().get_selected()
+        model, position = self.names.get_selection().get_selected()
         return model[position][0] if position else None
 
     def select(self, number):
         """Selects a repository, or the first row if it is not there."""
         rows = {row[0].number: row.path for row in self.sorted}
         if rows:
-            self.view.get_selection().select_path(rows.get(number, min(rows.values())))
+            self.names.get_selection().select_path(rows.get(number, min(rows.values())))
 
     def _select_again(self):
-        """The row that was chosen. While the search hides it, nothing else is."""
+        """The row that was chosen. While the search hides it, nothing else is: GTK would take the next one."""
         visible, known = ({row[0].number for row in model} for model in (self.sorted, self.model))
         lost = self.current() is None or self.current() != self.chosen
         if lost and (self.chosen in visible or self.chosen not in known):
             self.select(self.chosen)
+        elif lost:
+            self.names.get_selection().unselect_all()
+        self._follow(self.names, self.numbers)
+
+    def _follow(self, view, other):
+        """The choice made in a half of the list is that of the other half. Not while the rows change, one by one."""
+        model, position = view.get_selection().get_selected()
+        if self.updating:
+            return
+        if position:
+            other.set_cursor(model.get_path(position), None, False)
+        else:
+            other.get_selection().unselect_all()
 
     def _changed(self, _selection):
+        self._follow(self.names, self.numbers)
         if not self.updating and self.current() is not None:
             self.chosen = self.current()
             self.selected(self.chosen)
@@ -241,10 +297,16 @@ class RepositoryList(Gtk.Overlay):
     # ------------------------------------------------------------------------ search, menu, tooltips
 
     def search(self, text):
-        self.query = text.strip().lower()
+        self.query, self.updating = text.strip().lower(), True
         self.filtered.refilter()
+        self.updating = False
         self._select_again()
         self._show_whether_found()
+
+    def choose_first(self):
+        """The first one that was found."""
+        if self.query and len(self.sorted):
+            self.names.set_cursor(Gtk.TreePath([0]), None, False)
 
     def _show_whether_found(self):
         self.nothing.set_text(f"No repository has “{self.query}” in its name.")
@@ -268,22 +330,22 @@ class RepositoryList(Gtk.Overlay):
         if not row or row.number == EVERYTHING:
             return False
         popup = self.menu_of(row.repositories[0])
-        popup.attach_to_widget(self.view)
+        popup.attach_to_widget(self.names)
         popup.connect("show", lambda _: self._menu_changed(True))
         popup.connect("hide", lambda _: self._menu_changed(False))
         if event:
             popup.popup_at_pointer(event)
         else:  # with the keyboard: under its row, wherever the pointer is
-            model, position = self.view.get_selection().get_selected()
-            area = self.view.get_cell_area(model.get_path(position), self.view.get_column(0))
+            model, position = self.names.get_selection().get_selected()
+            area = self.names.get_cell_area(model.get_path(position), self.names.get_column(0))
             below = Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST
-            popup.popup_at_rect(self.view.get_bin_window(), area, *below, None)
+            popup.popup_at_rect(self.names.get_bin_window(), area, *below, None)
         return True
 
     def _menu_changed(self, shown):
         """The tooltip of the row would stay over the menu, and hide its first lines."""
         self.menu_shown = shown
-        self.view.trigger_tooltip_query()
+        self.names.trigger_tooltip_query()
 
     def _tooltip(self, view, x, y, keyboard, tooltip):
         found, *_, position = view.get_tooltip_context(x, y, keyboard)

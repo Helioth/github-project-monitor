@@ -264,13 +264,13 @@ class Figures(Windows):
         self.assertEqual([row[0].title for row in window.list.sorted], ["tide-clock"])
         window.search.set_text("")
         settle(0.3)
-        for column in window.list.view.get_columns():
+        for column in (*window.list.names.get_columns(), *window.list.numbers.get_columns()):
             column.clicked()
             self.assertEqual(window.list.sorted[0][0].number, EVERYTHING)
             column.clicked()
             self.assertEqual(window.list.sorted[0][0].number, EVERYTHING)
         self.settings_of(window, columns=["clones"])
-        self.assertEqual(len(window.list.view.get_columns()), 2)
+        self.assertEqual([column.get_title() for column in window.list.numbers.get_columns()], ["Clones"])
 
     def settings_of(self, window, **values):
         for key, value in values.items():
@@ -286,7 +286,7 @@ class Figures(Windows):
         event.window, event.keyval = window.get_window(), Gdk.KEY_Left
         chart.event(event)
         self.assertIsNotNone(chart.pointed)
-        view = window.list.view
+        view = window.list.numbers
         wait(lambda: sum(column.get_width() for column in view.get_columns()) <= view.get_allocated_width())
         self.picture(window, "main-pointed")
 
@@ -479,7 +479,7 @@ class Sizes(Windows):
         """While the window is open: the names are whole at once, and not only at the next start."""
         self.history(3, 60)
         window = self.open(1300, 720)
-        settings, view = Gtk.Settings.get_default(), window.list.view
+        settings, view = Gtk.Settings.get_default(), window.list.names
         self.addCleanup(settings.reset_property, "gtk-font-name")
         for letters in ("Sans 10", "Sans 16"):
             settings.props.gtk_font_name = letters
@@ -497,10 +497,10 @@ class Sizes(Windows):
             check.set_active(True)
         window.preferences.destroy()
         settle()
-        view = window.list.view
-        self.assertEqual(len(view.get_columns()), 1 + len(figures.METRICS))
+        names, numbers = window.list.names, window.list.numbers
+        self.assertEqual(len(numbers.get_columns()), len(figures.METRICS))
         self.assertEqual(config.load()["columns"], list(figures.METRICS))
-        bar = view.get_parent().get_hadjustment()
+        bar = window.list.right.get_hadjustment()
         self.assertGreater(bar.get_upper(), bar.get_page_size())
         self.assertGreaterEqual(window.panel.get_allocated_width(), window.panel.get_preferred_width()[0])
         self.picture(window, "main-every-column")
@@ -509,8 +509,53 @@ class Sizes(Windows):
         settle()
         self.assertLessEqual(bar.get_upper(), bar.get_page_size())
         longest = max((r.short for r in window.repositories), key=len)
-        needed = view.create_pango_layout(longest).get_pixel_size()[0]
-        self.assertGreater(view.get_column(0).get_width(), needed)
+        needed = names.create_pango_layout(longest).get_pixel_size()[0]
+        self.assertGreater(names.get_column(0).get_width(), needed)
+
+    def test_the_names_stay_beside_their_figures(self):
+        """The two halves of the list are one: same rows at the same height, same choice, and one bar for both."""
+        self.history(24, 60)
+        self.settings["columns"] = list(figures.METRICS)
+        window = self.open(1100, 720)
+        shown = window.list
+        names, numbers, across = shown.names, shown.numbers, shown.right.get_hadjustment()
+        down = shown.right.get_vadjustment()
+        places = shown.names.get_column(0).get_width(), shown.names.translate_coordinates(window, 0, 0)
+
+        def check():
+            settle()
+            self.assertEqual(names.get_allocated_height(), numbers.get_allocated_height())
+            for row in range(len(shown.sorted)):
+                one, other = (
+                    view.get_background_area(Gtk.TreePath([row]), view.get_column(0)) for view in (names, numbers)
+                )
+                self.assertEqual((one.y, one.height), (other.y, other.height))
+            one, other = (view.convert_bin_window_to_widget_coords(0, 0)[1] for view in (names, numbers))
+            self.assertEqual(one, other)
+            chosen = [view.get_selection().get_selected_rows()[1] for view in (names, numbers)]
+            self.assertEqual(chosen[0], chosen[1])
+            self.assertEqual([view.get_cursor()[0] for view in (names, numbers)], [chosen[0][0]] * 2)
+            return chosen[0][0].get_indices()[0]
+
+        self.assertEqual(check(), 0)
+        across.set_value(across.get_upper())
+        down.set_value(100)
+        self.assertGreater(across.get_value(), 0)
+        numbers.get_selection().select_path(5)
+        self.assertEqual(check(), 5)
+        self.assertEqual(window.panel.name.get_text(), shown.sorted[5][0].title)
+        names.get_selection().select_path(7)
+        self.assertEqual(check(), 7)
+        self.assertEqual(places, (names.get_column(0).get_width(), names.translate_coordinates(window, 0, 0)))
+        self.picture(window, "main-names-stay")
+        down.set_value(down.get_upper())
+        check()
+        window.show_preferences("Appearance")
+        for column in window.preferences.columns.values():
+            column.set_active(False)
+        settle()
+        self.assertEqual(names.get_allocated_width() + 2, shown.get_allocated_width())
+        self.assertGreater(names.get_allocated_height(), 300)
 
 
 class Help(Windows):
@@ -671,16 +716,28 @@ class Lists(Windows):
         self.history(4, 60)
         window = self.open()
         chosen, other = window.repositories[2], window.repositories[0]
-        window.list.select(chosen.id)
-        for text in ("nothing", other.short):
+        names, numbers = window.list.names, window.list.numbers
+
+        def places():
+            return [view.get_selection().get_selected_rows()[1] for view in (names, numbers)]
+
+        def row_of(repository):
+            return next(row.path for row in window.list.sorted if row[0].number == repository.id)
+
+        for text, half in itertools.product(("nothing", other.short), (names, numbers)):
             with self.subTest(text):
+                window.list.select(EVERYTHING)
+                half.set_cursor(row_of(chosen), None, False)  # what a click does
+                self.assertEqual(places(), [[row_of(chosen)]] * 2)
                 window.list.search(text)
+                self.assertEqual(places(), [[], []], "another one seems to be chosen")
                 window.reload()
-                self.assertEqual(window.panel.name.get_text(), chosen.short)
+                self.assertEqual((places(), window.panel.name.get_text()), ([[], []], chosen.short))
                 window.list.search("")
                 self.assertEqual((window.list.current(), window.selected), (chosen.id, chosen.id))
+                self.assertEqual(places(), [[row_of(chosen)]] * 2)
         window.list.search(other.short)
-        window.list.view.get_selection().select_path(0)  # another one is chosen in what was found
+        numbers.set_cursor(Gtk.TreePath([0]), None, False)  # another one is chosen in what was found
         window.list.search("")
         self.assertEqual((window.list.current(), window.panel.name.get_text()), (other.id, other.short))
         window._stop_following(other)
@@ -699,7 +756,13 @@ class Lists(Windows):
         window.search.grab_focus()
         self.assertTrue(Gtk.bindings_activate(window.search, Gdk.KEY_Escape, 0))
         wait(lambda: len(window.list.sorted) == 3)
-        self.assertEqual((window.search.get_text(), window.get_focus()), ("", window.list.view))
+        window.search.set_text("tide")
+        window.search.emit("activate")  # Enter, at once after the last letter
+        self.assertEqual((window.panel.name.get_text(), window.get_focus()), ("tide-clock", window.list.names))
+        window.search.grab_focus()
+        Gtk.bindings_activate(window.search, Gdk.KEY_Escape, 0)
+        self.assertEqual((window.panel.name.get_text(), len(window.list.sorted)), ("tide-clock", 3))
+        self.assertEqual((window.search.get_text(), window.get_focus()), ("", window.list.names))
 
     def test_order(self):
         """The largest figures first. It is remembered, and stays that of its figure when other columns are chosen."""
@@ -712,11 +775,12 @@ class Lists(Windows):
             values = [row.figures[key].number if key in figures.METRICS else row.title for row in rows]
             self.assertEqual(values, sorted(values, reverse=down), key)
             self.assertNotEqual(values, sorted(values, reverse=not down), "nothing was checked")
-            arrows = [column.get_title() for column in window.list.view.get_columns() if column.get_sort_indicator()]
+            columns = *window.list.names.get_columns(), *window.list.numbers.get_columns()
+            arrows = [column.get_title() for column in columns if column.get_sort_indicator()]
             self.assertEqual(arrows, [figures.METRICS[key].name if key in figures.METRICS else "Repository"])
 
         check("views", down=True)
-        name, _views, downloads, stars = window.list.view.get_columns()
+        [name], (_views, downloads, stars) = window.list.names.get_columns(), window.list.numbers.get_columns()
         for column, key, down in (
             (stars, "stars", True), (stars, "stars", False), (stars, "stars", True), (name, "name", False),
             (name, "name", True), (downloads, "downloads", True),
@@ -860,7 +924,7 @@ class Lists(Windows):
     def test_no_tooltip_over_a_menu(self):  # Q5
         self.history(3, 30)
         window = self.open()
-        view = window.list.view
+        view = window.list.names
         area = view.get_cell_area(Gtk.TreePath([2]), view.get_column(0))
         event = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
         event.window, event.button = view.get_bin_window(), Gdk.BUTTON_SECONDARY
@@ -1081,7 +1145,7 @@ class State(Windows):
         self.history(2, 30)
         self.settings.update(period="soon", columns=["views", "fame"], theme="pink", editor="ed", terminal="none")
         window = self.open()
-        self.assertEqual(len(window.list.view.get_columns()), 2)
+        self.assertEqual(window.list.columns, ["views"])
         window.show_preferences()
         window.preferences.destroy()
 

@@ -74,7 +74,7 @@ class ThemesOfTheDesktop(Windows):
     def shown(self, window):
         """Dark or light, and the accent of the chart, of the list and of the bar, as they are drawn."""
         accents = set()
-        for widget in (window.panel.chart, window.list.view, window.progress.bar):
+        for widget in (window.panel.chart, window.list.numbers, window.progress.bar):
             counted = Counter(colour for colour in pixels(widget, 11) if max(colour) - min(colour) > 60)
             red, _green, blue = max(counted, key=counted.get)
             accents.add("blue" if blue > red else "red")
