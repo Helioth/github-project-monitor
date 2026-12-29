@@ -301,6 +301,8 @@ class Folders(Around):
             file = schedule._units() / f"{schedule.UNIT}.service.d" / "override.conf"
             file.parent.mkdir(exist_ok=True)
             file.write_text("[Service]\n" + re.sub("(.+)", r'Environment="\1"', lines))
+        elif kind == "for everyone":
+            schedule.FOR_EVERYONE.write_text(lines)
         else:
             ours = "".join(f"{line}\n" for line in schedule._crontab() if line.endswith(schedule.MARK))
             table = self.folder / "crontab"
@@ -310,9 +312,11 @@ class Folders(Around):
         """Whoever has the variables, the daily collection then uses the folders of this program."""
         self.usual_folders()
         for kind, theirs, ours in itertools.product(
-            ("systemd", "override", "before our line", "after our line"), ("", "/theirs"), ("", "/ours")
+            ("systemd", "override", "for everyone", "before our line", "after our line"),
+            ("", "/theirs"),
+            ("", "/ours"),
         ):
-            cron = "line" in kind
+            cron = kind not in ("systemd", "override")
             # For HOME with systemd, see test_units_are_where_systemd_looks
             names = [name for name in environment.FOLDERS if name != "HOME" or (cron and not ours)]
             given = {name: f"{theirs}/{name}" for name in names} if theirs else {}

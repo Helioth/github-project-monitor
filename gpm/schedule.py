@@ -20,6 +20,7 @@ from . import NAME, config, environment, words
 PROGRAM = "collector.py"
 UNIT = "github-project-monitor"  # the same name as in the old version, whose timer is thus replaced
 MARK = f"# {UNIT}"
+FOR_EVERYONE = "/etc/environment"  # variables that every session has, and cron too
 DEFAULT_TIME = "09:00"
 SYSTEMD, CRON, NOTHING = "systemd", "cron", ""
 CHANGE = threading.RLock()
@@ -160,7 +161,7 @@ def state():
     # Most distributions give these to cron too, but BusyBox does not, and does not read those of the crontab either
     program = os.path.basename(os.path.realpath(shutil.which("crontab")))
     others = _variables if program not in ("busybox", "bbsuid") else lambda _: {}
-    base = others(_read("/etc/environment").splitlines())
+    base = others(_read(FOR_EVERYONE).splitlines())
     for line in _crontab():
         found = re.match(rf"(\d+) (\d+) \* \* \* (.*) {MARK}$", line)
         if found:

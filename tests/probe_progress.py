@@ -183,10 +183,10 @@ class Bar(Collecting):
         window._tell_progress({**window.told, "what": "figures", "total": 3})
         self.assertIn("minute\nReading the figures, 0 of 3 repositories\nGitHub", window.updated.get_tooltip_text())
         self.picture(window, "progress-pause")
-        texts = [text for _, text in self.follow(window)]
+        texts = [text for _, text in self.follow(window, "traffic/clones", "Reading the figures")]  # then it goes on
         self.assertIn("Waiting 3 s: GitHub’s limit for a minute", texts)
         self.assertNotIn("Waiting for GitHub…", texts, "it answers")
-        self.assertRegex(texts[-1], "^Reading the (figures|past), ")  # the window looks ten times a second only
+        self.follow(window)
         self.assertEqual(window.updated.get_text(), "Updated just now")
 
 

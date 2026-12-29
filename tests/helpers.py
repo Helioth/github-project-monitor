@@ -18,7 +18,7 @@ if sys.warnoptions:  # those of run_tests.sh. In our own code only: PyGObject us
     warnings.filterwarnings("error", category=DeprecationWarning, module=r"gpm\b")
     warnings.filterwarnings("ignore", r"Gtk\.Container\.set_focus_chain")  # nothing replaces it
 
-from gpm import config  # noqa: E402
+from gpm import config, schedule  # noqa: E402
 
 SECRETS = "GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR"
 # That of run_tests.sh. A file that is run alone has none: it would be the one of a real desktop, with its keyring
@@ -57,6 +57,7 @@ class TestCase(unittest.TestCase):
         environment = private_home(self.folder)
         os.environ.clear()
         os.environ.update(environment)
+        self.replace(schedule, "FOR_EVERYONE", self.folder / "environment")  # that of this computer may move folders
         self.replace(config, "OLD_HISTORY", self.folder / "version-2" / "github_monitor.sqlite3")
 
     def replace(self, owner, name, value):
