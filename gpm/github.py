@@ -69,6 +69,8 @@ def problem(status, headers, message):
     limited = headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers
     if status in (403, 429) and (limited or "rate limit" in message.lower()):
         return RateLimited(_limit_text(headers))
+    if status < 400:  # not followed: it would carry the token to an address that nobody checked
+        return Problem("GitHub says that it has moved: the next collection will find it.")
     if status == 401:
         return SignInRefused("GitHub refused the sign-in. Sign in again: see Preferences › Account.")
     if status == 403:
@@ -107,44 +109,45 @@ def elsewhere():
 class Pace:
     """What GitHub works for one account in a minute, which is about the time that its answers take.
 
-    Nothing waits as long as this is less than ``most`` seconds, with the requests that have no answer yet.
+    Nothing waits as long as this is less than ``most`` seconds, with the requests that have no answer yet. Only one
+    thread uses it at a time.
     """
 
     MINUTE, SOON = 60, 0.5  # seconds
     LEAST, LONGEST = 0.1, 10  # what an answer counts for: 900 are allowed in a minute, and GitHub gives up after 10 s
 
     def __init__(self, most):
-        self.most, self.lock = most, threading.Lock()
+        self.most = most
         self.spent = deque()  # (when an answer came, the seconds that it took) in the last minute
-        self.asked = 0  # requests that have no answer yet: each one is expected to take as long as the others did
+        self.asked = []  # when the requests that have no answer yet were sent
 
     def pause(self):
-        """Before a request: the seconds to wait. If there are none, it is counted from now on."""
-        with self.lock:
-            now = time.monotonic()
-            while self.spent and self.spent[0][0] <= now - self.MINUTE:
-                self.spent.popleft()
-            seconds = sum(taken for _, taken in self.spent)
-            usual = seconds / max(1, len(self.spent))
-            if seconds + usual > self.most:
-                return self.spent[0][0] + self.MINUTE - now
-            if seconds + usual * (self.asked + 1) > self.most:
-                return self.SOON  # the next answers will tell
-            self.asked += 1
-            return 0
+        """The seconds to wait before one more request."""
+        now = time.monotonic()
+        while self.spent and self.spent[0][0] <= now - self.MINUTE:
+            self.spent.popleft()
+        seconds = sum(taken for _, taken in self.spent)
+        usual = seconds / len(self.spent) if self.spent else self.LONGEST
+        if seconds + usual > self.most:
+            return self.spent[0][0] + self.MINUTE - now
+        # A request that has no answer yet is halfway, on average: a slow one counts before its answer
+        seconds += sum(max(usual, min(2 * (now - start), self.LONGEST)) for start in self.asked)
+        return self.SOON if seconds + usual > self.most else 0  # the next answers will tell
 
-    def spend(self, seconds):
-        """After its answer."""
-        with self.lock:
-            self.asked -= 1
-            self.spent.append((time.monotonic(), min(max(seconds, self.LEAST), self.LONGEST)))
+    def begin(self, start):
+        self.asked.append(start)
+
+    def end(self, start):
+        """The answer has come, or never will."""
+        now = time.monotonic()
+        self.asked.remove(start)
+        self.spent.append((now, min(max(now - start, self.LEAST), self.LONGEST)))
 
     def add(self, spent):
         """What was spent by others: this clock is the same for every program, until the computer starts again."""
-        with self.lock:
-            now = time.monotonic()
-            known = {(moment, seconds) for moment, seconds in spent if now - self.MINUTE < moment <= now}
-            self.spent = deque(sorted(known.union(self.spent)))
+        now = time.monotonic()
+        known = {(moment, seconds) for moment, seconds in spent if now - self.MINUTE < moment <= now}
+        self.spent = deque(sorted(known.union(self.spent)))
 
 
 class Client:
@@ -156,7 +159,7 @@ class Client:
 
     def __init__(self, token, pauses=RETRIES):
         self.pauses = pauses
-        self.paces = Pace(80), Pace(50)  # for all the requests, and for GraphQL. GitHub allows 90 and 60
+        self.paces, self.turn = (Pace(80), Pace(50)), threading.Lock()  # all, and GraphQL. GitHub allows 90 and 60
         self.now = datetime.now(timezone.utc)  # then the clock of GitHub, after each answer
         self.scopes = None  # rights of the token, when GitHub tells them
         self.left = {}  # requests that are still allowed, for “core” (REST) and “graphql”
@@ -209,25 +212,29 @@ class Client:
                     raise
                 self.over.wait(pause)
 
-    def _wait(self, paces):
-        """Until GitHub allows one more request. Raises the reason if nothing else is asked meanwhile."""
-        for pace in paces:
-            while not self.stopped and (seconds := pace.pause()):
-                self.paused(seconds)
-                self.over.wait(min(seconds, pace.SOON))
-        if self.stopped:
-            raise self.stopped
+    def _begin(self, paces):
+        """Waits until GitHub allows one more request, which begins. Raises the reason if nothing else is asked."""
+        while not self.stopped:
+            with self.turn:
+                seconds, now = max(pace.pause() for pace in paces), time.monotonic()
+                if not seconds:
+                    for pace in paces:
+                        pace.begin(now)
+                    return now
+            self.paused(seconds)
+            self.over.wait(min(seconds, Pace.SOON))
+        raise self.stopped
 
     def _ask_once(self, address, body):
         paces = self.paces if body else self.paces[:1]
-        self._wait(paces)
-        start = time.monotonic()
+        start = self._begin(paces)
         try:
             status, headers, content = self._exchange(address, json.dumps(body).encode() if body else None)
         finally:
-            for pace in paces:
-                pace.spend(time.monotonic() - start)
-        if not 200 <= status < 300:  # a redirection too: it would carry the token to an address that nobody checked
+            with self.turn:
+                for pace in paces:
+                    pace.end(start)
+        if not 200 <= status < 300:
             raise problem(status, headers, _message(content))
         self._listen(headers)
         self.answered()

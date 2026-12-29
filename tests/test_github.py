@@ -84,10 +84,11 @@ class Connections(Asking):
         """It would carry the token to an address that nobody checked."""
         other = FakeGitHub()
         self.addCleanup(other.close)
-        self.replace(self.fake, "rest", lambda path, _: (302, None, {"Location": f"{other.address}{path}"}))
-        with self.assertRaisesRegex(github.Failed, "302"):
+        self.replace(self.fake, "rest", lambda path, _: (301, None, {"Location": f"{other.address}{path}"}))
+        self.client.pauses = 0, 0
+        with self.assertRaisesRegex(github.Problem, "it has moved"):
             self.ask()
-        self.assertEqual(other.requests, [])
+        self.assertEqual((len(self.fake.requests), other.requests), (1, []), "and the answer would be the same again")
 
     def test_through_a_proxy(self):
         self.replace(github, "API", github.GITHUB)
@@ -151,22 +152,23 @@ class Pace(Asking):
         self.replace(github, "time", SimpleNamespace(monotonic=lambda: self.now))
 
     def work(self, pace, requests, threads=16):
-        """As these threads would, with a clock of our own. Returns [(when it was answered, how long it took)…]."""
+        """As these threads would, with a clock of our own. Returns [(when it was answered, when it was asked)…]."""
         waiting, running, answered = deque(requests), [], []
         while waiting or running:
             pause = 0
             while waiting and len(running) < threads and not (pause := pace.pause()):
-                heapq.heappush(running, (self.now + waiting[0], waiting.popleft()))
+                pace.begin(self.now)
+                heapq.heappush(running, (self.now + waiting.popleft(), self.now))
             self.now = max(self.now, min([moment for moment, _ in running[:1]] + [self.now + pause] * bool(pause)))
             while running and running[0][0] <= self.now:
                 answered.append(heapq.heappop(running))
-                pace.spend(answered[-1][1])
+                pace.end(answered[-1][1])
         return answered
 
     @staticmethod
     def worst(answered):
         """In any minute: the seconds of work, and the number of requests."""
-        spans = [[took for moment, took in answered if end - 60 < moment <= end] for end, _ in answered]
+        spans = [[there - asked for there, asked in answered if end - 60 < there <= end] for end, _ in answered]
         return max(map(sum, spans)), max(map(len, spans))
 
     def test_within_the_limits_of_github(self):
@@ -178,6 +180,9 @@ class Pace(Asking):
             "the longest are asked when nearly nothing is left": [*[0.3] * 255, *long],
             "very short": [0.001] * 2000,
             "very long": [4] * 100,
+            "the longest, and nothing is known yet": [10] * 40,
+            "one in ten is slow": ([0.4] * 9 + [3]) * 40,
+            "one in twenty is very slow": ([0.4] * 19 + [5]) * 25,
         }.items():
             with self.subTest(name):
                 start = self.now = self.now + 1000
@@ -190,8 +195,9 @@ class Pace(Asking):
                 self.assertLess(self.now - start, 60 * minutes + 20)
 
     def test_nothing_waits_without_a_reason(self):
-        start = self.now
-        self.work(github.Pace(80), [0.3] * 250)
+        start, pace = self.now, github.Pace(80)
+        pace.add([(start, 0.3)])  # a collection asks first who you are
+        self.work(pace, [0.3] * 250)
         self.assertLess(self.now - start, 5, "75 seconds of work, 16 at the same time")
 
     def test_what_others_have_just_asked(self):
@@ -214,7 +220,7 @@ class Pace(Asking):
             self.client.get("/repos/octo/tool/traffic/views")
         spent = [[seconds for _, seconds in pace.spent] for pace in self.client.paces]
         self.assertEqual(spent, [[2, 2, 10], [2]], "GraphQL has a limit of its own; GitHub gives up after 10 seconds")
-        self.assertEqual([pace.asked for pace in self.client.paces], [0, 0])
+        self.assertEqual([pace.asked for pace in self.client.paces], [[], []])
 
     failing = False
 
@@ -246,6 +252,18 @@ class Waiting(Asking):
         self.assertLess(time.monotonic() - start, 20)
         self.assertEqual((reasons, self.fake.requests), ({"Slower."}, []))
         self.assertTrue(all(57 < seconds < 60 for seconds in self.told), self.told)
+
+    def test_for_graphql_only(self):
+        """What is not asked yet takes nobody's place."""
+        self.client.paces[0].spent.clear()
+        with ThreadPoolExecutor(1) as pool:
+            question = pool.submit(self.client.graphql, queries.LOGIN)
+            while not self.told:
+                time.sleep(0.01)
+            self.assertEqual((self.ask(), [pace.asked for pace in self.client.paces]), (10, [[], []]))
+            self.client.stop(github.RateLimited("Slower."))
+            self.assertEqual(str(question.exception()), "Slower.")
+        self.assertEqual(self.fake.requests, ["/repos/octo/tool/traffic/views"])
 
     def test_until_it_is_allowed(self):
         self.replace(github.Pace, "MINUTE", 1.3)

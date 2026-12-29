@@ -76,7 +76,7 @@ About five seconds, and less than ten with thirty repositories: they are read at
 
 GitHub limits what it does for an account. In a minute, its answers must not take more than 90 seconds in all; in an hour, it accepts 5,000 requests. A collection uses about three seconds and six requests for each repository. The program stays below these limits by itself:
 
-- It measures how long each answer takes. Once they have taken 80 seconds in the last minute, it waits, and the window says for how long. This happens with more than about thirty repositories, or if you press ⟳ again and again.
+- It measures how long each answer takes, and counts those that are still to come. Once they have taken 80 seconds in the last minute, it waits, and the window says for how long. This happens with more than about thirty repositories, or if you press ⟳ again and again.
 - If GitHub asks to go slower all the same, because of another of your programs for example, nothing more is asked. What was read is kept, the next collection begins with the repositories that were left out, and for thirty days they are read one after the other.
 
 Reading them at the same time changes nothing in the history: a single thread writes in it, one repository after the other, all that was read of it or nothing.
