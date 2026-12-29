@@ -487,6 +487,17 @@ class Traffic(Collections):
         days = [row[0] for row in self.rows("SELECT day FROM traffic ORDER BY day")]
         self.assertEqual(days, [self.fake.day(3), self.fake.day(2), self.fake.day(1)])
 
+    def test_the_command_tells_what_is_known(self):
+        self.fake.add("octo/new", created=self.fake.day(1), views={self.fake.day(1): (5, 2)})
+        self.fake.add("octo/tool", clones={self.fake.day(2): (1, 1)})
+        self.collect()
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            command.main(["--status"])
+        first, last = self.fake.day(14), self.fake.day(1)
+        self.assertIn(f"\nocto/new: 1 day ({last}), 5 views, 0 clones\n", said.getvalue())
+        self.assertIn(f"\nocto/tool: 14 days ({first} to {last}), 0 views, 1 clone\n", said.getvalue())
+
     def test_a_missing_day_stays_unknown(self):
         self.fake.add("octo/tool", views={"missing": {self.fake.day(2)}}, clones={"missing": {self.fake.day(2)}})
         self.collect()

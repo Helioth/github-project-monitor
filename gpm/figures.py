@@ -263,7 +263,7 @@ def _flow_figure(repositories, metric, period, first, today):
     days = _complete_days(found.repositories, metric.key, expected)
     if days < history.ENOUGH * min(len(expected), max(1, len(expected) - 2)):  # GitHub is up to two days late
         note = note or f"{days} of {len(expected)} days"
-        help_lines.append(f"Only {days} of these {len(expected)} days are known.")
+        help_lines.append(f"Complete days: {days} of {len(expected)}.")
     change = ""
     if period != "all":
         change, sentences = _evolution([r for r, _ in present], metric, int(period), today)

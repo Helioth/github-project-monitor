@@ -143,6 +143,7 @@ class Figures(unittest.TestCase):
 
     def test_incomplete_period_is_said(self):
         self.assertEqual(self.figure("views", repository(views=daily(14, 3))).note, "14 of 30 days")
+        self.assertIn("Complete days: 1 of 30.", self.figure("views", repository(views=daily(1, 3))).help)
         self.assertEqual(self.figure("views", repository(views=daily(29, 3))).note, "")
         self.assertEqual(self.figure("views", repository(born="2026-06-10", views=daily(5, 3))).note, "")
 

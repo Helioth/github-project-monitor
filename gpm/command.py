@@ -114,8 +114,9 @@ def _status():
             " sum(views) AS views, sum(clones) AS clones"
             " FROM traffic JOIN repositories ON id = repository GROUP BY repository ORDER BY name"
         ):
-            views, clones = words.plural(row["views"], "view"), words.plural(row["clones"], "clone")
-            print(f"{row['name']}: {row['days']} days from {row['first']} to {row['last']}, {views}, {clones}")
+            span = " to ".join(sorted({row["first"], row["last"]}))
+            days, views, clones = (words.plural(row[f"{one}s"], one) for one in ("day", "view", "clone"))
+            print(f"{row['name']}: {days} ({span}), {views}, {clones}")
         print(f"Last collection: {f'{success} (UTC)' if success else 'never'}")
         for note in store.rows("SELECT text FROM notes"):  # the window will say it too
             print(note["text"])
