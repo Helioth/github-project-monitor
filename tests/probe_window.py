@@ -636,6 +636,15 @@ class Help(Windows):
         window.destroy()
         self.assertFalse(pages.get_mapped(), "it is closed with the window")
 
+    def test_it_opens_soon(self):
+        """GTK also measures a text at its smallest width: with one letter in each line, all of it takes seconds."""
+        self.history(1, 3)
+        window = self.open()
+        window.show_help()
+        texts = [text for text in every(window.help.page, Gtk.Label) if text.get_line_wrap()]
+        self.assertGreater(len(texts), 100)
+        self.assertEqual([text.get_text() for text in texts if text.get_width_chars() < 8], [])
+
     def test_a_copy_without_its_documents(self):
         self.history(1, 3)
         window = self.open()

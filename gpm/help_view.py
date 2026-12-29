@@ -91,8 +91,10 @@ class HelpWindow(Gtk.Window):
             return box(mark, text, spacing=8, margin_start=10 + 20 * block.level)
         return self._paragraph(block.text)
 
-    def _paragraph(self, text, **properties):
-        widget = label(text, markup=True, wrap=True, selectable=True, can_focus=False, **properties)
+    def _paragraph(self, text, narrowest=20, **properties):
+        """``narrowest`` is in characters. Without it, GTK first tries one line for each letter: this takes seconds."""
+        properties.update(selectable=True, can_focus=False, width_chars=narrowest)
+        widget = label(text, markup=True, wrap=True, **properties)
         widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)  # a long address does not widen the window
         widget.connect("activate-link", self._follow)
         return widget
@@ -101,7 +103,8 @@ class HelpWindow(Gtk.Window):
         grid = Gtk.Grid(column_spacing=18, row_spacing=6, margin_start=10)
         for number, row in enumerate(rows):
             for column, text in enumerate(row):
-                cell = self._paragraph(f"<b>{text}</b>" if number == 0 else text, valign=Gtk.Align.START)
+                text = f"<b>{text}</b>" if number == 0 else text
+                cell = self._paragraph(text, narrowest=8, valign=Gtk.Align.START)
                 cell.set_max_width_chars(28 if column == 0 else 50)
                 cell.set_hexpand(column > 0)
                 grid.attach(cell, column, 2 * number, 1, 1)
