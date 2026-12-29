@@ -68,6 +68,7 @@ class EachWindow(NextStart):
                 self.assertEqual(list(one.get_size())[: len(size)], size, name)
         APPLICATION.window.destroy()
         self.assertEqual(config.load()["layout"], expected)
+        self.assertEqual(dialogs(), [], "they are closed with it")
 
     @unittest.skipUnless(os.environ.get("WM"), "nothing maximizes a window without a window manager")
     def test_maximized(self):
@@ -261,8 +262,10 @@ class Shown(NextStart):
         self.assertEqual(state(window), before)
         self.assertEqual((window.attention.complete, window.attention.unfolded), attention)
         self.assertEqual((window.search.get_text(), len(window.list.sorted)), ("", rows))
+        wait(lambda: not window.saving)  # what the start has changed: nothing else than what follows is then written
         window.periods["all"].set_active(True)  # the days are then grouped in another way
         wait(lambda: "unit" not in config.load()["last"])
+        wait(lambda: not window.saving)
         window.list.select(EVERYTHING)
         wait(lambda: "repository" not in config.load()["last"])
         self.assertEqual(self.again().selected, EVERYTHING)

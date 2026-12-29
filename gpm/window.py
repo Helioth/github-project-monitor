@@ -356,6 +356,7 @@ class Window(Gtk.ApplicationWindow):
             self.settings["period"] = period
             self._save_settings()
             self._show_list()
+            self._remember_soon()  # the days may be grouped in another way
 
     def _menu_of(self, repository):
         stop = "Stop following", lambda: self._stop_following(repository)

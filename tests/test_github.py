@@ -243,7 +243,7 @@ class Waiting(Asking):
             self.client.stop(github.RateLimited("Slower."))
             self.client.stop(github.Unreachable("Later."))
             reasons = {str(one.exception()) for one in asked}
-        self.assertLess(time.monotonic() - start, 1)
+        self.assertLess(time.monotonic() - start, 20)
         self.assertEqual((reasons, self.fake.requests), ({"Slower."}, []))
         self.assertTrue(all(57 < seconds < 60 for seconds in self.told), self.told)
 

@@ -20,7 +20,7 @@ class AboutDialog(Gtk.Dialog):
     INSTALL, RESTART = 1, 2
 
     def __init__(self, main, restart):
-        super().__init__(title="About", transient_for=main, modal=True)
+        super().__init__(title="About", transient_for=main, modal=True, destroy_with_parent=True)
         self.place = Place(self, "about", main.settings["layout"], main.keep_settings, (520, 480), sized=False)
         self.restart = restart
         self.installing = False
