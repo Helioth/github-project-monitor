@@ -1246,8 +1246,7 @@ class Progress(Collections):
         known = shares[shares.count(None) :]
         self.assertEqual(shares[: shares.count(None)], [None] * shares.count(None), "it goes back")
         self.assertEqual((known[0], known[-1], known), (0, 1, sorted(known)))
-        before = 4 + self.fake.requests.count("details")
-        self.assertGreater(len(set(known)), len(self.fake.requests) - before)
+        self.assertGreater(len(set(known)), len(self.fake.requests) - 2, "the account and its repositories come before")
         self.assertLess(max(after - before for before, after in zip(known, known[1:])), 0.4 / repositories**0.5)
         return [told for told in self.told if told["total"]]
 

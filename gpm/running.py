@@ -133,7 +133,7 @@ class Progress:
     def _advance(self, gone):
         """``gone`` is a share of the present step."""
         with self.lock:
-            self._tell(share=self.told["share"] + self.mine.size * (gone - self.mine.gone))
+            self._tell(share=min(1, self.told["share"] + self.mine.size * (gone - self.mine.gone)))
             self.mine.gone = gone
 
     def paused(self, seconds):

@@ -36,6 +36,7 @@ OVERLAP = timedelta(minutes=10)  # read twice rather than never
 SEVERAL = 16  # repositories read at the same time. With more of them, what GitHub allows in a minute is spent sooner
 CALM = timedelta(days=30)  # one at a time, after GitHub asked to go slower
 QUESTIONS, BATCH = 8, 10  # to describe all the repositories; and how many of them in one question, at most
+STEPS = 7  # usual number of them to read a repository, as long as its description is not known
 NO_SIGN_IN = "You are not signed in to GitHub. See Preferences › Account, or run “gh auth login”."
 NO_KEYRING = (
     "You are not signed in to GitHub, or your sign-in is in the keyring of the desktop, which can only be read while"
@@ -281,14 +282,20 @@ class Collection:
         """Returns what is to be read of each repository. The answers tell how many requests this will take."""
         readings, size = {}, min(BATCH, math.ceil(len(followed) / QUESTIONS))
         jobs = [
-            ("GitHub", queries.ASKED[kind], partial(self._ask, query), partial(self._save_asked, kind))
+            ("GitHub", queries.ASKED[kind], partial(self._step, self._ask, query), partial(self._save_asked, kind))
             for kind, query in queries.SEARCHES.items()
         ]
         for first in range(0, len(followed), size or 1):
             rows = followed[first : first + size]
-            jobs.append((rows[0]["name"], "everything", partial(self._look_at, rows), partial(self._prepare, readings)))
+            read, write = partial(self._step, self._look_at, rows), partial(self._prepare, readings)
+            jobs.append((rows[0]["name"], "everything", read, write))
+        self.progress.plan("figures", len(followed), len(jobs) + STEPS * len(followed))
         self._several(jobs)
         return [readings[row["id"]] for row in followed if row["id"] in readings]
+
+    def _step(self, read, *values):
+        with self.progress.step():
+            return read(*values)
 
     def _ask(self, query):
         refused = []
