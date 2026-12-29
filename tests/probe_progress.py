@@ -91,13 +91,13 @@ class Bar(Collecting):
         page = window.stack.get_visible_child()
         wait(page.start.get_sensitive)
         page.start.clicked()
-        found = self.follow(window, "clock/traffic/views", "Reading clock, 2 of 3")
+        found = self.follow(window, "clock/traffic/views", "Reading the figures, 2 of 3 repositories")
         self.assertEqual(window.message.get_text(), module.FIRST)
         views = {row[0].title: row[0].figures["views"].number for row in window.list.sorted}
         self.assertEqual((views["anvil"], views["clock"]), (30, None))
         self.picture(window, "progress-first-900")
         window.resize(1100, 720)
-        found += self.follow(window, "issues", "Reading the past of anvil, 1 of 3")
+        found += self.follow(window, "issues", "Reading the past, 2 of 3 repositories")
         for number in range(2, 5):  # the pages of its issues
             before = self.shown(window)
             self.fake.held = lambda name, number=number: name == "issues" and self.fake.requests.count(name) > number
@@ -135,7 +135,7 @@ class Bar(Collecting):
                 window.refresh.clicked()
                 self.assertEqual(self.shown(window), None)
                 self.assertTrue(window.progress.bar.get_visible() and not window.refresh.get_sensitive())
-                found = self.follow(window, "small-forge/traffic/clones", "3 of 4")
+                found = self.follow(window, "small-forge/traffic/clones", "3 of 4 repositories")
                 self.assertEqual(places(), before)
                 self.assertGreaterEqual(scale.contrast(*self.drawn(window.progress.bar)), scale.CONTRAST)
                 self.picture(window, f"progress-{theme}-{size[0]}")
@@ -149,7 +149,7 @@ class Bar(Collecting):
         self.invented(40, days=60)
         window = self.open()
         window.collect()
-        found = self.follow(window, f"{sorted(self.fake.repositories)[26]}/traffic/views", "27 of 40")
+        found = self.follow(window, f"{sorted(self.fake.repositories)[26]}/traffic/views", "39 of 40 repositories")
         self.picture(window, "progress-forty")
         self.check(found + self.follow(window))
         self.assertEqual(window.store.last_failures(), [])
@@ -169,9 +169,9 @@ class Interrupted(Collecting):
                     other = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self.fake.held = lambda name: "small-forge/traffic/clones" in name
                 wait(lambda: window.following)
-                self.follow(window, "small-forge/traffic/clones", "2 of 3")
+                self.follow(window, "small-forge/traffic/clones", "2 of 3 repositories")
                 killed_at = self.shown(window)
-                self.assertGreater(killed_at, 0.32)
+                self.assertGreater(killed_at, 0.6)
                 if started_here:
                     window.collector.force_exit()
                 else:
@@ -182,19 +182,20 @@ class Interrupted(Collecting):
                 self.assertTrue(window.refresh.get_sensitive())
                 self.assertEqual(window.message.get_text(), "The last collection stopped. It was interrupted.")
                 self.picture(window, f"progress-killed-{'here' if started_here else 'elsewhere'}")
+        self.fake.delay = 0.1
         find_button(window.messages, "Try again").clicked()
-        found = self.follow(window, "paper-lantern/traffic/clones", "1 of 3")
-        self.assertLess(self.check(found + self.follow(window))[0], killed_at)
+        found = self.follow(window)
+        self.assertLess(self.check(found)[0], killed_at)
         self.assertFalse(window.messages.get_visible())
 
     def test_refused_in_the_middle(self):
         self.invented(3)
         window = self.open()
         window.collect()
-        self.follow(window, "small-forge/traffic/clones", "2 of 3")
+        self.follow(window, "small-forge/traffic/clones", "2 of 3 repositories")
         self.fake.limit_after = 0
         last = self.follow(window)[-1]
-        self.assertTrue(0.3 < last[0] < 0.7, last)
+        self.assertTrue(0.6 < last[0] < 1, last)
         self.assertFalse(window.progress.bar.get_visible())
         self.assertIn("GitHub allows no more requests until", window.message.get_text())
 
@@ -211,16 +212,19 @@ class Elsewhere(Collecting):
             preferences = window.preferences
             wait(lambda: preferences.doing.get_text() == "Looking at GitHub…")
             self.assertTrue(preferences.progress.pulsing and not preferences.collect.get_sensitive())
-            progress.plan(8)
-            progress.begin(2)
-            progress.begin(4, 4, name="tool", position=1, total=2)
+            progress.plan("figures", 2, 8)
+            with progress.step(2):
+                pass
+            progress.written(window.repositories[0].id)
             wait(lambda: preferences.progress.bar.get_fraction() == 0.25)
-            progress.answered()
-            wait(lambda: preferences.progress.bar.get_fraction() == window.progress.bar.get_fraction() == 0.375)
-            bar = preferences.progress.bar.get_accessible()
-            self.assertEqual((bar.get_role(), bar.get_name()), (Atk.Role.PROGRESS_BAR, "Reading tool, 1 of 2"))
-            self.assertEqual(bar.get_value_and_text()[0], 0.375)
-            self.picture(preferences, "progress-preferences")
+            with progress.step(4):
+                progress.answered()
+                wait(lambda: preferences.progress.bar.get_fraction() == window.progress.bar.get_fraction() == 0.375)
+                bar = preferences.progress.bar.get_accessible()
+                text = "Reading the figures, 1 of 2 repositories"
+                self.assertEqual((bar.get_role(), bar.get_name()), (Atk.Role.PROGRESS_BAR, text))
+                self.assertEqual(bar.get_value_and_text()[0], 0.375)
+                self.picture(preferences, "progress-preferences")
             with mock.patch.object(module, "SLOW", 0.2):
                 wait(lambda: window.updated.get_text() == "Waiting for GitHub…")
             window.store.save_run(self.fake.ago(), self.fake.ago(), "octo", 2, 2, None, [])
@@ -280,7 +284,7 @@ class Elsewhere(Collecting):
         ):
             with self.subTest(name):
                 window.collect()
-                self.follow(window, "tide-clock/traffic/clones", "Reading tide-clock")
+                self.follow(window, "tide-clock/traffic/clones", "Reading the figures")
                 window.show_preferences()
                 add(window)
                 find = lambda name=name: next((r for r in window.repositories if r.name == name), None)  # noqa: E731

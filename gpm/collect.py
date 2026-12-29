@@ -35,7 +35,7 @@ FIRST_LOOK = timedelta(days=90)  # how far back the issues are read the first ti
 OVERLAP = timedelta(minutes=10)  # read twice rather than never
 SEVERAL = 16  # repositories read at the same time. With more of them, what GitHub allows in a minute is spent sooner
 CALM = timedelta(days=30)  # one at a time, after GitHub asked to go slower
-BATCH = 10  # repositories in one question, at most
+QUESTIONS, BATCH = 8, 10  # to describe all the repositories; and how many of them in one question, at most
 NO_SIGN_IN = "You are not signed in to GitHub. See Preferences › Account, or run “gh auth login”."
 NO_KEYRING = (
     "You are not signed in to GitHub, or your sign-in is in the keyring of the desktop, which can only be read while"
@@ -267,7 +267,7 @@ class Collection:
 
     def _describe(self, followed):
         """Returns what is to be read of each repository. The answers tell how many requests this will take."""
-        readings, size = {}, min(BATCH, math.ceil(len(followed) / SEVERAL))
+        readings, size = {}, min(BATCH, math.ceil(len(followed) / QUESTIONS))
         jobs = [
             ("GitHub", queries.ASKED[kind], partial(self._ask, query), partial(self._save_asked, kind))
             for kind, query in queries.SEARCHES.items()

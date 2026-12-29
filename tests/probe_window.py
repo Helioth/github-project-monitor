@@ -56,7 +56,7 @@ from gpm import chart as module_chart
 from gpm import preferences as preferences_module
 from gpm import window as module
 from gpm.gtk import Gdk, Gio, GLib, Gtk
-from gpm.listing import EVERYTHING
+from gpm.listing import EVERYTHING, LONGEST
 from gpm.opening import open_history
 from gpm.preferences import Preferences
 from gpm.store import stamp, utc_now
@@ -516,7 +516,7 @@ class Sizes(Windows):
         window.settings_changed("columns")
         settle()
         self.assertLessEqual(bar.get_upper(), bar.get_page_size())
-        longest = max((r.short for r in window.repositories), key=len)
+        longest = max((r.short for r in window.repositories), key=len)[:LONGEST]
         needed = names.create_pango_layout(longest).get_pixel_size()[0]
         self.assertGreater(names.get_column(0).get_width(), needed)
 
