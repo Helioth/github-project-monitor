@@ -533,6 +533,8 @@ class Sizes(Windows):
         names, numbers, across = shown.names, shown.numbers, shown.right.get_hadjustment()
         down = shown.right.get_vadjustment()
         places = shown.names.get_column(0).get_width(), shown.names.translate_coordinates(window, 0, 0)
+        title = names.get_column(0).get_button().get_style_context()
+        self.assertEqual(title.get_border(Gtk.StateFlags.NORMAL).right, 1, "the arrow of the next one seems to be here")
 
         def heights(view):
             rows = range(len(shown.sorted))
@@ -692,6 +694,37 @@ class Letters(Windows):
             look(chart, (size, font, "sentence"))
             window.destroy()
 
+    def test_what_is_cut_is_told_whole(self):
+        """Where there is not enough room for a text, it ends with “…” and a tooltip has all of it."""
+        self.history(6, 400, organisation=True)
+        with contextlib.closing(open_history()) as store, store.writing():
+            store.connection.execute("DELETE FROM sources WHERE repository = 3 AND name != ''")  # nobody came
+            store.connection.execute("UPDATE repositories SET permission = 'READ' WHERE id = 4")
+        desktop = Gtk.Settings.get_default()
+        self.addCleanup(desktop.set_property, "gtk-xft-dpi", desktop.props.gtk_xft_dpi)
+        cut = []
+
+        def tooltips(widget):
+            while widget:
+                yield widget.get_tooltip_text() or ""
+                widget = widget.get_parent()
+
+        for size in (1, 1.25, 2):
+            desktop.props.gtk_xft_dpi = int(96 * 1024 * size)
+            window = self.open()
+            for width, number in itertools.product((1300, 900, 700), (EVERYTHING, 1, 3, 4)):
+                if window.get_size()[0] != width:
+                    resize(window, width, 800)
+                window.list.select(number)
+                settle(0.05)
+                texts = [t for t in every(window, Gtk.Label) if t.get_mapped() and t.get_layout().is_ellipsized()]
+                cut += texts
+                for text in texts:
+                    whole = any(text.get_text() in tooltip for tooltip in tooltips(text))
+                    self.assertTrue(whole, (text.get_text(), size, width, number))
+            window.destroy()
+        self.assertTrue(cut, "nothing was checked")
+
 
 class Lists(Windows):
     def test_attention(self):
@@ -722,6 +755,42 @@ class Lists(Windows):
         grid.get_child_at(4, 0).clicked()
         self.assertIn("Nothing needs your attention", window.attention.title.get_text())
         self.assertEqual(window.get_title(), f"{NAME} {VERSION}")
+
+    def test_what_was_set_aside_by_mistake(self):
+        """Undo brings the last line back, with all that it holds; or a new event does."""
+        self.history(9, 30)
+        window = self.open()
+        attention, database = window.attention, window.store.connection
+
+        def state():
+            return {item["url"] for item in attention.items}, attention.undo.get_visible()
+
+        def done(row):
+            attention.grid.get_child_at(4, row).clicked()
+
+        everything = state()[0]
+        first, second = [item["url"] for item in attention.items if item["kind"] == "waiting"]
+        self.assertFalse(attention.undo.get_visible())
+        done(2)  # the tests that failed in two repositories
+        self.assertEqual(state(), ({first, second}, True))
+        self.picture(window, "main-undo")
+        for click in (window.reload, attention.undo.clicked, window.reload):
+            click()
+        self.assertEqual(state(), (everything, False))
+        for click in (lambda: done(0), lambda: done(0), attention.undo.clicked):
+            click()
+        self.assertEqual(state(), (everything - {first}, False), "only the last one comes back")
+        done(0)
+        with window.store.writing():
+            database.execute("UPDATE attention SET at = '2099-01-01T00:00:00Z' WHERE url = ?", [second])
+        window.reload()
+        self.assertEqual(state(), (everything - {first}, False), "it came back by itself")
+        database.execute("PRAGMA busy_timeout = 10")
+        with contextlib.closing(sqlite3.connect(config.history_file())) as other:
+            other.execute("BEGIN IMMEDIATE")
+            GLib.idle_add(done, 0)
+            self.assertIn("could not be set aside", self.said())
+        self.assertEqual(state(), (everything - {first}, False))
 
     def test_a_search_does_not_forget_the_chosen_repository(self):
         """It may hide it for a while, and the figures may be read again meanwhile."""
@@ -1553,8 +1622,12 @@ class PreferencesTabs(WithPreferences):
         exchange.export(window.store, file)
         preferences.import_file(file)
         self.assertIn("Nothing to import", self.said())
-        with window.store.writing():
-            window.store.connection.execute("DELETE FROM traffic WHERE day > (SELECT min(day) FROM traffic)")
+
+        def lose():
+            with window.store.writing():
+                window.store.connection.execute("DELETE FROM traffic WHERE day > (SELECT min(day) FROM traffic)")
+
+        lose()
         self.replace(preferences, "_agree", lambda *_: True)
         preferences.import_file(file)
         self.assertIn("was imported", self.said())
@@ -1563,6 +1636,11 @@ class PreferencesTabs(WithPreferences):
         preferences.forgotten.set_active_id(str(window.repositories[0].id))
         preferences.forget.clicked()
         self.assertNotIn(name, [r.name for r in window.repositories])
+        lose()  # both are in the file, of which only one is followed
+        preferences.import_file(file)
+        said = self.said()
+        self.assertIn(f"Not followed, so not in the window: {name}. See Preferences › Repositories.", said)
+        self.assertNotIn(window.repositories[0].name, said)
 
     def test_own_commands(self):
         self.history(1, 30)
@@ -1607,8 +1685,11 @@ class PreferencesDaily(WithPreferences):
         self.settings["remind_daily"] = True
         window, preferences = self.open_preferences()
         wait(preferences.daily.get_sensitive)
+        off = "It is off: the figures are collected only while the window is open. Once it is on, your system starts it"
+        self.assertTrue(preferences.mechanism.get_text().startswith(off), preferences.mechanism.get_text())
         preferences.daily.set_active(True)
         wait(preferences.time.get_sensitive)
+        self.assertTrue(preferences.mechanism.get_text().startswith("Your system starts it"))
         preferences.hour.set_active_id("11")
         wait(lambda: "11:00" in preferences.mechanism.get_text())
         preferences.daily.set_active(False)
@@ -1732,13 +1813,13 @@ class PreferencesClones(WithPreferences):
         window.list.select(paper.id)
         self.assertEqual(window.panel.clone_text.get_text(), "No local clone")
 
-        answers = iter([None, clock, str(self.folder), forge])
+        answers = iter([None, clock, str(self.folder), f"{forge}/.git"])
         self.replace(preferences, "_choose_folder", lambda *_: next(answers))
         line(small)[0].set_active_id(preferences_module.ANOTHER)  # then the question is cancelled
         self.assertEqual(shown(small)[0], "Not found")
-        for reason in ("It is a clone of octo/tide-clock.", "It is not a clone"):
+        for title, reason in (("~/.local/share/tide", "It is a clone of octo/tide-clock."), ("~", "It is not a clone")):
             line(small)[0].set_active_id(preferences_module.ANOTHER)
-            self.assertIn(reason, self.said())
+            self.assertIn(f"{title} cannot be used\n{reason}", self.said())
             self.assertEqual(shown(small)[0], "Not found")
         line(small)[0].set_active_id(preferences_module.ANOTHER)
         self.assertEqual((window.actions.folders(small), shown(small)[0]), ([forge], words.path(forge)))

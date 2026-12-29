@@ -186,7 +186,7 @@ class Version2(Histories):
         history = self.open()
         self.fill(history, 5, "octo/new", {"2026-06-10": 12, "2026-06-14": 3})
         found = exchange.preview(history, self.folder / "old.sqlite3")
-        self.assertEqual((found.days, found.repositories), (7, 2))
+        self.assertEqual((found.days, len(found.received)), (7, 2))
         exchange.merge(history, self.folder / "old.sqlite3")
         rows = history.rows("SELECT day, views, visitors FROM traffic WHERE repository = 1 ORDER BY day")
         self.assertEqual(
@@ -235,7 +235,7 @@ class Exchange(Histories):
         for source, name in ((here, "here.zip"), (there, "there.zip")):
             exchange.export(source, self.folder / name)
         found, backup = exchange.merge(here, self.folder / "there.zip")
-        self.assertEqual((found.days, found.repositories), (3, 2))
+        self.assertEqual((found.days, len(found.received)), (3, 2))
         rows = here.rows("SELECT day, views FROM traffic WHERE repository = 1 ORDER BY day")
         self.assertEqual([tuple(row) for row in rows], [("2026-06-10", 12), ("2026-06-11", 4), ("2026-06-12", 2)])
         once = self.content(here)

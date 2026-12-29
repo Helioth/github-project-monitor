@@ -69,7 +69,7 @@ class Figures(unittest.TestCase):
         both = self.figure("views", quiet, young)
         self.assertEqual((both.value, both.change), ("638", "+33%"))
         self.assertIn("660 from 16 May to 14 Jun 2026, 495 in the 30 days before.", both.help)
-        self.assertIn("Nothing is counted for tool-4 before the creation", both.help)
+        self.assertIn("Nothing is counted for tool-4 before its creation", both.help)
 
     def test_a_repository_that_arrives_late_is_not_a_growth(self):  # G3
         old = repository(1, downloads=dict.fromkeys(daily(365), 10))

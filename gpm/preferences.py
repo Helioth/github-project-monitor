@@ -3,7 +3,7 @@
 import threading
 from pathlib import Path
 
-from . import clones, exchange, figures, launch, notify, opening, running, schedule, signin, words
+from . import clones, config, exchange, figures, launch, notify, opening, running, schedule, signin, words
 from .appearance import THEMES
 from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
 from .gtk import Gdk, GLib, Gtk, Pango
@@ -20,20 +20,21 @@ KINDS = {
 MECHANISMS = {
     schedule.SYSTEMD: (
         "Your system starts it within five minutes after this time, with a timer of systemd that belongs to your"
-        " account. It reads GitHub, most often in less than a minute, then ends: no program stays in the background,"
-        " and nothing is added to the startup applications. If the computer is off or asleep at that time, it starts"
-        " when the computer is used again."
+        " account. It reads GitHub, most often in a few seconds, then ends: no program stays in the background, and"
+        " nothing is added to the startup applications. If the computer is off or asleep at that time, it starts when"
+        " the computer is used again."
     ),
     schedule.CRON: (
-        "Your system starts it at this time, with cron. It reads GitHub, most often in less than a minute, then ends:"
-        " no program stays in the background. If the computer is off or asleep at that time, the window collects when"
-        " you open it."
+        "Your system starts it at this time, with cron. It reads GitHub, most often in a few seconds, then ends: no"
+        " program stays in the background. If the computer is off or asleep at that time, the window collects when you"
+        " open it."
     ),
     schedule.NOTHING: (
         "This computer has neither systemd nor cron, which would start it: the figures are collected when the window is"
         " open. Open it at least every ten days."
     ),
 }
+OFF = "It is off: the figures are collected only while the window is open. Once it is on,"
 # What each tab is for, and the part of the help that tells more
 TABS = {
     "Account": (
@@ -43,7 +44,7 @@ TABS = {
     ),
     "Repositories": (
         "The figures of the ticked repositories are collected every day and shown in the window. Without its tick, a"
-        " repository leaves the window and is no longer read, but its history is kept: tick it again to find it back.",
+        " repository leaves the window and is no longer read, but its history is kept: tick it again to get it back.",
         "Account and repositories",
     ),
     "Local clones": (
@@ -89,6 +90,10 @@ NEVER_ONE = "This computer cannot collect every day by itself: no notification w
 EXAMPLE = "1 item needs your attention", "my-project: alice asks for your review: Larger letters for the headings"
 SHOWN = "Your desktop has received it. If you do not see it, it is maybe set not to disturb you."
 NOT_SHOWN = "This desktop has no service that shows notifications."
+GIVEN_BACK = (
+    "If you follow it again later, only what GitHub still knows is read again: the dates of its stars, forks, issues"
+    " and pull requests, and the last 14 days of its visitors."
+)
 MINUTES = [f"{minute:02}" for minute in range(0, 60, 5)]  # those that are proposed
 ANOTHER, NO_CLONE = "another", ""  # choices beside the clones that were found
 
@@ -337,9 +342,11 @@ class Preferences(Gtk.Dialog):
     def _clone_chosen(self, repository, folder):
         if folder == ANOTHER:
             folder = self._choose_folder(f"The clone of {repository.name}", "Choose")
+            if folder and Path(folder).name == ".git":  # where the dialog leads who types the address of the clone
+                folder = str(Path(folder).parent)
             problem = folder and clones.why_not(folder, self.main.actions.names(repository))
             if problem:
-                say(self, "This folder cannot be used", problem)
+                say(self, f"{words.path(folder)} cannot be used", problem)
             if problem or not folder:
                 self.found.content = None  # this line shows something else than what is used
                 self.show_clones_soon()
@@ -421,6 +428,8 @@ class Preferences(Gtk.Dialog):
             text = MECHANISMS[state.mechanism]
             if state.time:
                 text += f"\nNext one: {words.day(state.next())}, {state.next():%H:%M}."
+            elif state.mechanism:
+                text = f"{OFF} {text[0].lower()}{text[1:]}"
             if state.broken:
                 text = f"It does not work: its program is not there any more ({state.program or 'unknown'})."
             elif state.foreign:
@@ -595,10 +604,7 @@ class Preferences(Gtk.Dialog):
         self.forgotten = DropDown(hexpand=True)
         self.forget = button("Forget…", clicked=self._forget)
         page.pack_start(box(self.forgotten, self.forget), False, False, 0)
-        text = (
-            "Erases its history and stops following it. If you follow it again later, what GitHub still knows of it is"
-            " read again."
-        )
+        text = f"Erases its history and stops following it. {GIVEN_BACK}"
         page.pack_start(label(text, dim=True, wrap=True), False, False, 0)
         self._show_data()
 
@@ -690,14 +696,19 @@ class Preferences(Gtk.Dialog):
                 return
             self.choice.fill()
             self._show_data()
-            say(self, "The history was imported", f"The copy made before is {words.path(result[1])}")
+            text = f"The copy made before is {words.path(result[1])}"
+            rows = [row for row in self.store.repositories() if row["id"] in result[0].received]
+            unseen = [row["name"] for row in rows if not config.is_followed(row, self.settings, self.store.login())]
+            if unseen:
+                text += f"\nNot followed, so not in the window: {words.names(unseen)}. See Preferences › Repositories."
+            say(self, "The history was imported", text)
             self.main.reload()  # last: it may close the preferences
 
         self._with_history("Reading the file…", lambda store: exchange.preview(store, path), read)
 
     def _forget(self):
         name, number = self.forgotten.get_active_text(), int(self.forgotten.get_active_id())
-        text = "Its history is erased, and GitHub cannot give it back. The copies made before still hold it."
+        text = f"Its history is erased. {GIVEN_BACK} The copies made before still hold it."
         erased = False
         if not running.is_running():
             if not self._agree(f"Forget {name}?", text, "Forget"):

@@ -134,7 +134,9 @@ class Collection:
                 if row["node_id"] and config.is_followed(row, self.settings, self.login)
             ]
             self.result.followed = len(followed)
-            self._read_figures(self._describe(followed))
+            read = self.store.last_complete()
+            # What waits for the longest is first, in case GitHub stops the collection before the end
+            self._read_figures(self._describe(sorted(followed, key=lambda row: read.get(row["id"], ""))))
             self._read_past()
             self.progress.end()
         except Problem as reason:
@@ -364,6 +366,8 @@ class Collection:
         """In one transaction: all that was read, even if GitHub asked to stop in the middle."""
         with self.store.writing():
             repository = reading.save()
+            if complete:
+                self.store.save_complete(repository, stamp(self.client.now))
         self.result.collected += complete
         self.today.append((repository, reading.node))
         self.progress.written(repository)

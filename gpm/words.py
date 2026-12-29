@@ -49,7 +49,7 @@ def plural(count, singular, several=""):
 def path(place):
     """~/code/tool rather than /home/name/code/tool."""
     try:
-        return f"~/{Path(place).relative_to(Path.home())}"
+        return str(Path("~", Path(place).relative_to(Path.home())))
     except ValueError:
         return str(place)
 

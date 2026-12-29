@@ -106,6 +106,7 @@ class RepositoryList(Gtk.Overlay):
             view.connect("popup-menu", lambda *_: self._popup(self._current()))
             view.connect("query-tooltip", self._tooltip)
             view.set_has_tooltip(True)
+        self.names.get_style_context().add_class("names")
         self.names.get_accessible().set_name("Repositories")
         self.numbers.get_accessible().set_name("Figures of the repositories")
         self.names.connect("style-updated", lambda _: self._measure())  # other letters

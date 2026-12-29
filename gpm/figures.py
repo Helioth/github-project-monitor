@@ -309,7 +309,8 @@ def _evolution(repositories, metric, length, today):
     ]
     new = [r.short for r in repositories if r.born > start - length * ONE_DAY]
     if new:
-        sentences.append(f"Nothing is counted for {words.names(new)} before the creation.")
+        their = "its" if len(new) == 1 else "their"
+        sentences.append(f"Nothing is counted for {words.names(new)} before {their} creation.")
     return words.evolution(now, before, share), sentences
 
 

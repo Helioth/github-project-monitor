@@ -1077,6 +1077,29 @@ class Repositories(Collections):
         result = self.collect()
         self.assertEqual((result.followed, result.collected), (23, 23))
 
+    def test_what_waits_for_the_longest_is_first(self):
+        """If GitHub stops each collection before the end, they are not always the same ones that are left out."""
+        self.replace(collect_module, "SEVERAL", 1)
+        for number in range(4):
+            self.fake.add(f"octo/r{number}")
+        self.collect()
+        read = []
+        for _ in range(4):
+            self.fake.advance(days=1)
+            self.fake.requests.clear()
+            self.fake.held = self.two_are_read
+            result = self.collect(clean=False)
+            self.assertEqual((result.followed, result.collected), (4, 2))
+            self.fake.held, self.fake.limit_after = lambda _name: False, None
+            query = "SELECT repository FROM cursors WHERE source = 'everything' AND at LIKE ? || '%'"
+            read.append([number for (number,) in self.rows(query, self.fake.day(0))])
+        self.assertEqual(read, [[1, 2], [3, 4], [1, 2], [3, 4]])
+
+    def two_are_read(self, name):
+        if name.endswith("/traffic/views") and sum(one.endswith("/traffic/views") for one in self.fake.requests) > 2:
+            self.fake.limit_after = 0
+        return False
+
 
 class Several(Collections):
     """Several repositories are read at the same time. The history is the same as with one after the other."""
@@ -1182,6 +1205,7 @@ class Several(Collections):
         """Somebody asks for updates again and again: GitHub counts them together, and so does each one."""
         self.many(6)
         self.collect()
+        running.spent_file().unlink()  # each answer counted for much less than now
         self.replace(github.Pace, "MINUTE", 1)
         self.replace(github.Pace, "LEAST", 1)  # so 80 requests are allowed in a second, of which 50 for GraphQL
         asked, answer = [], self.fake.refusal

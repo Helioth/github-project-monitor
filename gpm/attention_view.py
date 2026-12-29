@@ -15,15 +15,18 @@ SHOWN = 4
 
 
 class AttentionList(Gtk.Box):
-    """``open_item(item)`` opens a page; ``set_done(items)`` hides them until something new happens."""
+    """``open_item(item)`` opens a page; ``set_done(items, done)`` hides them until something new happens, or not."""
 
     def __init__(self, open_item, set_done):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_start=10, margin_end=10)
         self.open_item, self.set_done = open_item, set_done
         self.items, self.complete, self.unfolded = [], False, False
+        self.last = []  # those that were set aside last
         self.title = label(hexpand=True)
+        self.undo = button("Undo", clicked=self._undo, flat=True, no_show_all=True)
+        self.undo.set_tooltip_text("Brings back what was set aside last")
         self.toggle = button("", clicked=self._toggle, flat=True, no_show_all=True)
-        self.pack_start(box(self.title, self.toggle), False, False, 0)
+        self.pack_start(box(self.title, self.undo, self.toggle), False, False, 0)
         self.grid = Gtk.Grid(column_spacing=8)
         self.scroll = scrolled(self.grid, propagate_natural_height=True)
         self.pack_start(self.scroll, False, False, 0)
@@ -36,6 +39,19 @@ class AttentionList(Gtk.Box):
         self.items = items
         if changed(self.grid, [(tuple(item), words.ago(item["at"])) for item in items]):
             self._fill()
+        shown = {item["url"] for item in items}
+        self.last = [item for item in self.last if item["url"] not in shown]  # something new happened to the others
+        self.undo.set_visible(bool(self.last))
+
+    def _done(self, items):
+        if self.set_done(items, True):
+            self.last = items
+            self.undo.show()
+
+    def _undo(self):
+        if self.set_done(self.last, False):
+            self.last = []
+            self.undo.hide()
 
     def _toggle(self):
         self.complete = not self.complete
@@ -72,7 +88,7 @@ class AttentionList(Gtk.Box):
         opening = button(clicked=self._unfold if several else lambda: self.open_item(first), help=help_text, flat=True)
         opening.add(label(text, hexpand=True))
         opening.get_accessible().set_name(text)
-        done = button("Done", clicked=lambda: self.set_done(group), flat=True)
+        done = button("Done", clicked=lambda: self._done(group), flat=True)
         done.set_tooltip_text("Hides it until something new happens" if not several else "Hides all of them")
         icon = "pan-down-symbolic" if self.unfolded else "pan-end-symbolic"
         name = "" if several else first["name"]

@@ -40,14 +40,14 @@ class Merge:
 
     days: int  # new, or known better
     details: int  # everything else: releases, messages, where the visitors come from…
-    repositories: int  # that receive them
+    received: frozenset  # the numbers of the repositories that get them
     left_out: str = ""  # what cannot be used of an old history
 
     def __bool__(self):
         return bool(self.days or self.details)
 
     def __str__(self):
-        owners = plural(self.repositories, "repository", "repositories")
+        owners = plural(len(self.received), "repository", "repositories")
         if self.days:
             text = f"This file adds or completes {plural(self.days, 'day')} of history for {owners}."
         elif self.details:
@@ -206,7 +206,7 @@ def _merge(store, file, left_out, keep):
         store.connection.execute("DETACH other")
     new = {table: after[table] - before[table] for table in after}
     days = {(row[0], row[position]) for table, position in DAILY.items() for row in new.pop(table)}
-    return Merge(len(days), sum(map(len, new.values())), len({repository for repository, _ in days}), left_out)
+    return Merge(len(days), sum(map(len, new.values())), frozenset(repository for repository, _ in days), left_out)
 
 
 def _content(store):

@@ -388,12 +388,18 @@ class Window(Gtk.ApplicationWindow):
     def _open_item(self, item):
         open_on_github(self, item["url"])
 
-    def _set_done(self, items):
+    def _set_done(self, items, done):
+        """Returns whether it could be written."""
         try:
-            self.store.mark("done", items)
+            if done:
+                self.store.mark("done", items)
+            else:
+                self.store.bring_back(items)
         except sqlite3.OperationalError as error:
-            say(self, "It could not be set aside", str(error))
+            say(self, "It could not be set aside" if done else "It could not be brought back", str(error))
+            return False
         self._show_attention()
+        return True
 
     # ------------------------------------------------------------------------ collections
 
@@ -544,9 +550,10 @@ class Window(Gtk.ApplicationWindow):
         if self.following:
             return
         last = self.store.last_success()
-        self.updated.set_text(f"Updated {words.ago(last)}" if last else "Nothing collected yet")
-        health = figures.health(self.repositories, self.today)
-        self.updated.set_tooltip_text(f"Last collection: {words.moment(last)}\n{health}" if last else health)
+        text = f"Updated {words.ago(last)}" if last else "Nothing collected yet"
+        self.updated.set_text(text)
+        when = f": {words.moment(last)}" if last else ""
+        self.updated.set_tooltip_text(f"{text}{when}\n{figures.health(self.repositories, self.today)}")
 
     def _show_failures(self):
         lines = words.failures(self.store.last_failures())[:20]

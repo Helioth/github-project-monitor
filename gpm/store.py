@@ -479,6 +479,14 @@ class Store:
     def cursor(self, repository, source):
         return self.value("SELECT at FROM cursors WHERE repository = ? AND source = ?", repository, source)
 
+    def save_complete(self, repository, now):
+        """It was read to the end."""
+        self._put("cursors", {"repository": repository, "source": "everything"}, {"at": now}, latest)
+
+    def last_complete(self):
+        """{repository: when it was last read to the end}"""
+        return dict(self.rows("SELECT repository, at FROM cursors WHERE source = 'everything'"))
+
     def save_activity(self, repository, source, events, waiting, until):
         """What happened in the issues or in the pull requests, and up to when it is now known.
 
@@ -530,6 +538,11 @@ class Store:
         with self.writing():
             for item in items:
                 self._put("marks", {"url": item["url"]}, {column: item["at"]}, greatest)
+
+    def bring_back(self, items):
+        """The contrary of setting them aside."""
+        with self.writing():
+            self.connection.executemany("UPDATE marks SET done = NULL WHERE url = ?", [(i["url"],) for i in items])
 
     # ------------------------------------------------------------------------ runs
 

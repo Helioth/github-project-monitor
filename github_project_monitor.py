@@ -9,6 +9,10 @@ from gpm import environment
 
 
 def main():
+    if any(argument.startswith("-") for argument in sys.argv[1:]):  # --version, --status…
+        from gpm.command import main as command
+
+        return command()
     environment.prepare()
     try:
         from gpm.window import Application

@@ -16,6 +16,7 @@ STYLE = b"""
 button.compact { padding: 1px 8px; min-height: 22px; }
 button.tile { padding: 3px 5px; min-width: 0; }
 flowboxchild.tile { padding: 0; }
+treeview.names header button { border-right-style: solid; }
 paned.split > separator { background-color: alpha(@theme_fg_color, 0.1); }
 paned.split > separator:hover { background-color: alpha(@theme_fg_color, 0.3); }
 /* Not drawn: they only make GTK tell the bar that these colours of the theme changed (see Progress) */
@@ -29,7 +30,7 @@ progressbar progress {{ background: {}; }}
 
 
 def add_style():
-    """Lines of a list take no more room than a text, figures no more than their number, and what is dragged is seen."""
+    """Lists and figures take no more room than needed. What is dragged and where the names of the list end are seen."""
     style = Gtk.CssProvider()
     style.load_from_data(STYLE)
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)

@@ -14,7 +14,10 @@ from .store import TooRecent
 
 def main(arguments=None):
     environment.prepare()
-    parser = argparse.ArgumentParser(description=f"{NAME}: collection and history without the window.")
+    parser = argparse.ArgumentParser(
+        description=f"{NAME}: collection and history without the window.",
+        epilog="Without any option, github_project_monitor.py opens the window, and collector.py collects once.",
+    )
     parser.add_argument("--version", action="version", version=f"{NAME} {VERSION}")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--once", action="store_true", help="collect once and exit (the default)")

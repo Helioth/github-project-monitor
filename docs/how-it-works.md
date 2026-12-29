@@ -28,7 +28,7 @@ The program reads GitHub with your own sign-in: a variable (`GH_TOKEN` or `GITHU
 You decide what is followed, in three ways:
 
 - **A whole account**, in Preferences › Account: yours, or one of your organisations. Its new repositories are then followed too, without being asked for. Private repositories, forks and archived ones are left out until you tick them there.
-- **One repository after the other**, in Preferences › Repositories. What you tick or untick there wins over the rule of the account. What you tick is read at once. Without its tick, a repository leaves the window and is no longer read, but its history is kept: tick it again to find it back. **Stop following**, in its menu, takes this tick away.
+- **One repository after the other**, in Preferences › Repositories. What you tick or untick there wins over the rule of the account. What you tick is read at once. Without its tick, a repository leaves the window and is no longer read, but its history is kept: tick it again to get it back. **Stop following**, in its menu, takes this tick away.
 - **A repository of someone else**, by its name or by the address of any of its pages. GitHub shows its traffic to its maintainers only, so its views and its clones stay unknown.
 
 ## Local clones
@@ -75,7 +75,7 @@ About five seconds, and less than ten with thirty repositories: they are read at
 GitHub limits what it does for an account. In a minute, its answers must not take more than 90 seconds in all; in an hour, it accepts 5,000 requests. A collection uses about three seconds and six requests for each repository. The program stays below these limits by itself:
 
 - It measures how long each answer takes. Once they have taken 80 seconds in the last minute, it waits, and the window says for how long. This happens with more than about thirty repositories, or if you press ⟳ again and again.
-- If GitHub asks to go slower all the same, because of another of your programs for example, nothing more is asked. What was read is kept, and for the next thirty days the repositories are read one after the other.
+- If GitHub asks to go slower all the same, because of another of your programs for example, nothing more is asked. What was read is kept, the next collection begins with the repositories that were left out, and for thirty days they are read one after the other.
 
 Reading them at the same time changes nothing in the history: a single thread writes in it, one repository after the other, all that was read of it or nothing.
 
@@ -145,12 +145,12 @@ Days are those of GitHub, in UTC. Weeks start on Monday.
 | The tests of the default branch failed | they pass |
 | An issue, a pull request or a comment from outside waits for an answer | you or another maintainer answered, or it is closed, transferred or deleted |
 
-What comes from people is first. When the tests failed in several repositories, they are one line, which unfolds. **Done** hides an item until something new happens to it. Messages of robots and of the maintainers are ignored. The first time, only the last 90 days are read. The messages are read in the repositories that you maintain, not in those of other people.
+What comes from people is first. When the tests failed in several repositories, they are one line, which unfolds. **Done** hides an item until something new happens to it; **Undo** brings back the last one. Messages of robots and of the maintainers are ignored. The first time, only the last 90 days are read. The messages are read in the repositories that you maintain, not in those of other people.
 
 ## Your data
 
 - **Export** (Preferences › Data) writes one archive: the database, and CSV tables that any spreadsheet opens. An unknown number is an empty cell.
-- **Import** adds an export of another computer, or the database of the old version. It first says what it would add, then makes a copy of your history. For each day the best known figures are kept, so nothing is counted twice, whatever the order and the number of imports. An export that is damaged, or that holds an impossible value, is refused as a whole, and your history does not change. Of a database of the old version, what cannot be used is left out, and the window says it before anything is added.
+- **Import** adds an export of another computer, or the database of the old version. It first says what it would add, then makes a copy of your history. For each day the best known figures are kept, so nothing is counted twice, whatever the order and the number of imports. An export that is damaged, or that holds an impossible value, is refused as a whole, and your history does not change. Of a database of the old version, what cannot be used is left out, and the window says it before anything is added. If the file holds repositories that you do not follow here, the window names them: tick them in Preferences › Repositories to see them.
 - A repository that was renamed or transferred keeps its history. If GitHub does not find a repository any more, its history is kept and it is shown crossed out. For a private repository, it may be that your sign-in does not see it any more: GitHub gives the same answer.
 - **A copy is made once a day**, after a collection, and it is read again before it is kept. There are two or three of them: the last one, one that is between one and two weeks old, and the one that will take its place.
 - If the history is damaged or missing, whoever finds it, the window or the daily collection, puts the last good copy in its place, and the window says so. The damaged file is renamed, never deleted: Preferences › Data tells where it is. The next collection reads again what is missing since the copy: the traffic of the last 14 days, the stars, forks, issues, pull requests, releases and messages. The downloads, the watchers and the referring sites of the days between are lost, and what you did since the copy, such as **Done** or the choice of a repository, may have to be done again.
@@ -167,7 +167,8 @@ What comes from people is first. When the tests failed in several repositories, 
 | Damaged histories, which the program does not use any more | `~/.local/share/github-project-monitor/history-damaged-….sqlite3` |
 | Settings | `~/.config/github-project-monitor/settings.json`, or `settings-damaged.json` for damaged ones |
 | Daily collection | `github-project-monitor.timer` of systemd, or one line of your crontab |
-| Progress of a collection, clones that were found | `~/.local/state/github-project-monitor/`, `~/.cache/github-project-monitor/` |
+| Progress of a collection, and how long GitHub worked for it in the last minute | `~/.local/state/github-project-monitor/` |
+| Clones that were found | `~/.cache/github-project-monitor/` |
 
 The folders of the XDG variables are used if they are set. They are written in the daily collection when it is switched on, with `GH_CONFIG_DIR` for GitHub CLI, because neither systemd nor cron has the variables of your session. To remove everything, run `./install.sh --uninstall`, then delete these folders.
 

@@ -58,8 +58,9 @@ class Copies(TestCase):
         python, program = re.search(r'^Exec="(.+)" "(.+)"$', text, re.M).groups()
         self.assertEqual(Path(program), folder / "github_project_monitor.py")
         self.assertTrue(Path(re.search("^Icon=(.+)$", text, re.M)[1]).is_file())
-        shown = subprocess.run([python, str(folder / "collector.py"), "--version"], capture_output=True, text=True)
-        self.assertEqual(shown.stdout.strip(), f"{NAME} {VERSION}")
+        for name in ("collector.py", "github_project_monitor.py"):
+            shown = subprocess.run([python, str(folder / name), "--version"], capture_output=True, text=True)
+            self.assertEqual(shown.stdout.strip(), f"{NAME} {VERSION}")
 
     def two(self):
         """Two clones; the first one is installed, with a daily collection at 7:30."""
