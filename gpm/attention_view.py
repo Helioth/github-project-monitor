@@ -12,7 +12,6 @@ ICONS = {
     "waiting": "mail-unread-symbolic",
 }
 SHOWN = 4
-TALLEST = 260  # pixels, when everything is shown; more if it is less than half of the window
 
 
 class AttentionList(Gtk.Box):
@@ -26,8 +25,12 @@ class AttentionList(Gtk.Box):
         self.toggle = button("", clicked=self._toggle, flat=True, no_show_all=True)
         self.pack_start(box(self.title, self.toggle), False, False, 0)
         self.grid = Gtk.Grid(column_spacing=8)
-        self.scroll = scrolled(self.grid, propagate_natural_height=True, max_content_height=TALLEST)
+        self.scroll = scrolled(self.grid, propagate_natural_height=True)
         self.pack_start(self.scroll, False, False, 0)
+
+    def fit(self, height):
+        """In a window of this height: no more than half of it, then a bar."""
+        self.scroll.set_max_content_height(height // 2)
 
     def show_items(self, items):
         self.items = items
@@ -49,7 +52,6 @@ class AttentionList(Gtk.Box):
         self.toggle.set_visible(len(groups) > SHOWN)
         self.toggle.set_label("Show fewer" if self.complete else "Show all")
         self.scroll.set_visible(bool(count))
-        self.scroll.set_max_content_height(max(TALLEST, self.get_toplevel().get_allocated_height() // 2))
         clear(self.grid)
         rows = []
         for group in groups if self.complete else groups[:SHOWN]:

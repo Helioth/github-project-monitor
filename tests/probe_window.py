@@ -114,8 +114,15 @@ class FirstStart(Windows):
         self.picture(window, "first-2-signed-in")
 
         wait(lambda: "systemd" in page.daily_note.get_text())
+        self.fake.delay = 0.05
         page.start.clicked()
         self.assertEqual(schedule.state().time, schedule.DEFAULT_TIME)
+        wait(window.messages.get_visible)
+        settle(0.05)
+        self.assertEqual(window.message.get_text(), module.FIRST)
+        below = window.messages.translate_coordinates(window.progress, 0, 0)[1] - window.progress.get_allocated_height()
+        self.assertGreater(below, 3, "the bar and the message have the same colour: they would be one")
+        self.picture(window, "first-3-collection")
         wait(lambda: window.repositories and window.repositories[0].series["views"] and not window.following)
         self.assertEqual([r.name for r in window.repositories], ["octo/tool"])
         self.assertIn("42", window.panel.tiles["views"].value.get_text())
@@ -812,15 +819,15 @@ class Lists(Windows):
         ]  # fmt: skip
         with contextlib.closing(open_history()) as store, store.writing():
             store.replace_attention("review", items)
-        for height, whole in ((1100, True), (720, False)):
-            window = self.open(1100, height)
-            window.attention.toggle.clicked()
-            settle()
-            bar = window.attention.scroll.get_vadjustment()
+        window = self.open(1100, 720)
+        window.attention.toggle.clicked()
+        bar = window.attention.scroll.get_vadjustment()
+        for height, whole in ((720, False), (1100, True), (500, False), (1100, True)):
+            window.resize(1100, height)
+            settle(0.3)
             self.assertEqual(bar.get_upper() <= bar.get_page_size(), whole)
             self.assertLessEqual(window.attention.scroll.get_allocated_height(), height // 2)
             self.picture(window, f"main-attention-{height}")
-            window.destroy()
 
     def test_a_long_activity(self):
         self.history(1, 10)
@@ -978,7 +985,11 @@ class State(Windows):
         os.environ["GH_TOKEN"] = "invented"
         for name in ("octo/b", "octo/a", "octo/c"):
             self.fake.add(name, views={self.fake.day(1): (30, 9)})
+        self.fake.delay = 0.3
         window = self.open()  # nothing is known: it collects without being asked
+        said = window.stack.get_visible_child_name(), window.nothing.get_text(), window.choose.get_visible()
+        self.assertEqual(said, ("nothing", "Looking for your repositories on GitHub…", False))
+        self.fake.delay = 0
         wait(lambda: len(window.repositories) == 3 and not window.following)
         chosen = window.repositories[2].id
         window.list.sorted.set_sort_column_id(0, Gtk.SortType.DESCENDING)
@@ -1172,7 +1183,8 @@ class State(Windows):
         store.save_run(stamp(utc_now()), stamp(utc_now()), "octo", 0, 0, None, [])
         store.close()
         window = self.open()
-        self.assertEqual(window.stack.get_visible_child_name(), "nothing")
+        said = window.stack.get_visible_child_name(), window.nothing.get_text(), window.choose.get_visible()
+        self.assertEqual(said, ("nothing", "No repository is followed.", True))
         self.picture(window, "main-nothing")
 
 

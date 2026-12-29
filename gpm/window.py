@@ -129,7 +129,7 @@ class Window(Gtk.ApplicationWindow):
 
     def _build(self):
         toolbar = self._make_toolbar()
-        self.messages = Gtk.InfoBar(no_show_all=True, margin_bottom=6)
+        self.messages = Gtk.InfoBar(no_show_all=True, margin_top=6, margin_bottom=6)  # apart from the progress bar
         self.message = label(wrap=True, selectable=True, can_focus=False, max_width_chars=200)
         self.message.show()
         self.messages.get_content_area().add(self.message)
@@ -144,13 +144,9 @@ class Window(Gtk.ApplicationWindow):
         self.problem = label(wrap=True, selectable=True, can_focus=False)
         self.stack = Gtk.Stack()
         self.stack.add_named(content, "content")
-        self.stack.add_named(
-            self._make_page(
-                label("No repository is followed.", halign=Gtk.Align.CENTER),
-                button("Choose the repositories…", clicked=lambda: self.show_preferences("Repositories")),
-            ),
-            "nothing",
-        )
+        self.nothing = label(halign=Gtk.Align.CENTER)
+        self.choose = button("Choose the repositories…", clicked=lambda: self.show_preferences("Repositories"))
+        self.stack.add_named(self._make_page(self.nothing, self.choose), "nothing")
         self.stack.add_named(self._make_page(self.problem, button("Try again", clicked=self._open)), "problem")
         self.progress = Progress()
         page = box(toolbar, self.progress, self.messages, vertical=True, spacing=0)
@@ -187,6 +183,7 @@ class Window(Gtk.ApplicationWindow):
     def _note_size(self):
         """It cannot be asked for any more when the window is being closed."""
         if self.get_mapped():
+            self.attention.fit(self.get_size()[1])
             if not self.is_maximized():
                 self.size = tuple(self.get_size())
             self._remember_soon()
@@ -318,6 +315,10 @@ class Window(Gtk.ApplicationWindow):
 
     def _show_list(self):
         self.list.show_repositories(self.repositories, self.settings["columns"], self.settings["period"], self.today)
+        self.nothing.set_text(
+            "Looking for your repositories on GitHub…" if self.following else "No repository is followed."
+        )
+        self.choose.set_visible(not self.following)
         self._show_page("content" if self.repositories else "nothing")
         self._show_selected()
 
@@ -447,6 +448,7 @@ class Window(Gtk.ApplicationWindow):
             self.told, self.moved = {}, time.monotonic()
             self.refresh.set_sensitive(False)
             self.updated.get_style_context().remove_class("dim-label")
+            self._show_list()
             self._show_message()
             self._show_progress()
             GLib.timeout_add(100, self._show_progress)
