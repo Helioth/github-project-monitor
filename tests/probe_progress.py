@@ -160,12 +160,19 @@ class Bar(Collecting):
         self.invented(3)
         window, spent = self.open(), [[time.monotonic() - 56.5, 79.9]]
         config.write(running.spent_file(), json.dumps({"spent": [spent, spent]}))
+        self.replace(module, "SLOW", 0.5)
         window.collect()
-        found = self.follow(window)
+        wait(lambda: "Waiting" in window.updated.get_text())
+        self.assertRegex(
+            window.updated.get_tooltip_text(), "^Waiting [34] s: GitHub’s limit for a minute\nGitHub limits"
+        )
+        window._tell_progress({**window.told, "what": "figures", "total": 3})
+        self.assertIn("minute\nReading the figures, 0 of 3 repositories\nGitHub", window.updated.get_tooltip_text())
         self.picture(window, "progress-pause")
-        texts = [text for _, text in found]
+        texts = [text for _, text in self.follow(window)]
         self.assertIn("Waiting 3 s: GitHub’s limit for a minute", texts)
-        self.assertEqual((texts[0], texts[-1].split(",")[0]), ("Looking at GitHub…", "Reading the past"))
+        self.assertNotIn("Waiting for GitHub…", texts, "it answers")
+        self.assertEqual(texts[-1].split(",")[0], "Reading the past")
         self.assertEqual(window.updated.get_text(), "Updated just now")
 
 

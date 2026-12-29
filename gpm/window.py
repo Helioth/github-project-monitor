@@ -494,7 +494,7 @@ class Window(Gtk.ApplicationWindow):
         elif time.monotonic() - self.moved > SLOW:
             text = "Waiting for GitHub…"
         if pause > 0:
-            more = f"\n{text}. {LIMIT}"
+            more = "\n".join(["", *([text] if total else []), LIMIT])
             text = f"Waiting {math.ceil(pause)} s: GitHub’s limit for a minute"
         former, self.told = self.told, told
         self.progress.show_share(text, share)
