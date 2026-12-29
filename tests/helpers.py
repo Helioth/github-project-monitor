@@ -51,7 +51,7 @@ class TestCase(unittest.TestCase):
         environment = private_home(self.folder)
         os.environ.clear()
         os.environ.update(environment)
-        self.replace(config, "HISTORY_OF_2_0", self.folder / "version-2" / "github_monitor.sqlite3")
+        self.replace(config, "OLD_HISTORY", self.folder / "version-2" / "github_monitor.sqlite3")
 
     def replace(self, owner, name, value):
         change = mock.patch.object(owner, name, value)

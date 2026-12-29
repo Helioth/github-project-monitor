@@ -1,4 +1,4 @@
-"""Opening the history as it is found: new, of version 2.0, missing or damaged. The daily copies that can replace it.
+"""Opening the history as it is found: new, old, missing or damaged. The daily copies that can replace it.
 
 A damaged history is never repaired: the last good copy takes its place, and the next collection reads again on
 GitHub what is missing since then.
@@ -74,8 +74,8 @@ def _replace(path, error):
             )
         elif lost:
             notes.append(f"The history was {lost}, and there is no good copy of it.")
-        if not copy and config.HISTORY_OF_2_0.exists():
-            notes.append(legacy.take_over(config.HISTORY_OF_2_0, ready, folder))
+        if not copy and config.OLD_HISTORY.exists():
+            notes.append(legacy.take_over(config.OLD_HISTORY, ready, folder))
         elif not copy and lost:
             notes.append("A new one was started.")
         if error:

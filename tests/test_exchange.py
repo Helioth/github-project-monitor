@@ -1,4 +1,4 @@
-"""The database of version 2.0, export, import, and files in a bad state."""
+"""The database of the old version, export, import, and files in a bad state."""
 
 import contextlib
 import csv
@@ -57,16 +57,16 @@ class Histories(TestCase):
 class Version2(Histories):
     def setUp(self):
         super().setUp()
-        version2.create(config.HISTORY_OF_2_0)
+        version2.create(config.OLD_HISTORY)
 
     def test_taken_over_at_the_first_opening(self):
-        before = config.HISTORY_OF_2_0.read_bytes()
+        before = config.OLD_HISTORY.read_bytes()
         history = self.open()
-        self.assertEqual(config.HISTORY_OF_2_0.read_bytes(), before)
+        self.assertEqual(config.OLD_HISTORY.read_bytes(), before)
         rows = history.rows("SELECT day, views, visitors, clones, cloners, views_read FROM traffic ORDER BY day, views")
         self.assertEqual(tuple(rows[1]), ("2026-05-01", 7, 3, 1, 1, "2026-06-14T08:20:00Z"))
         self.assertEqual(sum(row["views"] for row in rows), 26)
-        self.assertIn("version 2.0 was taken over", history.take_notes()[0])
+        self.assertIn("the old version was taken over", history.take_notes()[0])
         self.assertEqual(history.take_notes(), [])
         self.assertEqual([row["choice"] for row in history.repositories()], [1, 1])
         self.assertEqual(history.last_success(), "2026-06-14T08:20:00Z")
@@ -119,11 +119,11 @@ class Version2(Histories):
             self.assertEqual(history.save_releases(number, "2026-06-16", [release]), 545)
 
     def test_unreadable_database_of_version_2(self):
-        config.HISTORY_OF_2_0.write_bytes(b"not a database at all, but long enough to be read as one" * 20)
+        config.OLD_HISTORY.write_bytes(b"not a database at all, but long enough to be read as one" * 20)
         history = self.open()
         self.assertEqual(history.repositories(), [])
         self.assertIn("could not be read: it is damaged. A new one was started", history.take_notes()[0])
-        self.assertTrue(config.HISTORY_OF_2_0.exists())
+        self.assertTrue(config.OLD_HISTORY.exists())
 
     def test_odd_databases_of_version_2(self):  # G18
         """Something is always taken over, the window always opens, and what is lost is said."""
@@ -140,11 +140,11 @@ class Version2(Histories):
             "address": ("UPDATE events SET url = 'file:///etc/passwd' WHERE event_id = '1'", 1),
             "no name": ("UPDATE repositories SET full_name = '' WHERE full_name = 'octo/old'", 1),
         }
-        good = config.HISTORY_OF_2_0.read_bytes()
+        good = config.OLD_HISTORY.read_bytes()
         for number, (label, (change, lost)) in enumerate(cases.items()):
             with self.subTest(label):
-                config.HISTORY_OF_2_0.write_bytes(good)
-                with contextlib.closing(sqlite3.connect(config.HISTORY_OF_2_0)) as old, old:
+                config.OLD_HISTORY.write_bytes(good)
+                with contextlib.closing(sqlite3.connect(config.OLD_HISTORY)) as old, old:
                     old.execute(change)
                 history = self.open(self.folder / f"new-{number}.sqlite3")
                 note = history.take_notes()[0]
@@ -154,7 +154,7 @@ class Version2(Histories):
                 figures.load(history, config.load())
 
     def test_database_of_version_1(self):  # G18
-        with contextlib.closing(sqlite3.connect(config.HISTORY_OF_2_0)) as old, old:
+        with contextlib.closing(sqlite3.connect(config.OLD_HISTORY)) as old, old:
             for table in ("events", "action_items", "contributors"):
                 old.execute(f"DROP TABLE {table}")
         history = self.open()
@@ -163,12 +163,12 @@ class Version2(Histories):
 
     def test_a_database_of_version_2_that_was_cut(self):  # H6
         """Nobody knows how many lines were in the part that is lost: no number is said."""
-        with contextlib.closing(sqlite3.connect(config.HISTORY_OF_2_0)) as old, old:
+        with contextlib.closing(sqlite3.connect(config.OLD_HISTORY)) as old, old:
             days = [("octo/new", f"{2000 + n // 336}-{n // 28 % 12 + 1:02}-{n % 28 + 1:02}", 1) for n in range(6000)]
             old.executemany("INSERT INTO traffic_daily(full_name, day, views) VALUES(?, ?, ?)", days)
-        whole = config.HISTORY_OF_2_0.read_bytes()
-        config.HISTORY_OF_2_0.write_bytes(whole[: len(whole) * 2 // 3])
-        found = exchange.preview(self.other(), config.HISTORY_OF_2_0)
+        whole = config.OLD_HISTORY.read_bytes()
+        config.OLD_HISTORY.write_bytes(whole[: len(whole) * 2 // 3])
+        found = exchange.preview(self.other(), config.OLD_HISTORY)
         self.assertIn("It cannot be read completely: a part will be left out.", str(found))
         history = self.open()
         self.assertIn("was taken over, except a part that could not be read", history.take_notes()[0])
@@ -178,11 +178,11 @@ class Version2(Histories):
         full = sqlite3.OperationalError("database or disk is full")
         with mock.patch.object(legacy, "convert", side_effect=full), self.assertRaises(sqlite3.OperationalError):
             open_history()
-        self.assertFalse(config.history_file().exists(), "a new history would hide that of version 2.0 for ever")
-        self.assertIn("version 2.0 was taken over.", self.open().take_notes()[0])
+        self.assertFalse(config.history_file().exists(), "a new history would hide the old one for ever")
+        self.assertIn("the old version was taken over.", self.open().take_notes()[0])
 
     def test_imported_later(self):
-        shutil.move(config.HISTORY_OF_2_0, self.folder / "old.sqlite3")
+        shutil.move(config.OLD_HISTORY, self.folder / "old.sqlite3")
         history = self.open()
         self.fill(history, 5, "octo/new", {"2026-06-10": 12, "2026-06-14": 3})
         found = exchange.preview(history, self.folder / "old.sqlite3")
@@ -389,7 +389,7 @@ class Domains(unittest.TestCase):
 
 
 class Files(Histories):
-    def test_empty_file(self):  # F3: what version 2.0 left after a click
+    def test_empty_file(self):  # F3: what the old version left after a click
         config.make_folder(config.data_folder())
         config.history_file().touch()
         self.assertEqual(self.open().attention(), [])

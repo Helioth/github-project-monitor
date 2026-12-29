@@ -30,6 +30,18 @@ class Daily(TestCase):
         self.assertEqual(schedule.state().time, "")
         self.assertEqual([file for file in self.units().iterdir() if file.suffix != ".enabled"], [])
 
+    def test_a_time_that_the_user_gave_to_systemd(self):
+        """With “systemctl --user edit”, which adds a file after that of the program."""
+        schedule.enable("07:30")
+        added = self.units() / "github-project-monitor.timer.d"
+        added.mkdir()
+        (added / "override.conf").write_text("[Timer]\nOnCalendar=\nOnCalendar=*-*-* 06:15:00\n")
+        self.assertEqual(schedule.state().time, "06:15")
+        with self.assertRaisesRegex(schedule.Impossible, "Another file gives its time"):
+            schedule.enable("09:00")
+        schedule.renew()  # as install.sh does
+        self.assertEqual(schedule.state().time, "06:15")
+
     def test_cron(self):
         os.environ["FAKE_SYSTEMD"] = "no"
         self.replace(schedule, "_cron_is_running", lambda: True)
@@ -132,6 +144,24 @@ class Clones(TestCase):
         self.make("trash/Trash/tool")
         self.make("a/b/c/other-copy")
         self.assertEqual(self.find(), {"octo/tool": [real, str(self.folder / "code/a/b/c/other-copy")]})
+
+    def test_hidden_folders(self):
+        """A program may be installed in one of them. What is in a cache or in the trash is not to be worked on."""
+        hidden = self.make(".local/share/tool")
+        self.make(".cache/build/tool")
+        self.make(".local/share/Trash/files/tool")
+        self.assertEqual(self.find(), {"octo/tool": [hidden]})
+        seen = self.make("a/b/c/tool")
+        self.assertEqual(self.find(), {"octo/tool": [seen, hidden]}, "deeper, but one that the user sees")
+
+    def test_a_folder_that_is_chosen_by_hand(self):
+        real, other = self.make("tool"), self.make("other", "git@github.com:guild/other.git")
+        self.assertEqual(clones.why_not(real, ["octo/renamed", "Octo/Tool"]), "")
+        self.assertEqual(clones.why_not(other, ["octo/tool"]), "It is a clone of guild/other.")
+        self.assertIn("It is not a clone", clones.why_not(str(self.folder), ["octo/tool"]))
+        self.assertIn("It is not a clone", clones.why_not(str(self.folder / "absent"), ["octo/tool"]))
+        git(other, "remote", "remove", "origin")
+        self.assertIn("does not say where it comes from", clones.why_not(other, ["guild/other"]))
 
     def test_worktree_ssh_alias_and_second_remote(self):
         (self.folder / ".ssh").mkdir()

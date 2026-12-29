@@ -4,13 +4,13 @@
 
 GitHub shows the visitors of a repository for the last 14 days, then forgets them. This program reads them every day and keeps them on your computer. It also recovers the past that GitHub still knows: stars, forks, issues and pull requests since the first day of each repository.
 
-![The window with invented repositories: what needs attention, a list, the main figures, a chart of the views](docs/window-light.png)
+![The window with invented repositories: what needs attention, a list, all the figures, a chart of the views, the recent activity](docs/window-light.png)
 
 - **What waits for you**, on top: review requests, issues assigned to you, failed tests of the default branch, issues and comments from other people without an answer.
 - **How it evolves**: views, visitors, downloads, stars, clones, forks and more, by day, week, month or year, compared with the period before, with your releases on the chart.
 - **Where visitors come from** in the last 14 days, and which pages they read.
 - **Your local clones**: their state, a pull in one click, and “Open in” VS Code, VSCodium, Cursor, Windsurf, Zed, a terminal, or with your own command. Without a clone, VS Code makes one, or the repository opens in vscode.dev, in the browser.
-- One notification after the daily collection, only if something new needs you.
+- One notification after the daily collection, only if something new needs you. No program stays in the background.
 - Light or dark, like your desktop.
 
 ![The same window in the dark theme: a year of stars of one repository, and its local clone](docs/window-dark.png)
@@ -51,7 +51,7 @@ cd github-project-monitor
 - **Pale is not complete**: GitHub publishes the traffic up to two days late, in UTC, and may still correct it. So are a week that is not over, and the days when only some of your repositories were followed.
 - **Traffic is private**: GitHub shows it only to those who can push to the repository.
 
-More in [How it works](docs/how-it-works.md).
+More in [How it works](docs/how-it-works.md), which the program also shows under Menu › Help.
 
 ## Privacy
 

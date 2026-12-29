@@ -16,7 +16,7 @@ from pathlib import Path
 from . import NAME, config, environment, words
 
 PROGRAM = "collector.py"
-UNIT = "github-project-monitor"  # the same name as in version 2.0, whose timer is thus replaced
+UNIT = "github-project-monitor"  # the same name as in the old version, whose timer is thus replaced
 MARK = f"# {UNIT}"
 DEFAULT_TIME = "09:00"
 SYSTEMD, CRON, NOTHING = "systemd", "cron", ""
@@ -131,13 +131,13 @@ def state():
             return State(SYSTEMD, "", base=base)
         # With what the user may have added to them
         timer, service = (_run("systemctl", "--user", "cat", f"{UNIT}.{part}").stdout for part in ("timer", "service"))
-        found = re.search(r"^OnCalendar=.*?(\d\d:\d\d)", timer, re.M)
+        times = re.findall(r"^OnCalendar=.*?(\d\d:\d\d)", timer, re.M)  # what the user has added comes last
         command = re.search(r"^ExecStart=(.*)$", service, re.M)
         command = command[1].replace("%%", "%").replace("$$", "$") if command else ""
         program, unread = config.program_in(command, PROGRAM), "\nEnvironmentFile=" in service
         for line in re.findall(r"^Environment=(.*)$", service, re.M):
             base.update(_pairs(line.replace("%%", "%")))
-        return State(SYSTEMD, found[1] if found else DEFAULT_TIME, program, base, _pairs(command), unread)
+        return State(SYSTEMD, times[-1] if times else DEFAULT_TIME, program, base, _pairs(command), unread)
     if not shutil.which("crontab") or not _cron_is_running():
         return State(NOTHING, "")
     # Most distributions give these to cron too, but BusyBox does not, and does not read those of the crontab either
@@ -189,6 +189,8 @@ def enable(time=DEFAULT_TIME, keep=False):
     command = _command({**environment.moved({}), **found.written} if keep else environment.moved(found.base))
     if found.mechanism == SYSTEMD:
         _enable_systemd(time, command)
+        if state().time != time:
+            raise Impossible(f"Another file gives its time. This tells which one: systemctl --user cat {UNIT}.timer")
     elif found.mechanism == CRON:
         _enable_cron(time, command)
     else:

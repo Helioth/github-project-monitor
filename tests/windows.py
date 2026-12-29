@@ -12,7 +12,7 @@ import invented
 from fake_github import FakeGitHub
 from helpers import BUS, ROOT, TestCase
 
-from gpm import actions, config, github, widgets
+from gpm import actions, config, github, help_view, widgets
 from gpm import window as module
 from gpm.appearance import KEY, PORTAL, READER
 from gpm.gtk import Gdk, Gio, GLib, Gtk
@@ -124,7 +124,7 @@ class Windows(TestCase):
         errors = []  # those of the callbacks, which GTK does not pass on
         self.addCleanup(lambda: self.assertEqual(errors, []))
         self.opened = []
-        for owner in (module, actions, widgets):
+        for owner in (module, actions, help_view, widgets):
             self.replace(owner, "open_page", lambda _widget, address: self.opened.append(address))
         self.settings = config.load()
         self.settings.update(ready=True, remind_daily=False)
@@ -139,12 +139,14 @@ class Windows(TestCase):
         store.close()
 
     def open(self, width=1100, height=720):
+        """The window, of this size or, with 0, of the one that it chooses."""
         config.save(self.settings)
         APPLICATION.restart, APPLICATION.window = False, None
         APPLICATION.activate()
         window = APPLICATION.window
         self.addCleanup(lambda: window.destroy() if window.get_window() else None)
-        window.resize(width, height)
+        if width:
+            window.resize(width, height)
         wait(window.get_mapped)
         settle()
         return window

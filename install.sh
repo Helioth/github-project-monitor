@@ -17,7 +17,7 @@ REPOSITORY="https://github.com/Helioth/github-project-monitor.git"
 ID="io.github.helioth.GitHubProjectMonitor"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 ENTRY="$DATA/applications/$ID.desktop"
-OLD_ENTRY="$DATA/applications/github-project-monitor.desktop" # of version 2.0
+OLD_ENTRY="$DATA/applications/github-project-monitor.desktop" # of the old version
 COPY="$DATA/github-project-monitor/program"
 HERE="$(dirname "$(readlink -f "$0")")"
 
@@ -260,7 +260,7 @@ elif [ "$TARGET" != "$HERE" ]; then
     # An archive: the folder where it was opened may well be deleted later
     rm -rf "$COPY.new"
     mkdir -p "$COPY.new"
-    for item in gpm collector.py github_project_monitor.py assets docs install.sh CHANGELOG.md README.md LICENSE data; do
+    for item in gpm collector.py github_project_monitor.py assets docs install.sh CHANGELOG.md README.md SECURITY.md LICENSE data; do
         [ ! -e "$HERE/$item" ] || cp -R "$HERE/$item" "$COPY.new/"
     done
     rm -rf "$COPY"

@@ -305,7 +305,7 @@ class Store:
         return identifier
 
     def drop_days_before_creation(self, identifier):
-        """GitHub also answers 0 for these days, and version 2.0 stored it."""
+        """GitHub also answers 0 for these days, and the old version stored it."""
         self.connection.execute(
             "DELETE FROM traffic WHERE repository = ? AND NOT coalesce(views, 0) + coalesce(clones, 0)"
             " AND day < (SELECT created FROM repositories WHERE id = repository)",
@@ -397,7 +397,7 @@ class Store:
                         greatest,
                     )
         removed = before - sum(known.values())
-        if removed > 0:  # version 2.0 did not keep the count of each file
+        if removed > 0:  # the old version did not keep the count of each file
             self._put(
                 "assets",
                 {"repository": repository, "asset": 0, "day": day},

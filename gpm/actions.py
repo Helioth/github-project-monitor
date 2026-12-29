@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from . import launch, words
+from . import clones, launch, words
 from .environment import find_program
 from .widgets import open_page, trying
 
@@ -23,12 +23,27 @@ class Actions:
         self.clones = {}  # {owner/name in lower case: its folders}
         self.former_names = {}  # {number of a repository: its former names}
 
+    def names(self, repository):
+        """Its name and the former ones: the address of a clone may have any of them."""
+        return [repository.name, *self.former_names.get(repository.id, [])]
+
+    def chosen(self, repository):
+        """The folder that the user chose, "" to use none, or None while nothing was chosen."""
+        chosen = self.settings["clones"]
+        return next((chosen[name] for name in self.names(repository) if name in chosen), None)
+
+    def found(self, repository):
+        """All its clones: those of the search, and the one that was chosen by hand."""
+        found = [folder for name in self.names(repository) for folder in self.clones.get(name.lower(), [])]
+        chosen = self.chosen(repository)
+        if chosen and clones.is_there(chosen):
+            found.append(chosen)
+        return list(dict.fromkeys(found))
+
     def folders(self, repository):
-        """The clones of a repository, the chosen one first. The address of a clone may have a former name."""
-        names = [repository.name, *self.former_names.get(repository.id, [])]
-        found = [folder for name in names for folder in self.clones.get(name.lower(), [])]
-        chosen = self.settings["clones"].get(repository.name)
-        return sorted(dict.fromkeys(found), key=lambda folder: folder != chosen)
+        """Those that are used, the chosen one first. None at all if it was chosen so."""
+        chosen = self.chosen(repository)
+        return [] if chosen == "" else sorted(self.found(repository), key=lambda folder: folder != chosen)
 
     def open_with(self, repository):
         """The ways to work on a repository, the usual one first, as (text, action)."""

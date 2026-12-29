@@ -8,6 +8,7 @@ import dataclasses
 import io
 import itertools
 import os
+import re
 import shutil
 import sqlite3
 import unittest
@@ -21,6 +22,9 @@ from helpers import ROOT
 from windows import APPLICATION, Windows, dialogs, every, find_button, settle, setUpModule, wait  # noqa: F401
 
 from gpm import (
+    NAME,
+    PAGE,
+    VERSION,
     about,
     choices,
     clones,
@@ -29,6 +33,7 @@ from gpm import (
     figures,
     first_run,
     launch,
+    markdown,
     notify,
     opening,
     running,
@@ -38,15 +43,40 @@ from gpm import (
     words,
 )
 from gpm import chart as module_chart
+from gpm import preferences as preferences_module
 from gpm import window as module
-from gpm.gtk import Gdk, Gtk
+from gpm.gtk import Gdk, Gio, GLib, Gtk
 from gpm.listing import EVERYTHING
 from gpm.opening import open_history
 from gpm.preferences import Preferences
 from gpm.store import stamp, utc_now
 
+SERVICE = "org.freedesktop.Notifications"
+
 
 class FirstStart(Windows):
+    def test_twelve_repositories(self):
+        """Their list takes the room that is free, but hides none of the three steps."""
+        self.settings["ready"] = False
+        os.environ["GH_TOKEN"] = "invented"
+        for number in range(12):
+            self.fake.add(f"octo/tool-{number}")
+        window = self.open(1100, 880)
+        page = window.stack.get_visible_child()
+        wait(page.start.get_sensitive)
+        settle()
+        bar = page.choice.get_vadjustment()
+        self.assertEqual(len(page.choice.model), 12)
+        for height in (880, 720):
+            window.resize(1100, height)
+            settle()
+            below = page.start.translate_coordinates(page.daily_note, 0, 0)[1] - page.daily_note.get_allocated_height()
+            self.assertGreater(below, 0, "the last step is above the button")
+            free = below > 60  # pixels: more than the margins
+            self.assertFalse(free and bar.get_upper() > bar.get_page_size(), "a bar beside an empty space")
+            self.picture(window, f"first-7-twelve-{height}")
+        self.assertGreater(bar.get_upper(), bar.get_page_size(), "it could not be whole there")
+
     def test_from_nothing_to_the_figures(self):
         self.settings["ready"] = False
         yesterday = {self.fake.day(1): (30, 9), self.fake.day(2): (12, 5)}
@@ -68,8 +98,8 @@ class FirstStart(Windows):
         page.sign_in.again.clicked()
         wait(lambda: "Signed in as octo" in page.sign_in.state.get_text())
         ticked = {row[2]: row[1] for row in page.choice.model}
-        self.assertEqual(ticked, {"octo/tool": True, "octo/secret": False, "octo/copy": False, "octo/second": True})
-        page.choice._toggled(next(row for row in page.choice.model if row[2] == "octo/second"))
+        self.assertEqual(ticked, {"tool": True, "secret": False, "copy": False, "second": True})
+        page.choice._toggled(next(row for row in page.choice.model if row[2] == "second"))
         self.assertTrue(page.start.get_sensitive())
         self.picture(window, "first-2-signed-in")
 
@@ -98,11 +128,13 @@ class FirstStart(Windows):
 
         guild = next(c for c in every(page, Gtk.CheckButton) if "octo-guild" in (c.get_label() or ""))
         guild.set_active(True)
-        wait(lambda: [row[2] for row in page.choice.model] == ["octo-guild/shared"])
+        wait(lambda: [row[2] for row in page.choice.model] == ["shared"])
         page.other.entry.set_text("https://github.com/someone/great-tool/issues/3")
         page.other.button.clicked()
         wait(lambda: len(page.choice.model) == 2)
-        self.assertEqual([row[1] for row in page.choice.model], [True, True])
+        self.assertEqual(
+            [tuple(row)[1:3] for row in page.choice.model], [(True, "octo-guild/shared"), (True, "someone/great-tool")]
+        )
         self.picture(window, "first-5-organisation")
 
         window.show_preferences()  # Ctrl+comma works here too
@@ -269,32 +301,39 @@ class Figures(Windows):
             desktop.props.gtk_xft_dpi = int(96 * 1024 * size)
             window = self.open(width, 600)
             self.assertEqual(window.get_size(), (width, 600))
-            tiles = [*window.panel.tiles.values(), window.panel.more]
+            tiles = list(window.panel.tiles.values())
             for tile in tiles:
                 needed = tile.value.get_layout().get_pixel_size()[0]
                 self.assertLessEqual(needed, tile.value.get_allocated_width(), tile.value.get_text())
                 self.assertFalse(any(part.get_layout().is_ellipsized() for part in (tile.title, tile.value)))
             rows = {tile.translate_coordinates(window.panel, 0, 0)[1] for tile in tiles}
-            line, widest = tiles[0].get_ancestor(Gtk.FlowBox), max(tile.get_preferred_width()[1] for tile in tiles)
-            room = line.get_allocated_width() >= len(tiles) * (widest + line.get_column_spacing()) - 4
-            self.assertEqual(len(rows) == 1, room, "they go below one another only if they have to")
+            room = window.panel.row.get_allocated_width() >= window.panel.row.row_width(equal=False)
+            self.assertEqual(len(rows), 1 if room else 2, "they go below one another only if they have to")
             self.picture(window, f"main-letters-{size}-{times}")
             window.destroy()
 
-    def test_more_figures(self):
+    def test_every_figure_is_shown(self):
+        """None is hidden in a menu, and they stay in one row as long as they can."""
         self.history(2, 60)
         window = self.open()
-        panel = window.panel
-        self.assertEqual(panel.more.title.get_text(), "More ▾")
-        next(item for item in panel.others.get_children() if item.get_label() == "Open issues").activate()
-        self.assertEqual((panel.metric, panel.more.title.get_text()), ("issues", "Open issues ▾"))
-        self.assertTrue(panel.more.get_active())
-        self.assertEqual(panel.title.get_text(), "Open issues")
-        self.assertIn(panel.more.value.get_text(), "4")
-        self.picture(window, "main-more")
-        panel.tiles["stars"].clicked()
-        self.assertEqual((panel.metric, panel.more.title.get_text()), ("stars", "More ▾"))
-        self.assertEqual(panel.more.note.get_text(), "6 others")
+        panel, tiles = window.panel, list(window.panel.tiles.values())
+        self.assertEqual(list(panel.tiles), list(figures.METRICS))
+        window.paned.set_position(240)
+        settle()
+        around = window.get_size()[0] - panel.row.get_allocated_width()
+        whole, least = panel.row.row_width(), panel.row.row_width(equal=False)
+        for width, rows, alike in ((whole, 1, True), (whole - 1, 1, False), (least, 1, False), (least - 1, 2, True)):
+            window.resize(around + width, 720)
+            settle()
+            self.assertEqual(panel.row.get_allocated_width(), width)
+            widths = [tile.get_allocated_width() for tile in tiles]
+            self.assertEqual(len({tile.translate_coordinates(panel, 0, 0)[1] for tile in tiles}), rows, width)
+            self.assertEqual(max(widths) - min(widths) <= 1, alike, widths)
+            for text in (text for tile in tiles for text in (tile.title, tile.value)):
+                self.assertFalse(text.get_layout().is_ellipsized(), text.get_text())
+            self.picture(window, f"main-figures-{width}")
+        panel.tiles["issues"].clicked()
+        self.assertEqual((panel.metric, panel.title.get_text()), ("issues", "Open issues"))
 
     def test_no_percentage_of_others_beside_a_sum(self):  # H2
         self.history(2, 365)
@@ -308,12 +347,178 @@ class Figures(Windows):
             self.settings["theme"] = theme
             window = self.open(*size)
             tile = window.panel.tiles["views"]
-            self.assertRegex(tile.note.get_text(), r"^1 of 2 repositories before \d+ \w+$")
+            self.assertEqual(tile.note.get_text(), "")
+            self.assertIn("alpha", tile.value.get_label(), "a number that is not complete is pale")
+            self.assertNotIn("alpha", window.panel.tiles["stars"].value.get_label())
+            self.assertRegex(window.panel.note.get_text(), r"^[\d,]+ · 1 of 2 repositories before \d+ \w+$")
             self.assertIn(
                 "Not compared with the 30 days before: not enough is known of tide-clock", tile.get_tooltip_text()
             )
             self.picture(window, f"main-no-percentage-{theme}-{size[0]}")
             window.destroy()
+
+
+class Sizes(Windows):
+    """The lines that can be dragged, and what the window remembers of them."""
+
+    def drag(self, split, pixels):
+        split.set_position(split.get_position() + pixels)  # what GTK does under the pointer
+        settle()
+
+    def sizes(self, window):
+        chart, lists = window.panel.split.get_children()
+        return window.list.get_allocated_width(), chart.get_allocated_height(), lists.get_allocated_height()
+
+    def test_more_room_for_the_activity(self):
+        self.history(9, 60)
+        window = self.open()
+        names, chart, lists = self.sizes(window)
+        self.drag(window.panel.split, -30)
+        self.assertEqual(self.sizes(window), (names, chart - 30, lists + 30))
+        for step in (-1, -1, 1, -9):  # little by little, as with the mouse
+            self.drag(window.panel.split, step)
+        self.assertEqual(self.sizes(window), (names, chart - 40, lists + 40))
+        self.picture(window, "main-dragged")
+        window.list.select(window.repositories[0].id)  # the same for each repository
+        settle()
+        self.assertEqual(self.sizes(window)[2], lists + 40)
+        self.drag(window.paned, 45)
+        window.resize(1100, 800)  # the chart and the figures take what is added
+        settle()
+        self.assertEqual(self.sizes(window)[::2], (names + 45, lists + 40))
+        window.destroy()
+
+        self.settings = config.load()
+        window = self.open(0)
+        self.assertEqual(window.get_size(), (1100, 800))
+        self.assertEqual(self.sizes(window)[::2], (names + 45, lists + 40))
+        window.show_preferences("Appearance")
+        find_button(window.preferences, "Back to the usual sizes").clicked()
+        settle()
+        window.preferences.destroy()
+        self.assertEqual(self.sizes(window)[0], names)
+        self.assertLess(self.sizes(window)[2], lists + 40)
+        window.destroy()
+        self.assertEqual({key: config.load()["layout"][key] for key in ("list", "lists")}, {"list": 0, "lists": 0})
+
+    def test_a_part_never_disappears(self):
+        self.history(9, 60)
+        self.settings["layout"] = {"width": 1100, "height": 720, "list": 5000, "lists": 5000}
+        window = self.open(0)
+        self.assertEqual(window.get_size(), (1100, 720))
+        names, chart, lists = self.sizes(window)
+        self.assertGreaterEqual(1100 - names, window.panel.get_preferred_width()[0])
+        self.assertGreaterEqual(chart, module_chart.HEIGHT)
+        self.drag(window.panel.split, 5000)
+        self.drag(window.paned, -5000)
+        self.assertGreaterEqual(self.sizes(window)[0], 150)
+        self.assertGreaterEqual(self.sizes(window)[2], 90)
+
+    def test_first_size(self):
+        """Wide enough for all the figures in one row, on the screen of the tests: 1366 pixels."""
+        self.history(3, 60)
+        window = self.open(0)
+        row = window.panel.row
+        self.assertGreaterEqual(row.get_allocated_width(), row.row_width(equal=False))
+        self.assertLessEqual(window.get_size()[0], 1366)
+        for wrong in ({"width": 1, "height": 1}, {"width": 90000, "height": 90000}, {"width": -4}):
+            window.destroy()
+            self.settings["layout"] = wrong
+            window = self.open(0)
+            self.assertTrue(400 <= window.get_size()[0] <= 1366 and 300 <= window.get_size()[1] <= 900, wrong)
+
+    def test_maximized(self):
+        """The size that it had before is kept too."""
+        self.history(3, 60)
+        asked = []
+        self.replace(module.Window, "maximize", lambda window: asked.append(window))  # it takes a window manager
+        window = self.open(1000, 650)
+        window.destroy()
+        self.settings = config.load()
+        window = self.open(0)
+        self.assertEqual((window.get_size(), asked), ((1000, 650), []))
+        self.replace(window, "is_maximized", lambda: True)
+        window.resize(1300, 850)
+        settle()
+        window.destroy()
+        self.settings = config.load()
+        window = self.open(0)
+        self.assertEqual((window.get_size(), asked), ((1000, 650), [window]))
+
+    def test_all_the_columns(self):
+        """As many as there are figures, then their bar; and the names are whole if there is room for them."""
+        self.history(8, 60)
+        window = self.open(1300, 720)
+        window.show_preferences("Appearance")
+        for check in window.preferences.columns.values():
+            check.set_active(True)
+        window.preferences.destroy()
+        settle()
+        view = window.list.view
+        self.assertEqual(len(view.get_columns()), 1 + len(figures.METRICS))
+        self.assertEqual(config.load()["columns"], list(figures.METRICS))
+        bar = view.get_parent().get_hadjustment()
+        self.assertGreater(bar.get_upper(), bar.get_page_size())
+        self.assertGreaterEqual(window.panel.get_allocated_width(), window.panel.get_preferred_width()[0])
+        self.picture(window, "main-every-column")
+        window.settings["columns"] = ["views"]
+        window.settings_changed("columns")
+        settle()
+        self.assertLessEqual(bar.get_upper(), bar.get_page_size())
+        longest = max((r.short for r in window.repositories), key=len)
+        needed = view.create_pango_layout(longest).get_pixel_size()[0]
+        self.assertGreater(view.get_column(0).get_width(), needed)
+
+
+class Help(Windows):
+    def test_each_tab_has_its_part(self):
+        self.history(1, 3)
+        window = self.open()
+        window.show_preferences()
+        preferences = window.preferences
+        self.addCleanup(lambda: window.preferences and window.preferences.destroy())
+        titles = [preferences.book.get_tab_label_text(page) for page in preferences.book.get_children()]
+        self.assertEqual(titles, list(preferences_module.TABS))
+        for title in titles:
+            preferences.show_page(title)
+            find_button(preferences, "Help").clicked()
+            self.assertEqual(window.help.index.get_selected_row().title, preferences_module.TABS[title][1])
+        settle()
+        self.picture(window.help, "help")
+        window.show_help()  # F1: where it was
+        self.assertEqual(window.help.index.get_selected_row().title, preferences_module.TABS[title][1])
+        Gtk.accel_groups_activate(window.help, Gdk.KEY_Escape, 0)
+        self.assertIsNone(window.help)
+
+    def test_links(self):
+        self.history(1, 3)
+        window = self.open()
+        window.show_help()
+        pages, seen = window.help, []
+        for text in every(pages.page, Gtk.Label):
+            for address in re.findall(r'<a href="([^"]+)">', text.get_label()):
+                pages.show_section("The figures")
+                self.opened.clear()
+                text.emit("activate-link", address)
+                title = pages.index.get_selected_row().title
+                if "://" in address:
+                    self.assertEqual(self.opened, [address])
+                elif address.startswith("#"):
+                    self.assertEqual(markdown.anchor(title), address[1:])
+                else:
+                    self.assertIn(title, ("Changelog", "Security policy"))
+                seen.append(address)
+        self.assertGreater(len(seen), 5)
+        window.destroy()
+        self.assertFalse(pages.get_mapped(), "it is closed with the window")
+
+    def test_a_copy_without_its_documents(self):
+        self.history(1, 3)
+        window = self.open()
+        self.replace(config, "PROGRAM", self.folder)
+        window.show_help("The window")
+        self.assertEqual(self.opened, [f"{PAGE}#readme"])
+        self.assertIsNone(window.help)
 
 
 class Letters(Windows):
@@ -376,7 +581,7 @@ class Lists(Windows):
         self.history(9, 30)
         window = self.open()
         items = list(window.attention.items)
-        self.assertIn("(4)", window.get_title())
+        self.assertEqual(window.get_title(), f"{NAME} {VERSION} – 4 items need your attention")
         shown = {item["url"] for item in items}
         seen = [item for item in window.store.attention() if item["url"] in shown]
         self.assertEqual((len(seen), notify.news(seen)), (4, []))  # no notification for what was seen here
@@ -396,8 +601,10 @@ class Lists(Windows):
         self.assertEqual([item["url"] for item in window.attention.items], rest)
         grid.get_child_at(4, 1).clicked()  # the line of the tests, with all that it holds
         self.assertEqual([item["url"] for item in window.attention.items], [people[1]["url"]])
+        self.assertEqual(window.get_title(), f"{NAME} {VERSION} – 1 item needs your attention")
         grid.get_child_at(4, 0).clicked()
         self.assertIn("Nothing needs your attention", window.attention.title.get_text())
+        self.assertEqual(window.get_title(), f"{NAME} {VERSION}")
 
     def test_a_search_does_not_forget_the_chosen_repository(self):
         """It may hide it for a while, and the figures may be read again meanwhile."""
@@ -559,8 +766,7 @@ class State(Windows):
             self.fake.failures = {f"{name}/traffic": NO_RIGHT for name in refused}
             window.collect()
             wait(lambda: not window.following)
-            views = window.panel.tiles["views"]
-            return window.messages.get_visible() and window.message.get_text(), views.note.get_text()
+            return window.messages.get_visible() and window.message.get_text(), window.panel.note.get_text()
 
         message, note = collect("one", "two")
         self.assertIn("The traffic of one, two was known and is refused now.", message)
@@ -581,7 +787,7 @@ class State(Windows):
         self.assertEqual(collect("one", "two")[0], False, "this was said")
         self.assertEqual(window.failures.get_label(), "2 incomplete", "but it is still so")
         self.assertIn("The traffic of three was known", collect("one", "two", "three")[0])
-        self.assertEqual(collect(), (False, "14 of 30 days"))
+        self.assertEqual(collect(), (False, "90 · 14 of 30 days"))
         self.assertFalse(window.failures.get_visible())
         self.assertIn("The traffic of one was known", collect("one")[0], "it was given back meanwhile")
 
@@ -721,7 +927,8 @@ class Damaged(Windows):
         settle()
         window.preferences.destroy()
         help_page.activate()
-        self.assertEqual(self.opened, [module.HELP])
+        self.assertIn("If something goes wrong", window.help.parts)
+        window.help.destroy()
         self.replace(update, "check", lambda: update.Outcome("Up to date", "", "", ""))
         about_dialog.activate()
         dialogs()[-1].destroy()
@@ -866,7 +1073,7 @@ class Damaged(Windows):
         self.assertEqual(dialogs(), [])
 
 
-class PreferencesTabs(Windows):
+class WithPreferences(Windows):
     def open_preferences(self, **options):
         os.environ["GH_TOKEN"] = "invented"
         window = self.open(**options)
@@ -874,6 +1081,8 @@ class PreferencesTabs(Windows):
         self.addCleanup(lambda: window.preferences and window.preferences.destroy())
         return window, window.preferences
 
+
+class PreferencesTabs(WithPreferences):
     def test_every_tab(self):
         self.history(5, 730)
         for number in range(5):
@@ -899,14 +1108,27 @@ class PreferencesTabs(Windows):
         preferences.daily.set_active(True)
         wait(lambda: schedule.state().time == schedule.DEFAULT_TIME)
         wait(preferences.time.get_sensitive)
-        preferences.time.set_active_id("21:00")
-        wait(lambda: schedule.state().time == "21:00")
-        wait(lambda: "21:00" in preferences.mechanism.get_text())
+        preferences.hour.set_active_id("21")
+        preferences.minute.set_active_id("35")  # at once: only the last choice counts
+        wait(lambda: schedule.state().time == "21:35")
+        wait(lambda: "21:35" in preferences.mechanism.get_text())
 
         preferences.columns["downloads"].set_active(False)
         preferences.columns["forks"].set_active(True)
         self.assertEqual(config.load()["columns"], ["views", "stars", "forks"])
         self.assertEqual(window.list.columns, ["views", "stars", "forks"])
+
+    def test_the_list_of_repositories_uses_all_the_room(self):
+        self.history(10, 3)
+        _window, preferences = self.open_preferences()
+        preferences.show_page("Repositories")
+        settle()
+        bar = preferences.choice.get_vadjustment()
+        self.assertLessEqual(bar.get_upper(), bar.get_page_size(), "a bar for ten repositories")
+        nothing = (
+            preferences.leave.translate_coordinates(preferences.book, 0, 0)[1] - preferences.book.get_allocated_height()
+        )
+        self.assertLess(nothing, 30, "between the tabs and their buttons")
 
     def test_repository_of_someone_else(self):
         self.history(1, 30)
@@ -981,10 +1203,170 @@ class PreferencesTabs(Windows):
         self.assertEqual(launch.terminal_command("/code/tool", ["ls"], config.load()), ["my-terminal", "-x", "ls"])
 
 
+class PreferencesDaily(WithPreferences):
+    def test_time_with_its_minutes(self):
+        self.history(1, 3)
+        schedule.enable("08:17")  # with a command
+        _window, preferences = self.open_preferences()
+        wait(preferences.time.get_sensitive)
+        self.assertEqual((preferences.hour.get_active_id(), preferences.minute.get_active_id()), ("08", "17"))
+        self.assertEqual([row[0] for row in preferences.minute.get_model()][2:6], ["10", "15", "17", "20"])
+        preferences.hour.set_active_id("10")
+        wait(lambda: "10:17" in preferences.mechanism.get_text())
+        self.assertEqual(schedule.state().time, "10:17")
+        self.replace(schedule, "enable", mock.Mock(side_effect=schedule.Impossible("The disk is full")))
+        preferences.minute.set_active_id("40")
+        self.assertIn("The disk is full", self.said())
+        wait(lambda: preferences.minute.get_active_id() == "17")  # what it still is
+
+    def test_how_a_notification_comes(self):
+        self.history(1, 3)
+        _window, preferences = self.open_preferences()
+        how = preferences.how
+        wait(lambda: "The daily collection is off" in how.get_text())
+        preferences.daily.set_active(True)
+        wait(lambda: "A click on it opens the window" in how.get_text())
+        schedule.disable()
+        os.environ["FAKE_SYSTEMD"] = "no"
+        for running_, text in ((True, "is off"), (False, "cannot collect every day by itself")):
+            self.replace(schedule, "_cron_is_running", lambda running_=running_: running_)
+            preferences._schedule_read(schedule.state())
+            self.assertIn(text, how.get_text())
+        self.replace(schedule, "_cron_is_running", lambda: True)
+        schedule.enable("07:30")
+        preferences._schedule_read(schedule.state())
+        self.assertIn("does not open the window: cron does not know your desktop", how.get_text())
+        preferences._schedule_read(schedule.State(schedule.CRON, "07:30", "/moved/collector.py"))
+        self.assertIn("does not work any more: no notification will come", how.get_text())
+
+    def test_example_of_a_notification(self):
+        self.history(1, 3)
+        _window, preferences = self.open_preferences()
+        preferences.show_page("Notifications")
+        preferences.example.clicked()
+        wait(preferences.example.get_sensitive)
+        self.assertEqual(preferences.shown.get_text(), preferences_module.NOT_SHOWN)
+        received = self.notifications()
+        preferences.example.clicked()
+        wait(preferences.example.get_sensitive)
+        self.assertEqual(preferences.shown.get_text(), preferences_module.SHOWN)
+        [(name, _number, _icon, title, text, *_rest)] = received
+        self.assertEqual((name, title, text), (NAME, *preferences_module.EXAMPLE))
+        self.picture(preferences, "preferences-example")
+
+    def notifications(self):
+        """A desktop that shows notifications. Returns those that it receives."""
+        received, bus = [], Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        kinds = "".join(
+            f'<arg type="{kind}" direction="in"/>' for kind in ("s", "u", "s", "s", "s", "as", "a{sv}", "i")
+        )
+        described = (
+            f'<node><interface name="{SERVICE}"><method name="Notify">{kinds}<arg type="u" direction="out"/></method>'
+            "</interface></node>"
+        )
+
+        def answer(_connection, _sender, _path, _interface, _method, parameters, invocation):
+            received.append(parameters.unpack())
+            invocation.return_value(GLib.Variant("(u)", (len(received),)))
+
+        interface = Gio.DBusNodeInfo.new_for_xml(described).interfaces[0]
+        number = bus.register_object(f"/{SERVICE.replace('.', '/')}", interface, answer, None, None)
+        owned = []
+        name = Gio.bus_own_name_on_connection(bus, SERVICE, 0, lambda *_: owned.append(True), None)
+        self.addCleanup(lambda: (bus.unregister_object(number), Gio.bus_unown_name(name)))
+        wait(lambda: owned)
+        return received
+
+
+class PreferencesClones(WithPreferences):
+    def clone(self, place, name):
+        git = self.folder / place / ".git"
+        git.mkdir(parents=True)
+        (git / "config").write_text(f'[remote "origin"]\n\turl = https://github.com/octo/{name}.git\n')
+        return str(self.folder / place)
+
+    def test_local_clones(self):
+        """The same choice for each repository, whatever was found; and what is chosen is used."""
+        self.history(4, 10)
+        lantern, backup, clock, forge = (
+            self.clone("code/lantern", "paper-lantern"),
+            self.clone("Documents/copies/of-a-long-time-ago/before-the-new-computer/lantern", "paper-lantern"),
+            self.clone(".local/share/tide", "tide-clock"),
+            self.clone("one/two/three/four/five/too-deep", "small-forge"),
+        )
+        window, preferences = self.open_preferences()
+        preferences.show_page("Local clones")
+        paper, tide, small, night = sorted(window.repositories, key=lambda r: 1000 - r.id, reverse=True)
+        wait(lambda: window.actions.found(paper))
+        settle()
+        rows = {repository.id: row for row, repository in enumerate(window.repositories)}
+
+        def line(repository):
+            settle(0.05)
+            name, choice, count = (preferences.found.get_child_at(column, rows[repository.id]) for column in range(3))
+            self.assertFalse(name.get_layout().is_ellipsized(), name.get_text())
+            self.assertGreater(name.get_allocated_width(), 0)
+            return choice, count.get_text()
+
+        def shown(repository):
+            choice, count = line(repository)
+            return choice.get_active_text(), count, [row[0] for row in choice.get_model() if row[1] != "line"]
+
+        self.assertEqual(shown(paper), ("~/code/lantern", "2 found", [
+            "~/code/lantern", words.path(backup), "Choose another folder…", "None: do not use any"]))  # fmt: skip
+        self.assertEqual(shown(tide)[:2], ("~/.local/share/tide", ""))
+        self.assertEqual(shown(small), ("Not found", "", ["Not found", "Choose its folder…"]))
+        self.picture(preferences, "preferences-clones")
+
+        line(paper)[0].set_active_id(backup)
+        self.assertEqual(window.actions.folders(paper), [backup, lantern])
+        line(paper)[0].set_active_id("")
+        self.assertEqual((window.actions.folders(paper), shown(paper)[0]), ([], "None: do not use any"))
+        window.list.select(paper.id)
+        self.assertEqual(window.panel.clone_text.get_text(), "No local clone")
+
+        answers = iter([None, clock, str(self.folder), forge])
+        self.replace(preferences, "_choose_folder", lambda *_: next(answers))
+        line(small)[0].set_active_id(preferences_module.ANOTHER)  # then the question is cancelled
+        self.assertEqual(shown(small)[0], "Not found")
+        for reason in ("It is a clone of octo/tide-clock.", "It is not a clone"):
+            line(small)[0].set_active_id(preferences_module.ANOTHER)
+            self.assertIn(reason, self.said())
+            self.assertEqual(shown(small)[0], "Not found")
+        line(small)[0].set_active_id(preferences_module.ANOTHER)
+        self.assertEqual((window.actions.folders(small), shown(small)[0]), ([forge], words.path(forge)))
+        self.assertEqual(config.load()["clones"], {paper.name: "", small.name: forge})
+        window.actions.former_names[tide.id] = [paper.name]  # what was chosen before it was renamed is kept
+        self.assertEqual(window.actions.folders(tide), [])
+        window.actions.former_names.clear()
+        shutil.rmtree(forge)
+        preferences.show_clones()
+        self.assertEqual((window.actions.folders(small), shown(small)[0]), ([], "Not found"))
+
+    def test_folders_to_search(self):
+        """One that is added does not take the place of the home folder, and the last one cannot be removed."""
+        self.history(1, 10)
+        window, preferences = self.open_preferences()
+        elsewhere = self.clone("snap/disk/lantern", "paper-lantern")  # where the search does not go by itself
+        self.replace(preferences, "_choose_folder", lambda *_: str(self.folder / "snap" / "disk"))
+
+        def shown():
+            return [text.get_text() for text in every(preferences.folders, Gtk.Label) if text.get_text() != "Remove"]
+
+        self.assertEqual(shown(), ["Your home folder"])
+        find_button(preferences, "Add a folder…").clicked()
+        self.assertEqual(shown(), ["Your home folder", "~/snap/disk"])
+        self.assertEqual(config.load()["folders"], [str(self.folder), str(self.folder / "snap" / "disk")])
+        wait(lambda: window.actions.found(window.repositories[0]) == [elsewhere])
+        find_button(preferences, "Remove").clicked()
+        self.assertEqual(shown(), ["~/snap/disk"])
+        self.assertEqual(every(preferences.folders, Gtk.Button), [])
+
+
 class About(Windows):
     def test_states(self):
         self.history(1, 30)
-        new = update.Outcome("Version 9.0.0 is available", "You have 3.0.0.", "- Something new.", "install")
+        new = update.Outcome("Version 9.0.0 is available", "You have 0.9.0.", "- Something new.", "install")
         self.replace(update, "check", lambda: new)
         self.replace(update, "install", lambda: update.Outcome("Update installed", "Restart to use it.", "", "restart"))
         window = self.open()

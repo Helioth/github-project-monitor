@@ -8,10 +8,10 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config
+from . import config, words
 
 DEPTH = 5  # folders below the chosen one
-SKIPPED = {"node_modules", "Trash", "snap", "venv", "__pycache__"}
+SKIPPED = {"node_modules", "Trash", "snap", "venv", ".venv", ".cache", "__pycache__"}  # what programs put there
 MAIN_REMOTE = "origin"
 QUIET = {
     "LC_ALL": "C",
@@ -30,13 +30,31 @@ def find(folders):
     found = {}
     hosts = _github_hosts()
     for number, folder in enumerate(folders or [Path.home()]):
-        for depth, path in _repositories(Path(folder).expanduser()):
+        folder = Path(folder).expanduser()
+        for depth, path in _repositories(folder):
+            hidden = any(part.startswith(".") for part in Path(path).relative_to(folder).parts)
             for remote, address in _remotes(path):
                 name = repository_name(address, hosts)
                 if name:
-                    rank = remote != MAIN_REMOTE, depth, number, str(path)
+                    rank = remote != MAIN_REMOTE, hidden, depth, number, str(path)
                     found.setdefault(name.lower(), []).append(rank)
     return {name: list(dict.fromkeys(rank[-1] for rank in sorted(ranks))) for name, ranks in found.items()}
+
+
+def is_there(folder):
+    """Whether a folder is a clone, of anything."""
+    return os.path.exists(os.path.join(folder, ".git"))
+
+
+def why_not(folder, names):
+    """Why a folder is not a clone of a repository, which has these names. Nothing if it is one."""
+    if not is_there(folder):
+        return "It is not a clone: there is no “.git” in it."
+    hosts = _github_hosts()
+    others = [repository_name(address, hosts) or address for _, address in _remotes(folder)]
+    if any(other.lower() == name.lower() for other in others for name in names):
+        return ""
+    return f"It is a clone of {words.names(others)}." if others else "This clone does not say where it comes from."
 
 
 def _repositories(folder, depth=0):
@@ -49,7 +67,7 @@ def _repositories(folder, depth=0):
         yield depth, folder
     elif depth < DEPTH:
         for entry in entries:
-            if not entry.name.startswith(".") and entry.name not in SKIPPED:
+            if entry.name not in SKIPPED:
                 yield from _repositories(entry.path, depth + 1)
 
 
@@ -116,7 +134,7 @@ def remembered():
     kept = {}
     for name, paths in config.read_json(_cache()).items():
         paths = [path for path in paths if isinstance(path, str)] if isinstance(paths, list) else []
-        present = [path for path in paths if os.path.exists(os.path.join(path, ".git"))]
+        present = [path for path in paths if is_there(path)]
         if present:
             kept[name] = present
     return kept

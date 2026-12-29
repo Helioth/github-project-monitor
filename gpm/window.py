@@ -7,33 +7,47 @@ import time
 import traceback
 from datetime import datetime, timezone
 
-from . import ID, NAME, PAGE, clones, config, figures, notify, running, schedule, update, words
+from . import ID, NAME, PAGE, VERSION, clones, config, figures, notify, running, schedule, update, words
 from .about import AboutDialog
 from .actions import Actions
 from .appearance import Appearance
 from .attention_view import AttentionList
 from .first_run import FirstRun
 from .gtk import Gdk, Gio, GLib, Gtk
+from .help_view import HelpWindow
 from .listing import RepositoryList
 from .opening import open_history
 from .panel import Panel
 from .preferences import Preferences
 from .store import TooRecent, is_damaged
-from .widgets import ICON, Progress, add_style, box, button, in_background, label, menu, open_on_github, open_page, say
+from .widgets import (
+    ICON,
+    Progress,
+    Split,
+    add_style,
+    box,
+    button,
+    in_background,
+    label,
+    menu,
+    open_on_github,
+    open_page,
+    say,
+)
 
-HELP = f"{PAGE}/blob/main/docs/how-it-works.md"
+TITLE = f"{NAME} {VERSION}"
 STALE = 20  # hours after which the figures are collected again, without being asked
 PATIENCE = 1  # hours before trying again after a failure
 INTERRUPTED = "It was interrupted."
 SLOW = 8  # seconds without an answer before saying that GitHub is waited for
 FIRST = "The first collection also reads the past of your repositories. It takes longer this time only."
+USUAL, SMALLEST = (1100, 720), (400, 300)  # pixels
 NO_DAILY = "The figures are collected only while this window is open. GitHub forgets them after 14 days."
 
 
 class Window(Gtk.ApplicationWindow):
     def __init__(self, application):
-        super().__init__(application=application, title=NAME)
-        self.set_default_size(1100, 720)
+        super().__init__(application=application, title=TITLE)
         self.notes = list(filter(None, [config.set_aside_if_damaged()]))
         self.settings = config.load()
         self.settings["columns"] = [key for key in self.settings["columns"] if key in figures.METRICS]
@@ -42,7 +56,8 @@ class Window(Gtk.ApplicationWindow):
         application.show_theme(self.settings["theme"])
         self.actions = Actions(self, self.settings)
         self.store, self.today = None, datetime.now(timezone.utc).date()
-        self.collector, self.following, self.first, self.preferences = None, False, False, None
+        self.collector, self.following, self.first = None, False, False
+        self.preferences = self.help = None  # their windows, while they are open
         self.tried = None  # when this window last started a collection
         self.again = False  # whether another one must follow it
         self.failure = self.unrecorded = ""  # why it failed, if it could not write it in the history
@@ -50,7 +65,12 @@ class Window(Gtk.ApplicationWindow):
         self._build()
         self._make_shortcuts()
         self._open()
-        self.connect("destroy", self._close)
+        self.size = self._first_size()  # when it is not maximized
+        self.set_default_size(*self.size)
+        if self.settings["layout"].get("maximized"):
+            self.maximize()
+        self.connect("size-allocate", lambda *_: GLib.idle_add(self._note_size))  # once it is told to be maximized
+        self.connect("destroy", self._closed)
         self.connect("notify::is-active", lambda *_: application.appearance.look())
         GLib.timeout_add_seconds(60, self._each_minute)
         self.show()
@@ -91,9 +111,16 @@ class Window(Gtk.ApplicationWindow):
             self._watch_collections()
 
     def _close(self, *_):
+        """The history, before it is opened again or when the window is closed."""
         if self.store:
             self.store.close()
         self.store = None  # a collection that ends later has nothing to show any more
+
+    def _closed(self, *_):
+        self._remember_layout()
+        self._close()
+        if self.help:
+            self.help.destroy()
 
     # ------------------------------------------------------------------------ building
 
@@ -106,10 +133,9 @@ class Window(Gtk.ApplicationWindow):
         self.messages.connect("response", self._message_answered)
         self.attention = AttentionList(self._open_item, self._set_done)
         self.list = RepositoryList(self._select, self._menu_of)
-        self.panel = Panel(self.actions)
-        self.paned = Gtk.Paned()
-        self.paned.pack1(self.list, resize=False, shrink=False)
-        self.paned.pack2(self.panel, resize=True, shrink=False)
+        layout = self.settings["layout"]
+        self.panel = Panel(self.actions, layout.get("lists", 0))
+        self.paned = Split(self.list, self.panel, self.list, self._usual_list_width, layout.get("list", 0))
         content = box(self.attention, vertical=True, spacing=8, margin_top=4)
         content.pack_start(self.paned, True, True, 0)
         self.problem = label(wrap=True, selectable=True, can_focus=False)
@@ -128,6 +154,45 @@ class Window(Gtk.ApplicationWindow):
         page.pack_start(self.stack, True, True, 0)
         self.add(page)
         page.show_all()
+
+    # ------------------------------------------------------------------------ size of the window and of its parts
+
+    def _first_size(self):
+        """The one that was left; at first, wide enough for the columns and for all the figures in one row."""
+        area = Gdk.Display.get_default().get_monitor(0).get_workarea()
+        layout = self.settings["layout"]
+        width, height = layout.get("width", 0), layout.get("height", 0)
+        if width < SMALLEST[0] or height < SMALLEST[1]:
+            columns = len(self.settings["columns"])
+            needed = self.list.natural_width(columns) + self.panel.natural_width() + 10
+            width = min(max(USUAL[0], needed), area.width * 9 // 10)
+            height = min(max(USUAL[1], width * 5 // 8), area.height * 9 // 10)
+        return min(width, area.width), min(height, area.height)
+
+    def _usual_list_width(self, length):
+        """What the columns need, but no more than half of the window."""
+        return min(self.list.natural_width(), length // 2)
+
+    def forget_sizes(self):
+        """Those of the parts: the window keeps its own."""
+        self.paned.forget()
+        self.panel.split.forget()
+
+    def _note_size(self):
+        """It cannot be asked for any more when the window is being closed."""
+        if self.get_mapped() and not self.is_maximized():
+            self.size = self.get_size()
+
+    def _remember_layout(self):
+        before = self.settings["layout"]
+        layout = {
+            "width": self.size[0], "height": self.size[1], "maximized": int(self.is_maximized()),
+            "list": self.paned.size, "lists": self.panel.split.size,
+        }  # fmt: skip
+        if layout != before:
+            self.settings["layout"] = layout
+            with contextlib.suppress(OSError):  # there is no window any more to say it
+                config.save(self.settings)
 
     @staticmethod
     def _make_page(text, action):
@@ -155,9 +220,7 @@ class Window(Gtk.ApplicationWindow):
         self.failures = button(clicked=self._show_failures, flat=True, no_show_all=True)
         self.updated = label(dim=True)
         self.refresh = button(icon="view-refresh-symbolic", help="Collect now (F5)", clicked=self.collect)
-        self.menu = menu(
-            ("Preferences", self.show_preferences), ("Help", lambda: open_page(self, HELP)), ("About", self.show_about)
-        )
+        self.menu = menu(("Preferences", self.show_preferences), ("Help", self.show_help), ("About", self.show_about))
         self.menu.set_halign(Gtk.Align.END)
         self.tools = box(self.search, periods, spacing=8)
         for widget in (self.refresh, self.updated, self.failures):
@@ -171,7 +234,7 @@ class Window(Gtk.ApplicationWindow):
         keys = Gtk.AccelGroup()
         self.add_accel_group(keys)
         for key, action in {
-            "F5": self.collect, "F1": lambda: open_page(self, HELP), "<Control>q": self.destroy,
+            "F5": self.collect, "F1": self.show_help, "<Control>q": self.destroy,
             "<Control>f": self.search.grab_focus, "<Control>comma": self.show_preferences,
         }.items():  # fmt: skip
             keys.connect(
@@ -198,7 +261,7 @@ class Window(Gtk.ApplicationWindow):
         self.list.view.grab_focus()
         self.find_clones()
         in_background(self, schedule.state, self._schedule_read)
-        in_background(self, update.replace_entry_of_2_0, lambda _: None)
+        in_background(self, update.replace_old_entry, lambda _: None)
         self._collect_if_stale()
 
     def _save_settings(self):
@@ -265,7 +328,7 @@ class Window(Gtk.ApplicationWindow):
         if news:
             with contextlib.suppress(sqlite3.OperationalError):
                 self.store.mark("notified", news)  # seen here: the next collection does not repeat it
-        self.set_title(f"({len(items)}) {NAME}" if items else NAME)
+        self.set_title(f"{TITLE} – {notify.title_of(items)}" if items else TITLE)
 
     def _open_item(self, item):
         open_on_github(self, item["url"])
@@ -529,6 +592,7 @@ class Window(Gtk.ApplicationWindow):
             in_background(self, schedule.state, self._schedule_read)
         elif key == "columns":
             self._show_list()
+            self.paned.forget()  # all of them are shown, also after the line was dragged
         elif key in ("repositories", "accounts", "private", "forks", "archived") and self.settings["ready"]:
             self.reload()
 
@@ -543,6 +607,23 @@ class Window(Gtk.ApplicationWindow):
             self.preferences = None
 
         self.preferences.connect("destroy", closed)
+
+    def show_help(self, section=""):
+        """In a window of its own, that can stay open beside this one."""
+        if not self.help:
+            pages = HelpWindow()
+            if not pages.parts:  # this copy was made without the documents
+                pages.destroy()
+                open_page(self, f"{PAGE}#readme")
+                return
+
+            def closed(*_):
+                self.help = None
+
+            self.help = pages
+            self.help.connect("destroy", closed)
+        self.help.show_section(section)
+        self.help.present()
 
     def show_about(self):
         AboutDialog(self, self.restart)

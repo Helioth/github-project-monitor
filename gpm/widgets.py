@@ -14,7 +14,10 @@ escape = GLib.markup_escape_text
 
 STYLE = b"""
 button.compact { padding: 1px 8px; min-height: 22px; }
+button.tile { padding: 3px 5px; min-width: 0; }
 flowboxchild.tile { padding: 0; }
+paned.split > separator { background-color: alpha(@theme_fg_color, 0.1); }
+paned.split > separator:hover { background-color: alpha(@theme_fg_color, 0.3); }
 /* Not drawn: they only make GTK tell the bar that these colours of the theme changed (see Progress) */
 progressbar.thin { border-color: @theme_bg_color; outline-color: @theme_selected_bg_color; }
 progressbar.thin trough, progressbar.thin progress { min-height: 6px; margin: 0; border-width: 0; border-radius: 0; }
@@ -26,7 +29,7 @@ progressbar progress {{ background: {}; }}
 
 
 def add_style():
-    """The buttons that are lines of a list take no more room than a text, and the progress is a thin line."""
+    """Lines of a list take no more room than a text, figures no more than their number, and what is dragged is seen."""
     style = Gtk.CssProvider()
     style.load_from_data(STYLE)
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -48,12 +51,13 @@ def colours(widget, behind, state=Gtk.StateFlags.NORMAL):
 
 def label(text="", dim=False, markup=False, **properties):
     """A text on the left. Without wrapping it is cut with “…” rather than widening the window."""
+    properties.setdefault("xalign", 0)
     if properties.get("wrap"):
         properties.setdefault("max_width_chars", WIDE)
     else:
         properties.setdefault("ellipsize", Pango.EllipsizeMode.END)
         properties.setdefault("single_line_mode", True)  # a text of GitHub may hold several
-    widget = Gtk.Label(xalign=0, **properties)
+    widget = Gtk.Label(**properties)
     if dim:
         widget.get_style_context().add_class("dim-label")
     if markup:
@@ -144,9 +148,49 @@ class Progress(Gtk.Box):
 
 
 def scrolled(child, **properties):
-    widget = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, **properties)
+    properties.setdefault("hscrollbar_policy", Gtk.PolicyType.NEVER)
+    widget = Gtk.ScrolledWindow(**properties)
     widget.add(child)
     return widget
+
+
+class Split(Gtk.Paned):
+    """Two parts and a line to drag between them. When the window changes, the ``kept`` one keeps its size.
+
+    This size is ``usual(length)``, for so many pixels in all, until the line is dragged. Then it is ``size``.
+    """
+
+    def __init__(self, first, second, kept, usual, size=0, vertical=False):
+        orientation = Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL
+        super().__init__(orientation=orientation, wide_handle=True)
+        self.get_style_context().add_class("split")
+        self.usual, self.size, self.vertical, self.kept_first = usual, size, vertical, kept is first
+        self.pack1(first, resize=False, shrink=False)  # GTK then leaves the line where it is put
+        self.pack2(second, resize=True, shrink=False)
+        self.placed = self.wanted = None  # where the line is, and what was asked for
+
+    def do_size_allocate(self, area):
+        length = area.height if self.vertical else area.width
+        if self.placed is not None and self.get_position() != self.placed:  # it was dragged
+            moved = self.get_position() - self.placed
+            self.size = max(1, self._length_of_kept() + (moved if self.kept_first else -moved))
+            self.wanted = self.size, length  # it is already there
+        wanted = self.size or self.usual(length), length
+        if wanted != self.wanted:  # not each time: a part may need more than what is asked for
+            self.wanted = wanted
+            handle = self.style_get_property("handle-size")
+            self.set_position(max(0, wanted[0] if self.kept_first else length - handle - wanted[0]))
+        Gtk.Paned.do_size_allocate(self, area)
+        self.placed = self.get_position()
+
+    def _length_of_kept(self):
+        kept = self.get_child1() if self.kept_first else self.get_child2()
+        return kept.get_allocated_height() if self.vertical else kept.get_allocated_width()
+
+    def forget(self):
+        """Back to the usual size."""
+        self.size = 0
+        self.queue_resize()
 
 
 def menu(*entries):

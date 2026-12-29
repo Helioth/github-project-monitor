@@ -8,7 +8,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 
-from . import schedule
+from . import ID, schedule
 from .environment import BUS, NO_BUS, find_program
 
 VARIABLES = "GH_TOKEN", "GITHUB_TOKEN"
@@ -124,9 +124,7 @@ def _keyring():
         from gi.repository import Secret
     except (ImportError, ValueError):
         raise NoKeyring(NO_KEYRING) from None
-    schema = Secret.Schema.new(
-        "io.github.helioth.GitHubProjectMonitor", Secret.SchemaFlags.NONE, {"host": Secret.SchemaAttributeType.STRING}
-    )
+    schema = Secret.Schema.new(ID, Secret.SchemaFlags.NONE, {"host": Secret.SchemaAttributeType.STRING})
     return Secret, schema, {"host": "github.com"}
 
 

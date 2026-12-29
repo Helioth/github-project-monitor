@@ -31,10 +31,11 @@ Python 3.9 or later, with its standard library, PyGObject and pycairo. Nothing e
 | `github.py`, `queries.py`, `signin.py` | GitHub: requests, questions and answers, sign-in |
 | `collect.py`, `past.py`, `running.py` | one collection, the past that GitHub still knows; never two collections at once, and how far it is |
 | `store.py`, `opening.py` | the history: tables, what they accept and merge rules; daily copies, damaged files |
-| `exchange.py`, `legacy.py`, `rewriting.py` | export and import, version 2.0 |
+| `exchange.py`, `legacy.py`, `rewriting.py` | export and import, history of the old version |
 | `history.py`, `figures.py`, `scale.py`, `words.py` | calculations: totals, comparisons, charts, texts. No window, no file, no network |
 | `environment.py`, `clones.py`, `launch.py`, `schedule.py`, `notify.py`, `update.py` | the computer: what surrounds the program, clones, editors, daily collection, notifications, updates |
-| `window.py`, `listing.py`, `panel.py`, `chart.py`… | the window |
+| `window.py`, `listing.py`, `panel.py`, `chart.py`, `preferences.py`… | the window |
+| `help_view.py`, `markdown.py` | the help, which shows the documents of this repository |
 | `command.py` | the command line |
 
 Rules that matter:
@@ -47,7 +48,9 @@ Rules that matter:
 
 ## Releases
 
-The version is in `gpm/__init__.py`. A release is that number, its entry in `CHANGELOG.md`, a commit on `main` and a tag `vX.Y.Z`. The programs already installed follow `main`: it must always work.
+The version is in `gpm/__init__.py`. A release is that number, its entry in `CHANGELOG.md`, a commit on `main` and a tag `vX.Y.Z`. The numbers begin with 0 until the first release, 1.0.0. The programs already installed follow `main`: it must always work.
+
+The help of the program is `docs/how-it-works.md`. Each tab of the preferences opens one of its parts, by its title.
 
 ## Ideas for later
 

@@ -1,8 +1,64 @@
 # How it works
 
+The same text is in the program, under Menu › Help (F1).
+
+## The window
+
+- **On top**, what needs your attention. The title of the window tells how many items there are, after the name and the version of the program. When there is nothing, it tells nothing.
+- **On the left**, the repositories that you follow, with their figures in the period that is chosen above: 7, 30 or 90 days, one year, or everything known. A click on the title of a column sorts them. A right click on a repository opens its menu. Preferences › Appearance chooses the columns, as many as you like.
+- **On the right**, all the figures of the repository that is selected, or of all of them together. A click on a figure draws its chart. Its number is pale when it is not complete: see [the figures](#the-figures).
+- **Under the chart**, the recent activity of other people and, for one repository, the sites that send visitors and the pages that they read.
+
+**To give more room to one part**, drag the line that separates it from the next one: between the list and the figures, or between the chart and the recent activity. The window remembers these sizes, and its own. Preferences › Appearance brings the usual ones back.
+
+| Key | What it does |
+| --- | --- |
+| F1 | opens this help |
+| F5 | collects now |
+| Ctrl+F | goes to the search |
+| Ctrl+, | opens the preferences |
+| Ctrl+Q | closes the window |
+| ← and →, on the chart | read one day after the other |
+
+## Account and repositories
+
+The program reads GitHub with your own sign-in: a variable (`GH_TOKEN` or `GITHUB_TOKEN`), or else GitHub CLI, or else a token that is kept in the keyring of the desktop. Preferences › Account tells which one it is, and what it is not allowed to read. Nothing is ever written on GitHub, and no account is built into the program: every name that you see comes from your own sign-in, or from a repository that you have added.
+
+You decide what is followed, in three ways:
+
+- **A whole account**, in Preferences › Account: yours, or one of your organisations. Its new repositories are then followed too, without being asked for. Private repositories, forks and archived ones are left out until you tick them there.
+- **One repository after the other**, in Preferences › Repositories. What you tick or untick there wins over the rule of the account. Without its tick, a repository leaves the window and is no longer read, but its history is kept: tick it again to find it back.
+- **A repository of someone else**, by its name or by the address of any of its pages. GitHub shows its traffic to its maintainers only, so its views and its clones stay unknown.
+
+## Local clones
+
+A local clone is a copy of a repository on your computer, made with `git clone`, by you or by your editor. The figures do not need any. With one, the window can:
+
+- **open it** in your editor, in a terminal or in the file manager, with the button beside the name of the repository and the list next to this button. Preferences › Tools chooses the editor and the terminal;
+- **tell its state**: new commits on GitHub, commits that were not pushed, files that were changed;
+- **bring the new commits** with **Pull**. This button is only there when nothing can be mixed or lost: no file that Git knows was changed, and no commit is missing on GitHub.
+
+The clones are looked for each time that the window opens, in your home folder, five levels of folders deep. Hidden folders are included, but not the caches nor the trash. A folder is the clone of a repository when the address in its Git configuration says so, even if the repository was renamed since.
+
+Preferences › Local clones has one line for each repository that you follow, and each line works in the same way:
+
+| The line shows | It means | You can |
+| --- | --- | --- |
+| a folder | this clone is used | leave it so |
+| a folder, and “3 found” | several folders are clones of this repository: a backup or a second copy, for example. The first choice is one that is not hidden and is the least deep | choose another one in the list. The others are never changed |
+| “Not found” | no clone of it is in the folders that were searched | leave it so if you have none, choose its folder, or add a folder to search, on another disk for example |
+| “None: do not use any” | you have chosen to ignore its clones | choose a folder again |
+
+A folder that you choose yourself must be a clone of this very repository: if it is not, the window says what it is.
+
 ## The collection
 
-Once a day, `collector.py --once` asks GitHub about each repository that you follow, then writes the answers in the history. The window starts the same program when you press ⟳ (F5), and by itself when the figures are older than 20 hours; after a failure, it waits for an hour before it tries again. Two collections never run at the same time.
+GitHub shows the visitors of the last 14 days, then forgets them. A collection asks GitHub about each repository that you follow, then writes the answers in the history, which stays on your computer. Two collections never run at the same time.
+
+- **Every day**, your system starts `collector.py --once`, even when the window is closed. Preferences › Collection chooses the time, or stops it. No program stays in the background, nothing is added to the startup applications of the desktop, and no password is asked for. Most distributions have systemd: it is then a timer of your own account, which starts within five minutes after the time that you chose, or as soon as the computer is used again if it was off or asleep. Without systemd, it is one line of your crontab, which starts at this very minute only.
+- **The window** collects when you press ⟳ (F5), and by itself when the figures are older than 20 hours. After a failure, it waits for an hour before it tries again.
+
+What you can rely on:
 
 - **Only an answer writes data.** When GitHub refuses or does not answer, the last known figures stay, the reason is kept, and the window says how many repositories are incomplete: click it for the reasons. The next collection asks again.
 - **A right that is missing is never a normal state.** If GitHub does not let your sign-in read something in a repository that you maintain, this repository is incomplete too, every day, and the reason says what to do. If its traffic was known before, a message on top of the window also says that it is refused now, because the days that nobody reads within two weeks are lost. Once the right is given, the days that GitHub still has come back. The traffic of other people's repositories is another matter: GitHub shows it to their maintainers only, and nothing is incomplete there. Nor is it when GitHub answers that the plan of the owner does not include the traffic: the figures then say “not in this plan”.
@@ -15,6 +71,16 @@ A collection takes three to five seconds for each repository, and a few requests
 ### If the computer was off
 
 GitHub keeps 14 days of traffic. With systemd, a collection that was missed starts when the computer is on again. After ten days without collection, the window warns you and tells how many days are left before figures are lost. A lost day stays unknown: it is a hatched gap on the chart, never a zero.
+
+## Notifications
+
+After the daily collection, one notification tells what is new among [what needs your attention](#what-needs-your-attention). Preferences › Notifications chooses what is worth one, and shows an example.
+
+- **It is an ordinary notification of your desktop**, like those of your other programs. The daily collection asks the desktop to show it, just before it ends. There is no program in the background, no icon in the panel, nothing in the startup applications.
+- **A click on it opens the window.** The collection waits ten minutes for this click, then it ends. With cron, a click does nothing, because cron does not know your desktop.
+- **Nothing is told twice.** What you have already seen, in the window or in a notification, is not told again until something new happens to it.
+- **None comes** when nothing is new, when the daily collection is off, when nobody has opened a session, or when your desktop is set not to disturb you. After ⟳ either: the window is in front of you.
+- If the computer was off, there may be two on the same day: that of the missed collection, then the usual one.
 
 ## The past
 
@@ -38,7 +104,7 @@ At the first collection, and after days without collection, the program reads th
 | All repositories | sum of the followed repositories. Visitors may be counted once in each |
 | “1 of 2 repositories before 13 Jun” | the other one is known since that day only. A total uses its first known value for the days before, so that its arrival does not look like a growth; nothing is added to the views and the clones. These days are pale, or a dashed line |
 
-A bar is pale when it is not complete: the week or the month is not over, it began before the period, a day is unknown or may still change, or a repository is missing.
+A bar is pale when it is not complete: the week or the month is not over, it began before the period, a day is unknown or may still change, or a repository is missing. A number is pale when some days of the period, or some repositories, are missing in it.
 
 The sites and the pages that send visitors are those of the last 14 days, with the numbers of GitHub. If they could not be read for a while, their date is shown.
 
@@ -57,18 +123,16 @@ Days are those of GitHub, in UTC. Weeks start on Monday.
 
 What comes from people is first. When the tests failed in several repositories, they are one line, which unfolds. **Done** hides an item until something new happens to it. Messages of robots and of the maintainers are ignored. The first time, only the last 90 days are read. The messages are read in the repositories that you maintain, not in those of other people.
 
-After the daily collection, a notification tells what is new. If the computer was off, there may be two on the same day: that of the missed collection, then the usual one.
-
 ## Your data
 
 - **Export** (Preferences › Data) writes one archive: the database, and CSV tables that any spreadsheet opens. An unknown number is an empty cell.
-- **Import** adds an export of another computer, or the database of version 2.0. It first says what it would add, then makes a copy of your history. For each day the best known figures are kept, so nothing is counted twice, whatever the order and the number of imports. An export that is damaged, or that holds an impossible value, is refused as a whole, and your history does not change. Of a database of version 2.0, what cannot be used is left out, and the window says it before anything is added.
+- **Import** adds an export of another computer, or the database of the old version. It first says what it would add, then makes a copy of your history. For each day the best known figures are kept, so nothing is counted twice, whatever the order and the number of imports. An export that is damaged, or that holds an impossible value, is refused as a whole, and your history does not change. Of a database of the old version, what cannot be used is left out, and the window says it before anything is added.
 - A repository that was renamed or transferred keeps its history. If GitHub does not find a repository any more, its history is kept and it is shown crossed out. For a private repository, it may be that your sign-in does not see it any more: GitHub gives the same answer.
 - **A copy is made once a day**, after a collection, and it is read again before it is kept. There are two or three of them: the last one, one that is between one and two weeks old, and the one that will take its place.
 - If the history is damaged or missing, whoever finds it, the window or the daily collection, puts the last good copy in its place, and the window says so. The damaged file is renamed, never deleted: Preferences › Data tells where it is. The next collection reads again what is missing since the copy: the traffic of the last 14 days, the stars, forks, issues, pull requests, releases and messages. The downloads, the watchers and the referring sites of the days between are lost, and what you did since the copy, such as **Done** or the choice of a repository, may have to be done again.
 - Without any good copy, a new history is started, and the window says that too. Settings that are damaged are renamed as well.
 - **To forget a repository** (Preferences › Data) erases it from the history at once, but not during a collection, and from the daily copies within two weeks. The copies made before an import and the damaged files still hold it, until you delete them.
-- **To start again from nothing**, close the window, then delete `history.sqlite3` and the folder `backups/` beside it: a history that is deleted alone comes back from its last copy. The settings stay. If you had version 2.0, its database is `data/github_monitor.sqlite3` in the folder of the program: delete it too, or it is taken over again.
+- **To start again from nothing**, close the window, then delete `history.sqlite3` and the folder `backups/` beside it: a history that is deleted alone comes back from its last copy. The settings stay. If you had the old version, its database is `data/github_monitor.sqlite3` in the folder of the program: delete it too, or it is taken over again.
 
 ## Files
 
@@ -100,4 +164,6 @@ The folders of the XDG variables are used if they are set. They are written in t
 - **“The history was made by a later version”**: Menu › About updates the program. The history is not changed.
 - **“The history was damaged”**, or **“missing”**: nothing has to be done. See above what the copy that took its place may lack. If this happens again, check the disk.
 - **The daily collection does not run**: `systemctl --user status github-project-monitor.timer`, then `journalctl --user -u github-project-monitor`.
-- **The clone cannot be pulled**: the button only appears when a plain “fast-forward” is possible: no change to the files that Git knows, and no commit that GitHub does not have.
+- **The clone cannot be pulled**: the button is only there when nothing can be mixed or lost. See [local clones](#local-clones).
+- **A clone is not found**, or not the right one: see [local clones](#local-clones).
+- **No notification comes**: press **Show an example** in Preferences › Notifications. If you do not see it, look at the settings of your desktop. If you do, see [notifications](#notifications) for the days without one.

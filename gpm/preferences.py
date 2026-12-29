@@ -1,9 +1,13 @@
 """The preferences. Each change applies at once."""
 
-from . import exchange, figures, launch, opening, running, schedule, signin, words
+import threading
+from pathlib import Path
+
+from . import clones, exchange, figures, launch, notify, opening, running, schedule, signin, words
 from .appearance import THEMES
 from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
-from .gtk import Gtk
+from .gtk import Gdk, Gtk, Pango
+from .listing import LONGEST
 from .opening import open_history
 from .widgets import Progress, box, button, clear, in_background, label, say, scrolled
 
@@ -14,11 +18,79 @@ KINDS = {
     "waiting": "An issue, a pull request or a comment from outside waits for an answer",
 }
 MECHANISMS = {
-    schedule.SYSTEMD: "With systemd. If the computer is off at that time, the collection starts when it is on again.",
-    schedule.CRON: "With cron. If the computer is off at that time, the window collects when you open it.",
-    schedule.NOTHING: "This computer has neither systemd nor cron: the figures are collected when the window is open.",
+    schedule.SYSTEMD: (
+        "Your system starts it within five minutes after this time, with a timer of systemd that belongs to your"
+        " account. It reads GitHub, most often in less than a minute, then ends: no program stays in the background,"
+        " and nothing is added to the startup applications. If the computer is off or asleep at that time, it starts"
+        " when the computer is used again."
+    ),
+    schedule.CRON: (
+        "Your system starts it at this time, with cron. It reads GitHub, most often in less than a minute, then ends:"
+        " no program stays in the background. If the computer is off or asleep at that time, the window collects when"
+        " you open it."
+    ),
+    schedule.NOTHING: (
+        "This computer has neither systemd nor cron, which would start it: the figures are collected when the window is"
+        " open. Open it at least every ten days."
+    ),
 }
-MOST_COLUMNS = 4
+# What each tab is for, and the part of the help that tells more
+TABS = {
+    "Account": (
+        "The program reads GitHub with your own sign-in, and never writes anything there. This is the account that it"
+        " uses. Below, choose what is followed without being asked for each time, new repositories included.",
+        "Account and repositories",
+    ),
+    "Repositories": (
+        "The figures of the ticked repositories are collected every day and shown in the window. Without its tick, a"
+        " repository leaves the window and is no longer read, but its history is kept: tick it again to find it back.",
+        "Account and repositories",
+    ),
+    "Local clones": (
+        "A local clone is a copy of a repository on this computer, made with “git clone”. With it, the window can open"
+        " the files in your editor or in a terminal, tell whether GitHub has newer commits, and bring them. The figures"
+        " do not need it.",
+        "Local clones",
+    ),
+    "Collection": (
+        "GitHub shows the visitors of the last 14 days, then forgets them. The collection reads the figures and keeps"
+        " them on this computer, for years. Once a day is enough.",
+        "The collection",
+    ),
+    "Notifications": (
+        "After the daily collection, a notification can tell what is new and needs your attention. Choose what is worth"
+        " one.",
+        "Notifications",
+    ),
+    "Appearance": ("How the window looks. Each change applies at once.", "The window"),
+    "Tools": (
+        "The programs that open a local clone, with the button “Open in…” beside the name of a repository, and with"
+        " “Open a terminal” in the list next to this button.",
+        "Local clones",
+    ),
+    "Data": (
+        "The whole history is on this computer, and nowhere else. Here you can save it in one file, take it to another"
+        " computer, or erase a repository from it.",
+        "Your data",
+    ),
+}
+NOTIFICATION = (
+    "It is an ordinary notification of your desktop, like those of your other programs. The daily collection sends it"
+    " when it ends: no program stays in the background for it, and nothing is added to the startup applications. What"
+    " you have already seen in the window is not told again."
+)
+CLICK = {
+    schedule.SYSTEMD: "A click on it opens the window. The collection waits ten minutes for this click, then it ends.",
+    schedule.CRON: "A click on it does not open the window: cron does not know your desktop.",
+}
+NO_NOTIFICATION = "The daily collection is off: no notification will come. Turn it on under Collection."
+NO_LONGER = "The daily collection does not work any more: no notification will come. See why under Collection."
+NEVER_ONE = "This computer cannot collect every day by itself: no notification will come. The window tells what is new."
+EXAMPLE = "1 item needs your attention", "my-project: alice asks for your review: Larger letters for the headings"
+SHOWN = "Your desktop has received it. If you do not see it, it is maybe set not to disturb you."
+NOT_SHOWN = "This desktop has no service that shows notifications."
+MINUTES = [f"{minute:02}" for minute in range(0, 60, 5)]  # those that are proposed
+ANOTHER, NO_CLONE = "another", ""  # choices beside the clones that were found
 
 
 class Preferences(Gtk.Dialog):
@@ -27,14 +99,15 @@ class Preferences(Gtk.Dialog):
     def __init__(self, main, page=""):
         super().__init__(title="Preferences", transient_for=main, destroy_with_parent=True)
         self.main, self.settings, self.store = main, main.settings, main.store
-        self.set_default_size(700, 560)
+        area = Gdk.Display.get_default().get_monitor(0).get_workarea()
+        self.set_default_size(min(860, area.width * 9 // 10), min(700, area.height * 9 // 10))
         self.set_border_width(8)
-        self.add_button("Close", Gtk.ResponseType.CLOSE)
         self.working = False  # an export or an import must not be interrupted
         self.connect("response", lambda *_: self.working or self.destroy())
         self.connect("delete-event", lambda *_: self.working)
         self.book = Gtk.Notebook()
-        self.progress, self.doing = Progress(), label(dim=True)
+        self.progress, self.doing = Progress(), label(dim=True, hexpand=True)
+        self.leave = button("Close", clicked=lambda: self.response(Gtk.ResponseType.CLOSE))
         pages = {
             "Account": self._account, "Repositories": self._repositories, "Local clones": self._clones,
             "Collection": self._collection, "Notifications": self._notifications, "Appearance": self._appearance,
@@ -43,15 +116,33 @@ class Preferences(Gtk.Dialog):
         if not self.store:
             pages = {name: pages[name] for name in ("Collection", "Notifications", "Appearance", "Tools")}
         for title, make in pages.items():
-            content = box(vertical=True, spacing=8, margin=14)
+            content = box(label(TABS[title][0], wrap=True), Gtk.Separator(), vertical=True, spacing=8, margin=14)
             make(content)
             whole = title == "Repositories"  # its list has its own bar
             self.book.append_page(content if whole else scrolled(content), Gtk.Label(label=title))
-        self.get_content_area().pack_start(self.book, True, True, 0)
-        self.get_content_area().pack_start(box(self.doing, self.progress, vertical=True, spacing=4), False, False, 0)
-        self.get_content_area().set_spacing(8)
+        self._fill()
         self.show_all()
         self.show_page(page)
+        self.leave.grab_focus()
+
+    def _fill(self):
+        """The pages take all the room: what is going on is told beside the buttons."""
+        area = self.get_content_area()
+        for unused in area.get_children():  # the place of the buttons of GTK
+            unused.set_no_show_all(True)
+            unused.hide()
+        help_button = button("Help", help="More about this tab (F1)", clicked=self._show_help)
+        area.set_spacing(6)
+        area.pack_start(self.book, True, True, 0)
+        area.pack_start(self.progress, False, False, 0)
+        area.pack_start(box(help_button, self.doing, self.leave, spacing=10), False, False, 0)
+        keys = Gtk.AccelGroup()
+        self.add_accel_group(keys)
+        keys.connect(Gdk.KEY_F1, 0, Gtk.AccelFlags.VISIBLE, lambda *_: self._show_help() or True)
+
+    def _show_help(self):
+        title = self.book.get_tab_label_text(self.book.get_nth_page(self.book.get_current_page()))
+        self.main.show_help(TABS[title][1])
 
     def show_page(self, title):
         for number, child in enumerate(self.book.get_children()):
@@ -107,13 +198,12 @@ class Preferences(Gtk.Dialog):
         page.pack_start(label("You can choose them one by one under Repositories.", dim=True), False, False, 0)
 
     def _repositories(self, page):
+        self.choice = RepositoryChoice(self.store, self.settings, lambda: self.main.settings_changed("repositories"))
+        page.pack_start(self.choice, True, True, 0)
         self._title(page, "Add a repository of someone else")
         text = "Its stars, forks, issues and releases are followed. GitHub shows its traffic to its maintainers only."
         page.pack_start(label(text, dim=True, wrap=True), False, False, 0)
         page.pack_start(OtherRepository(self._other_added), False, False, 0)
-        self._title(page, "Followed repositories")
-        self.choice = RepositoryChoice(self.store, self.settings, lambda: self.main.settings_changed("repositories"))
-        page.pack_start(self.choice, True, True, 0)
 
     def _account_found(self, account):
         self.accounts.show_account(account)
@@ -142,35 +232,51 @@ class Preferences(Gtk.Dialog):
     # ------------------------------------------------------------------------ local clones
 
     def _clones(self, page):
-        text = "The clones are looked for in these folders. Those inside another repository are ignored."
-        page.pack_start(label(text, wrap=True), False, False, 0)
+        self._title(page, "The clone of each followed repository")
+        text = (
+            "They are found by themselves. If a repository has several, a backup for example, choose the right one: the"
+            " others are left as they are. If one was not found, choose its folder, or leave it so if you have none."
+        )
+        page.pack_start(label(text, dim=True, wrap=True), False, False, 0)
+        self.found = Gtk.Grid(column_spacing=16, row_spacing=6)
+        page.pack_start(self.found, False, False, 0)
+        self._title(page, "The folders where they are looked for")
+        text = "With the folders inside them, five levels deep, hidden ones included. This is done at each start."
+        page.pack_start(label(text, dim=True, wrap=True), False, False, 0)
         self.folders = box(vertical=True)
         page.pack_start(self.folders, False, False, 0)
         self.search_again = button("Search again", clicked=self._search_clones)
         page.pack_start(box(button("Add a folder…", clicked=self._add_folder), self.search_again), False, False, 0)
-        self.found = box(vertical=True)
-        page.pack_start(self.found, False, False, 0)
         self._show_folders()
         self.show_clones()
 
+    def _searched(self):
+        return self.settings["folders"] or [str(Path.home())]
+
     def _show_folders(self):
         clear(self.folders)
-        for folder in self.settings["folders"]:
-            remove = button("Remove", clicked=lambda folder=folder: self._remove_folder(folder), flat=True)
-            line = box(label(words.path(folder), hexpand=True), remove)
+        for folder in self._searched():
+            text = "Your home folder" if folder == str(Path.home()) else words.path(folder)
+            line = box(label(text, hexpand=True))
+            if len(self._searched()) > 1:  # at least one is needed
+                line.add(button("Remove", clicked=lambda folder=folder: self._remove_folder(folder), flat=True))
             self.folders.add(line)
-        if not self.settings["folders"]:
-            self.folders.add(label("Your home folder", dim=True))
         self.folders.show_all()
 
+    def _choose_folder(self, title, action):
+        """The folder that the user chooses, or None."""
+        chooser = Gtk.FileChooserNative.new(title, self, Gtk.FileChooserAction.SELECT_FOLDER, action, "Cancel")
+        chooser.set_current_folder(str(Path.home()))
+        return chooser.get_filename() if chooser.run() == Gtk.ResponseType.ACCEPT else None
+
     def _add_folder(self):
-        chooser = Gtk.FileChooserNative.new("Add a folder", self, Gtk.FileChooserAction.SELECT_FOLDER, "Add", "Cancel")
-        if chooser.run() == Gtk.ResponseType.ACCEPT and chooser.get_filename():
-            self._change("folders", sorted({*self.settings["folders"], chooser.get_filename()}))
+        folder = self._choose_folder("Add a folder", "Add")
+        if folder:
+            self._change("folders", sorted({*self._searched(), folder}))
             self._show_folders()
 
     def _remove_folder(self, folder):
-        self._change("folders", [other for other in self.settings["folders"] if other != folder])
+        self._change("folders", [other for other in self._searched() if other != folder])
         self._show_folders()
 
     def _search_clones(self):
@@ -181,40 +287,65 @@ class Preferences(Gtk.Dialog):
         """Called by the window each time that it has looked for the clones."""
         self.search_again.set_sensitive(True)
         clear(self.found)
-        self._title(self.found, "Clones of the followed repositories")
-        grid = Gtk.Grid(column_spacing=16, row_spacing=6)
-        actions = self.main.actions
+        titles = words.titles([repository.name for repository in self.main.repositories])
         for row, repository in enumerate(self.main.repositories):
-            folders = actions.folders(repository)
-            grid.attach(label(repository.name, max_width_chars=34), 0, row, 1, 1)
-            if len(folders) > 1:
-                choice = Gtk.ComboBoxText(tooltip_text="Several clones: this one is used")
-                for folder in folders:
-                    choice.append(folder, words.path(folder))
-                choice.set_active_id(folders[0])
-                choice.connect("changed", lambda c, name=repository.name: self._choose_clone(name, c.get_active_id()))
-                grid.attach(choice, 1, row, 1, 1)
-            else:
-                text = words.path(folders[0]) if folders else "none"
-                grid.attach(label(text, dim=not folders, hexpand=True, selectable=True, can_focus=False), 1, row, 1, 1)
-        self.found.add(grid)
+            title, found = titles[repository.name], self.main.actions.found(repository)
+            name = label(title, width_chars=min(len(title), LONGEST), max_width_chars=LONGEST)
+            self.found.attach(name, 0, row, 1, 1)
+            self.found.attach(self._clone_choice(repository, found), 1, row, 1, 1)
+            self.found.attach(label(f"{len(found)} found" if len(found) > 1 else "", dim=True), 2, row, 1, 1)
+        if not titles:
+            self.found.attach(label("No repository is followed yet."), 0, 0, 1, 1)
         self.found.show_all()
 
-    def _choose_clone(self, name, folder):
-        self.settings["clones"][name] = folder
+    def _clone_choice(self, repository, found):
+        """The same control for every repository, whatever was found."""
+        choice = Gtk.ComboBoxText(hexpand=True)
+        for renderer in choice.get_cells():
+            renderer.props.ellipsize = Pango.EllipsizeMode.MIDDLE  # a long path does not take the place of the name
+        for folder in found:
+            choice.append(folder, words.path(folder))
+        if not found:
+            choice.append(NO_CLONE, "Not found")
+        choice.append("line", "")
+        choice.set_row_separator_func(lambda model, position: model[position][1] == "line")
+        choice.append(ANOTHER, "Choose another folder…" if found else "Choose its folder…")
+        if found:
+            choice.append(NO_CLONE, "None: do not use any")
+        used = self.main.actions.folders(repository)
+        choice.set_active_id(used[0] if used else NO_CLONE)
+        choice.set_tooltip_text(used[0] if used else None)
+        choice.get_accessible().set_name(f"Clone of {repository.name}")
+        choice.connect("changed", lambda _: self._clone_chosen(repository, choice.get_active_id()))
+        return choice
+
+    def _clone_chosen(self, repository, folder):
+        if folder == ANOTHER:
+            folder = self._choose_folder(f"The clone of {repository.name}", "Choose")
+            problem = folder and clones.why_not(folder, self.main.actions.names(repository))
+            if problem:
+                say(self, "This folder cannot be used", problem)
+            if problem or not folder:
+                self.show_clones()  # what was chosen before
+                return
+        self.settings["clones"][repository.name] = folder
         self.main.settings_changed("clones")
+        self.show_clones()
 
     # ------------------------------------------------------------------------ collection
 
     def _collection(self, page):
         self.daily = Gtk.Switch()
-        self.time = Gtk.ComboBoxText()
+        self.hour, self.minute = Gtk.ComboBoxText(), Gtk.ComboBoxText()
         for hour in range(24):
-            self.time.append(f"{hour:02}:00", f"{hour:02}:00")
+            self.hour.append(f"{hour:02}", f"{hour:02}")
+        self.time = box(self.hour, label(":"), self.minute, spacing=4)
         self.mechanism = label(dim=True, wrap=True)
         self.take = button("Use this copy", clicked=self._take_daily, no_show_all=True)
         self._line(page, "Collect every day, even when the window is closed", self.daily)
-        self._line(page, "Time", self.time)
+        self._line(page, "Time (hour and minutes)", self.time)
+        for combo, name in ((self.hour, "Hour of the daily collection"), (self.minute, "Minutes of this hour")):
+            combo.get_accessible().set_name(name)
         page.pack_start(self.mechanism, False, False, 0)
         page.pack_start(box(self.take), False, False, 0)
         page.pack_start(Gtk.Separator(margin_top=6), False, False, 0)
@@ -225,9 +356,10 @@ class Preferences(Gtk.Dialog):
         self.show_collection("")
         self.daily.set_sensitive(False)
         self.time.set_sensitive(False)
-        self.reading = True
+        self.reading, self.changing, self.changes = True, threading.Lock(), 0
         self.daily.connect("notify::active", lambda *_: self._daily_changed())
-        self.time.connect("changed", lambda *_: self._daily_changed())
+        for combo in (self.hour, self.minute):
+            combo.connect("changed", lambda *_: self._daily_changed())
         in_background(self, schedule.state, self._schedule_read)
 
     def show_collection(self, text, share=None):
@@ -258,10 +390,12 @@ class Preferences(Gtk.Dialog):
     def _schedule_read(self, state):
         self.reading = True
         if isinstance(state, schedule.State):
-            time = state.time or schedule.DEFAULT_TIME
-            if time not in [row[0] for row in self.time.get_model()]:
-                self.time.append(time, time)
-            self.time.set_active_id(time)
+            hour, minute = (state.time or schedule.DEFAULT_TIME).split(":")
+            self.minute.remove_all()
+            for proposed in sorted({*MINUTES, minute}):  # it may have been chosen with a command
+                self.minute.append(proposed, proposed)
+            self.hour.set_active_id(hour)
+            self.minute.set_active_id(minute)
             self.daily.set_active(bool(state.time))
             self.daily.set_sensitive(bool(state.mechanism) and not state.foreign)
             self.time.set_sensitive(bool(state.time) and not state.foreign)
@@ -277,6 +411,7 @@ class Preferences(Gtk.Dialog):
             self.take.set_label("Repair it" if state.elsewhere else "Use this copy")
             self.take.set_visible(bool(state.broken or state.foreign or state.elsewhere))
             self.mechanism.set_text(text)
+            self._show_how(state)
         else:
             self.mechanism.set_text(str(state))
         self.reading = False
@@ -284,7 +419,7 @@ class Preferences(Gtk.Dialog):
     def _daily_changed(self):
         if self.reading:
             return
-        active, time = self.daily.get_active(), self.time.get_active_id()
+        active, time = self.daily.get_active(), f"{self.hour.get_active_id()}:{self.minute.get_active_id()}"
         self._change_daily(lambda: schedule.enable(time) if active else schedule.disable())
 
     def _take_daily(self):
@@ -292,15 +427,20 @@ class Preferences(Gtk.Dialog):
         self._change_daily(lambda: schedule.renew(replace=True))
 
     def _change_daily(self, change):
-        def work():
-            change()
-            return schedule.state()
+        """One change after the other, since they write the same files. Only the last one that was asked for counts."""
+        self.asked, self.changes = change, self.changes + 1
 
-        def done(state):
-            if isinstance(state, Exception):
-                say(self, "The daily collection was not changed", str(state))
-            self._schedule_read(state)
-            self.main.settings_changed("daily")
+        def work():
+            with self.changing:
+                self.asked()
+
+        def done(problem):
+            self.changes -= 1
+            if isinstance(problem, Exception):
+                say(self, "The daily collection was not changed", str(problem))
+            if not self.changes:
+                in_background(self, schedule.state, self._schedule_read)  # what it is now, whatever was asked
+                self.main.settings_changed("daily")
 
         in_background(self, work, done)
 
@@ -308,12 +448,7 @@ class Preferences(Gtk.Dialog):
 
     def _notifications(self, page):
         switch = Gtk.Switch(active=self.settings["notify"])
-        self._line(
-            page,
-            "Notify me after the daily collection",
-            switch,
-            "One notification, only if something new needs your attention.",
-        )
+        self._line(page, "Notify me after the daily collection", switch, "One at most each day, if something is new.")
         kinds = box(vertical=True, spacing=8, margin_start=12)
         for kind, text in KINDS.items():
             active = self.settings["notify_kinds"].get(kind, True)
@@ -321,31 +456,60 @@ class Preferences(Gtk.Dialog):
         page.pack_start(kinds, False, False, 0)
         switch.connect("notify::active", lambda *_: self._change("notify", switch.get_active()))
         switch.bind_property("active", kinds, "sensitive", 2)  # also now
+        self._title(page, "How it works")
+        self.how = label(NOTIFICATION, dim=True, wrap=True)
+        page.pack_start(self.how, False, False, 0)
+        self.example, self.shown = button("Show an example", clicked=self._show_example), label(dim=True, wrap=True)
+        page.pack_start(box(self.example, self.shown, spacing=10), False, False, 0)
 
     def _notify(self, kind, active):
         self.settings["notify_kinds"][kind] = active
         self.main.settings_changed("notify_kinds")
 
+    def _show_how(self, state):
+        """What a notification depends on: the daily collection of this computer."""
+        if state.time:
+            text = NO_LONGER if state.broken else CLICK[state.mechanism]
+        else:
+            text = NO_NOTIFICATION if state.mechanism else NEVER_ONE
+        self.how.set_text(f"{NOTIFICATION}\n{text}")
+
+    def _show_example(self):
+        self.example.set_sensitive(False)
+
+        def done(shown):
+            self.example.set_sensitive(True)
+            self.shown.set_text(SHOWN if shown is True else NOT_SHOWN)
+
+        in_background(self, lambda: notify.send(*EXAMPLE, wait=0), done)
+
     def _appearance(self, page):
         self._line(
             page, "Theme", self._combo(THEMES, self.settings["theme"], lambda value: self._change("theme", value))
         )
-        self._title(page, "Columns of the list")
-        page.pack_start(label(f"Up to {MOST_COLUMNS}.", dim=True), False, False, 0)
-        self.columns = {
-            key: self._check(page, metric.name, key in self.settings["columns"], lambda _: self._columns_changed())
-            for key, metric in figures.METRICS.items()
-        }
-        self._limit_columns()
+        self._title(page, "Columns of the list on the left")
+        text = (
+            "As many as you like. If they do not fit, widen the window, drag the line between the list and the figures,"
+            " or use the bar under the list. A click on the title of a column sorts the list."
+        )
+        page.pack_start(label(text, dim=True, wrap=True), False, False, 0)
+        self.columns, grid = {}, Gtk.Grid(column_spacing=40, row_spacing=6)
+        rows = (len(figures.METRICS) + 1) // 2
+        for number, (key, metric) in enumerate(figures.METRICS.items()):
+            check = self.columns[key] = Gtk.CheckButton(label=metric.name, active=key in self.settings["columns"])
+            check.connect("toggled", lambda _: self._columns_changed())
+            grid.attach(check, number // rows, number % rows, 1, 1)
+        page.pack_start(grid, False, False, 0)
+        self._title(page, "Size of each part")
+        text = (
+            "Drag the lines between the list, the chart and the recent activity to see more of what matters to you. The"
+            " window remembers them, and its own size too."
+        )
+        page.pack_start(label(text, dim=True, wrap=True), False, False, 0)
+        page.pack_start(box(button("Back to the usual sizes", clicked=self.main.forget_sizes)), False, False, 0)
 
     def _columns_changed(self):
         self._change("columns", [key for key, check in self.columns.items() if check.get_active()])
-        self._limit_columns()
-
-    def _limit_columns(self):
-        full = len(self.settings["columns"]) >= MOST_COLUMNS
-        for check in self.columns.values():
-            check.set_sensitive(check.get_active() or not full)
 
     @staticmethod
     def _combo(choices, active, changed):
@@ -365,7 +529,7 @@ class Preferences(Gtk.Dialog):
         }
         self._program(page, "Editor", "editor", editors, "emacs {folder}")
         self._program(page, "Terminal", "terminal", names, "xterm -e")
-        text = "In a command of your own, {folder} is the folder of the clone."
+        text = "To write a command yourself, choose “My own command”: {folder} stands for the folder of the clone."
         page.pack_start(label(text, dim=True, wrap=True), False, False, 0)
 
     def _program(self, page, title, key, found, example):
@@ -404,7 +568,7 @@ class Preferences(Gtk.Dialog):
             page,
             "Import",
             button("Import…", clicked=self._import),
-            "Adds an export, or the database of another computer or of version 2.0. Nothing is counted twice.",
+            "Adds an export, or the database of another computer. Nothing is counted twice.",
         )
         self._title(page, "Forget a repository")
         self.forgotten = Gtk.ComboBoxText(hexpand=True)
@@ -473,7 +637,7 @@ class Preferences(Gtk.Dialog):
         self.working = bool(text)
         self._show_doing(text)
         self.book.set_sensitive(not text)
-        self.set_response_sensitive(Gtk.ResponseType.CLOSE, not text)
+        self.leave.set_sensitive(not text)
 
     def _import(self):
         chooser = Gtk.FileChooserNative.new("Import a history", self, Gtk.FileChooserAction.OPEN, "Open", "Cancel")

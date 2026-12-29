@@ -1,4 +1,4 @@
-"""The rows of a file made by someone else, or by version 2.0, written again in a new history.
+"""The rows of a file made by someone else, or by the old version, written again in a new history.
 
 SQLite checks each value (store.DOMAINS), so that a new history only holds what can be read later.
 """

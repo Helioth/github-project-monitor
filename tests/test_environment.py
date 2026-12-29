@@ -27,7 +27,7 @@ sys.path.insert(0, {root!r})
 from pathlib import Path
 from gpm import config, environment, signin
 environment.RUNTIME, environment.PROCESSES = Path({folder!r}) / "sessions", Path({folder!r}) / "processes"
-config.HISTORY_OF_2_0 = Path({folder!r}) / "none"
+config.OLD_HISTORY = Path({folder!r}) / "none"
 def keyring():
     file = Path(os.environ.get(environment.BUS, "").replace("unix:path=", "") + ".pasted")
     return file.read_text() if file.is_file() else None
@@ -215,7 +215,7 @@ class Folders(Around):
                 schedule.disable()
 
     def test_a_daily_collection_that_knows_no_folder(self):
-        """That of version 2.0 or of a first 3.0 goes on as it is. install.sh completes it, then keeps what it has."""
+        """That of an older version goes on as it is. install.sh completes it, then keeps what it has."""
         program = config.PROGRAM / "collector.py"
         os.environ["FAKE_MANAGER"] = f"HOME={self.folder}\nXDG_STATE_HOME={self.folder}/state"
         units = self.folder / ".config" / "systemd" / "user"

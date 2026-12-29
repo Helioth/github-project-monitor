@@ -117,7 +117,8 @@ class AccountChoice(Gtk.Box):
         clear(self)
         for login in filter(None, [account.login, *account.organisations]):
             active = self.settings["accounts"].get(login, login == account.login)
-            check = Gtk.CheckButton(label=f"The repositories of {login}", active=active)
+            whose = "Your repositories" if login == account.login else "Those of the organisation"
+            check = Gtk.CheckButton(label=f"{whose} ({login})", active=active)
             check.connect("toggled", self._toggled, login)
             self.add(check)
         self.show_all()
@@ -182,11 +183,13 @@ class RepositoryChoice(Gtk.ScrolledWindow):
     def fill(self, login=None):
         self.login = login or self.login
         self.model.clear()
-        for row in self.store.repositories():
+        repositories = self.store.repositories()
+        titles = words.titles([row["name"] for row in repositories])
+        for row in repositories:
             kinds = [name for name in ("private", "fork", "archived") if row[name]]
             kinds += ["not available"] if row["gone"] else []
             followed = bool(config.is_followed(row, self.settings, self.login))
-            self.model.append([row["id"], followed, row["name"], " · ".join(kinds)])
+            self.model.append([row["id"], followed, titles[row["name"]], " · ".join(kinds)])
 
     def count(self):
         return sum(row[self.FOLLOWED] for row in self.model)

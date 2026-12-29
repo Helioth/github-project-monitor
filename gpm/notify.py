@@ -53,13 +53,16 @@ def line_text(group):
     return sentence(group[0]) if len(group) == 1 else f"Tests failed in {len(group)} repositories"
 
 
+def title_of(items):
+    return "1 item needs your attention" if len(items) == 1 else f"{len(items)} items need your attention"
+
+
 def text_of(items):
     """Title and body of the notification."""
-    title = "1 item needs your attention" if len(items) == 1 else f"{len(items)} items need your attention"
     shown = lines(items)[:SHOWN]
     texts = [f"{group[0]['name'].split('/')[-1]}: " * (len(group) == 1) + line_text(group) for group in shown]
     more = len(items) - sum(map(len, shown))
-    return title, "\n".join(texts + ([f"and {more} more"] if more else []))
+    return title_of(items), "\n".join(texts + ([f"and {more} more"] if more else []))
 
 
 def send(title, body, wait=WAIT):

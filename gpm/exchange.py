@@ -121,7 +121,7 @@ def _readable(path):
         try:
             source, left_out = _unpacked(Path(path), folder), ""
             tables = _tables(source)
-            if "traffic_daily" in tables:  # of version 2.0
+            if "traffic_daily" in tables:  # of the old version
                 rows, left_out = legacy.convert(source, ready)
                 if left_out and not rows:
                     raise Damaged("nothing in it can be read")

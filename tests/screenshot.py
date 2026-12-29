@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix="gpm-screenshot-") as home:
     from gpm.gtk import Gdk, Gtk
     from gpm.opening import open_history
 
-    config.HISTORY_OF_2_0 = Path(home) / "none"
+    config.OLD_HISTORY = Path(home) / "none"
     store = open_history()
     invented.fill(store, 9, 730)
     store.close()

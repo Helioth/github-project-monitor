@@ -90,7 +90,7 @@ class Updates(TestCase):
         other = self.copy.with_name("copy-stable")
         shutil.copytree(self.copy, other)
         self.replace(update, "ROOT", self.copy)
-        for name, command in ((update.DESKTOP_ENTRY, '"/usr/bin/python3" "{}"'), (update.ENTRY_OF_2_0, "python3 {}")):
+        for name, command in ((update.DESKTOP_ENTRY, '"/usr/bin/python3" "{}"'), (update.OLD_ENTRY, "python3 {}")):
             entry = self.folder / "data" / "applications" / name
             entry.parent.mkdir(parents=True, exist_ok=True)
             entry.write_text(f"[Desktop Entry]\nExec={command.format(other / 'github_project_monitor.py')}\n")
@@ -100,7 +100,7 @@ class Updates(TestCase):
             self.replace(config, "PROGRAM", self.copy)
             self.github.publish(f"9.0.{len(name)}", "New.")
             self.assertEqual(self.install().title, "Update installed")
-            update.replace_entry_of_2_0()
+            update.replace_old_entry()
             self.assertEqual(entry.read_text(), before)
             self.assertTrue(schedule.state().foreign)
             entry.unlink()

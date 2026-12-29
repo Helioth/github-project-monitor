@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collects the figures of GitHub without a window. The timer of version 2.0 runs “collector.py --once”."""
+"""Collects the figures of GitHub without a window. The timer of the old version runs “collector.py --once”."""
 
 import sys
 

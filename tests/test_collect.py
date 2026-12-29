@@ -1,4 +1,4 @@
-"""Collections from an invented GitHub. The numbers F1, F2… are those of the defects of version 2.0."""
+"""Collections from an invented GitHub. The numbers F1, F2… are those of the defects of the old version."""
 
 import contextlib
 import io

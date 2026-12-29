@@ -1,8 +1,10 @@
 # Changelog
 
-## 3.0.0 (2026-12-28)
+The numbers begin with 0 until the first release, which will be 1.0.0. The program that was here before this one called itself 2.0, but was never released: it is “the old version” below.
 
-Rewritten. The history of version 2.0 is taken over at the first start, and its timer goes on working.
+## 0.9.0 (2026-12-29)
+
+Rewritten. The history of the old version is taken over at the first start, and its timer goes on working.
 
 New:
 
@@ -10,7 +12,9 @@ New:
 - The past that GitHub still knows is recovered: stars, forks, issues and pull requests since the creation of each repository.
 - A progress bar while the figures are read, and those of each repository as soon as they are there.
 - Totals by day, week, month and year, comparison with the period before, all repositories together, releases on the chart, origins of the visitors, popular pages.
-- First start in three steps, and preferences: accounts, organisations, private repositories, forks, archived ones, repositories of other people, folders of the clones, time of the daily collection, notifications, columns, theme, editor and terminal.
+- All the figures side by side. The lines between the list, the chart and the recent activity can be dragged, and the window remembers these sizes and its own.
+- First start in three steps, and preferences: accounts, organisations, private repositories, forks, archived ones, repositories of other people, local clones, time of the daily collection, notifications, columns, theme, editor and terminal. Each tab tells what it is for.
+- A help in the program (F1), which is that of its own version and needs no network.
 - Export and import of the whole history, without counting twice. A damaged export is refused and changes nothing.
 - A copy of the history every day, which takes its place if it is ever damaged.
 - Light and dark themes. The program follows the desktop, also when its theme changes while the window is open.
@@ -20,7 +24,8 @@ New:
 Changed:
 
 - One **About** in the menu looks for updates and installs them. The other update buttons are gone.
-- The title and the licence are unchanged. The history is now in `~/.local/share/github-project-monitor`.
+- The title of the window tells the version, and how many items need your attention.
+- The name and the licence are unchanged. The history is now in `~/.local/share/github-project-monitor`.
 - The list of contributors is replaced by a link to its page on GitHub.
 
 Fixed:
@@ -30,6 +35,6 @@ Fixed:
 - Visitors and cloners were collected but never shown. They are now, as an average per day, since the same person counts again each day.
 - Watchers were always 0, downloads of deleted files disappeared, and a renamed repository lost its history.
 
-## 2.0 (2026-12-28)
+## The old version, “2.0” (2026-12-28)
 
-- First version published.
+- First program published here.

@@ -8,7 +8,7 @@ from .gtk import Gdk, Gtk, Pango, PangoCairo
 from .history import ONE_DAY, days
 from .widgets import colours
 
-WIDTH, HEIGHT = 300, 190  # smallest size, pixels
+WIDTH, HEIGHT = 300, 100  # smallest size, pixels
 LEFT, RIGHT, TOP, BOTTOM = 48, 12, 18, 24  # smallest margins: the texts may need larger ones
 WIDEST_BAR = 24
 LABEL = 64  # pixels for a date, or more if it is wider

@@ -4,34 +4,79 @@ from datetime import date, timedelta
 
 from . import clones, figures, words
 from .chart import Chart
-from .gtk import Gdk, Gtk, Pango
+from .gtk import Gtk, Pango
 from .queries import CAN_PUSH
-from .widgets import box, button, changed, clear, escape, in_background, label, menu, open_on_github, say
+from .widgets import (
+    Split,
+    box,
+    button,
+    changed,
+    clear,
+    escape,
+    in_background,
+    label,
+    menu,
+    open_on_github,
+    say,
+    scrolled,
+)
 
-LISTED = 6  # lines in each list below the chart
-MORE = "More ▾"
+EVENTS = 100  # lines of activity
+LOWEST = 90  # pixels, for the lists below the chart
 VERBS = {"issue": "opened", "pull": "proposed", "comment": "commented on", "review": "reviewed"}
 
 
 class Tile(Gtk.RadioButton):
-    """A figure of the period; clicking it shows its chart."""
+    """A figure of the period; clicking it shows its chart. Its title and its number are never cut."""
 
-    def __init__(self, group, title):
+    def __init__(self, group, metric):
         super().__init__(group=group, draw_indicator=False)
-        # The number is never cut. With the first title, it gives the width, thus how many tiles there are in a row
-        self.value, self.note = label(ellipsize=Pango.EllipsizeMode.NONE), label(dim=True, max_width_chars=1)
-        self.title = label(f"<small>{title}</small>", markup=True, dim=True, max_width_chars=len(title))
-        self.add(box(self.title, self.value, self.note, vertical=True, spacing=0, margin_top=2, margin_bottom=2))
+        self.metric = metric
+        self.unit = "<span size='small' weight='normal'>/day</span>" if metric.kind == figures.AVERAGE else ""
+        whole = {"ellipsize": Pango.EllipsizeMode.NONE, "xalign": 0.5}
+        self.title = label(f"<small>{metric.short or metric.name}</small>", markup=True, dim=True, **whole)
+        self.value, self.note = label(**whole), label(dim=True, max_width_chars=1, xalign=0.5)
+        self.add(box(self.title, self.value, self.note, vertical=True, spacing=0))
+        self.get_accessible().set_name(metric.name)
+        self.get_style_context().add_class("tile")
 
-    def show_figure(self, figure, title=""):
-        self.title.set_markup(f"<small>{title or self.title.get_text()}</small>")
-        self.value.set_markup(f"<span size='x-large' weight='bold'>{figure.value}</span>")
-        self.note.set_markup(f"<small>{escape(' · '.join(filter(None, [figure.change, figure.note])))}</small>")
-        self.set_tooltip_text(figure.help)
+    def show_figure(self, figure):
+        """The number is pale if it is not complete, like the bars of the chart. The tooltip tells the rest."""
+        unit = self.unit if figure.number is not None else ""
+        strength = " alpha='55%'" if figure.partial else ""
+        self.value.set_markup(f"<span size='large' weight='bold'{strength}>{words.short(figure.number)}{unit}</span>")
+        self.note.set_markup(f"<small>{escape(figure.change)}</small>")
+        summary = " · ".join(filter(None, [figure.value, figure.change, figure.note]))
+        self.set_tooltip_text(f"{self.metric.name}: {summary}\n{figure.help}")
+
+
+class Tiles(Gtk.FlowBox):
+    """All the figures in one row, of the same width if there is room for it. If not, in two rows."""
+
+    def __init__(self, tiles):
+        super().__init__(column_spacing=4, row_spacing=4, selection_mode=Gtk.SelectionMode.NONE)
+        self.tiles, self.half = tiles, (len(tiles) + 1) // 2
+        self.set_min_children_per_line(self.half)
+        for tile in tiles:
+            self.add(tile)
+            tile.get_parent().set_can_focus(False)  # what GTK puts around each of them
+            tile.get_parent().get_style_context().add_class("tile")
+
+    def row_width(self, equal=True):
+        """What one row needs."""
+        widths = [tile.get_parent().get_preferred_width()[1] for tile in self.tiles]
+        needed = max(widths) * len(widths) if equal else sum(widths)
+        return needed + self.get_column_spacing() * (len(widths) - 1)
+
+    def do_get_preferred_height_for_width(self, width):
+        one_row, equal = width >= self.row_width(equal=False), width >= self.row_width()
+        self.set_homogeneous(equal or not one_row)
+        self.set_max_children_per_line(len(self.tiles) if one_row else self.half)
+        return Gtk.FlowBox.do_get_preferred_height_for_width(self, width)
 
 
 class Panel(Gtk.ScrolledWindow):
-    def __init__(self, actions):
+    def __init__(self, actions, lists_height=0):
         super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.store, self.actions = None, actions  # the history is given once it is open
         self.repositories, self.period, self.today = [], "30", None
@@ -41,8 +86,9 @@ class Panel(Gtk.ScrolledWindow):
         content = box(vertical=True, spacing=8, margin=10, margin_top=4)
         for widget in (self._make_heading(), self._make_tiles()):
             content.pack_start(widget, False, False, 0)
-        content.pack_start(self._make_chart(), True, True, 0)
-        content.pack_start(self._make_lists(), False, False, 0)
+        chart, lists = self._make_chart(), self._make_lists()
+        self.split = Split(chart, lists, lists, self._usual_height, lists_height, vertical=True)
+        content.pack_start(self.split, True, True, 0)
         self.add(content)
 
     # ------------------------------------------------------------------------ building
@@ -60,27 +106,18 @@ class Panel(Gtk.ScrolledWindow):
         return box(box(self.name, self.buttons), self.about, self.clone, vertical=True, spacing=2)
 
     def _make_tiles(self):
-        rows = Gtk.FlowBox(homogeneous=True, column_spacing=4, row_spacing=4, selection_mode=Gtk.SelectionMode.NONE)
-        rows.set_max_children_per_line(len(figures.MAIN) + 1)
         self.tiles, group = {}, None
-        for key in figures.MAIN:
-            tile = Tile(group, figures.METRICS[key].name)
+        for key, metric in figures.METRICS.items():
+            tile = self.tiles[key] = Tile(group, metric)
             group = group or tile
             tile.connect("toggled", self._tile_chosen, key)
-            self.tiles[key] = tile
-            rows.add(tile)
-        self.others = menu(
-            *((metric.name, lambda key=key: self._choose(key)) for key, metric in figures.METRICS.items()
-              if key not in figures.MAIN)
-        )  # fmt: skip
-        self.others.connect("deactivate", lambda _: self._mark_tile())  # maybe nothing was chosen
-        self.more = Tile(group, MORE)
-        self.more.connect("clicked", self._more_clicked)
-        rows.add(self.more)
-        for child in rows.get_children():  # what GTK puts around each tile
-            child.set_can_focus(False)
-            child.get_style_context().add_class("tile")
-        return rows
+        self.row = Tiles(list(self.tiles.values()))
+        return self.row
+
+    def natural_width(self):
+        """With all the figures in one row."""
+        margins = self.row.get_parent().get_margin_start() + self.row.get_parent().get_margin_end()
+        return max(self.get_preferred_width()[0], self.row.row_width() + margins)
 
     def _make_chart(self):
         self.title, self.note = label(), label(dim=True, hexpand=True)
@@ -91,17 +128,31 @@ class Panel(Gtk.ScrolledWindow):
         return box(box(self.title, self.note, self.units), self.chart, vertical=True, spacing=4)
 
     def _make_lists(self):
+        """The activity on the left, and on the right where the visitors come from: both use the whole height."""
         self.referrers, self.pages, self.activity = (Gtk.Grid(column_spacing=10, row_spacing=3) for _ in range(3))
-        self.traffic = Gtk.Box(spacing=16, homogeneous=True)
-        self.dates = {}
+        self.dates, sources = {}, box(vertical=True, spacing=4)
         for title, kind, grid in (
             ("Referring sites", "referrer", self.referrers), ("Popular pages", "page", self.pages),
         ):  # fmt: skip
             self.dates[kind] = label(dim=True)
-            heading = box(label(f"<b>{title}</b>", markup=True), self.dates[kind], spacing=10)
-            self.traffic.pack_start(box(heading, grid, vertical=True, spacing=4), True, True, 0)
-        activity = box(label("<b>Recent activity</b>", markup=True), self.activity, vertical=True, spacing=4)
-        return box(self.traffic, activity, vertical=True, spacing=10)
+            sources.add(box(label(f"<b>{title}</b>", markup=True), self.dates[kind], spacing=10, margin_top=4))
+            sources.add(grid)
+        self.sources, self.traffic = sources, scrolled(sources)
+        activity = box(label("<b>Recent activity</b>", markup=True, margin_top=4), vertical=True, spacing=4)
+        activity.pack_start(scrolled(self.activity), True, True, 0)
+        lists = Gtk.Grid(column_homogeneous=True, column_spacing=16, height_request=LOWEST)
+        for part, place, columns in ((activity, 0, 5), (self.traffic, 5, 3)):
+            part.set_vexpand(True)
+            lists.attach(part, place, 0, columns, 1)
+        return lists
+
+    def _usual_height(self, length):
+        """Of the lists: what they hold, up to four tenths of what they share with the chart."""
+        title = self.dates["page"].get_preferred_height()[1] + 8
+        needed = self.activity.get_preferred_height()[1] + title
+        if self.traffic.get_visible():
+            needed = max(needed, self.sources.get_preferred_height()[1])
+        return max(LOWEST, min(needed, length * 4 // 10))
 
     # ------------------------------------------------------------------------ content
 
@@ -191,24 +242,13 @@ class Panel(Gtk.ScrolledWindow):
     # ------------------------------------------------------------------------ chart
 
     def _tile_chosen(self, tile, key):
-        if tile.get_active() and not self.filling:
+        if tile.get_active():
             self._choose(key)
 
-    def _more_clicked(self, tile):
-        """Choosing it by a click opens the list of the other figures; so does another click."""
-        if tile.get_active() and not self.filling:  # GTK also tells it when another tile is chosen
-            event = Gtk.get_current_event()
-            self.others.popup_at_widget(tile, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, event)
-
-    def _mark_tile(self):
-        """The tile of the metric that is drawn; the last one stands for all those that have none."""
-        self.filling = True
-        self.tiles.get(self.metric, self.more).set_active(True)
-        self.filling = False
-
     def _choose(self, key):
-        if not self.filling and key != self.metric:
+        if key != self.metric:
             self.metric, self.unit = key, None
+            self.tiles[key].set_active(True)
             self._show_metric()
 
     def _unit_chosen(self, combo):
@@ -219,12 +259,6 @@ class Panel(Gtk.ScrolledWindow):
     def _show_metric(self):
         drawing = figures.drawing(self.repositories, self.metric, self.period, self.today, self.unit)
         figure = figures.figure(self.repositories, self.metric, self.period, self.today)
-        self._mark_tile()
-        if self.metric in self.tiles:
-            names = [figures.METRICS[key].name for key in figures.METRICS if key not in figures.MAIN]
-            self.more.show_figure(figures.Figure(None, "", note=f"{len(names)} others", help="\n".join(names)), MORE)
-        else:
-            self.more.show_figure(figure, f"{figures.METRICS[self.metric].name} ▾")
         self.filling = True
         units = figures.units_of(self.metric)
         if changed(self.units, units):
@@ -235,7 +269,10 @@ class Panel(Gtk.ScrolledWindow):
         self.units.set_visible(not drawing.empty)
         self.filling = False
         self.title.set_markup(f"<b>{escape(drawing.title)}</b>")
-        self.note.set_text("" if drawing.empty else figure.note)
+        told = [figure.value, figure.change, figure.note]
+        if drawing.title != figures.METRICS[self.metric].name:  # what is new, and not the total
+            told = told[1:]
+        self.note.set_text("" if drawing.empty else " · ".join(filter(None, told)))
         self.note.set_tooltip_text(figure.help)
         text = " ".join(filter(None, [figure.value, figure.change, f"({figure.note})" if figure.note else ""]))
         self.chart.show_drawing(drawing, f"{drawing.title}, {figures.PERIODS[self.period]}: {text}")
@@ -246,7 +283,7 @@ class Panel(Gtk.ScrolledWindow):
         self.traffic.set_visible(bool(single) and (single.refused or not single.row["no_traffic"]))
         for kind, grid in (("referrer", self.referrers), ("page", self.pages)):
             clear(grid)
-            rows = self.store.sources(single.id, kind)[:LISTED] if single else []
+            rows = self.store.sources(single.id, kind) if single else []
             read = self.store.sources_read(single.id, kind) if single else ""
             recent = read >= (self.today - timedelta(days=figures.FRESH)).isoformat()
             period = (
@@ -274,13 +311,13 @@ class Panel(Gtk.ScrolledWindow):
         rows = self.store.rows(
             f"SELECT events.*, name FROM events JOIN repositories ON id = repository WHERE repository IN ({numbers})"
             " ORDER BY at DESC LIMIT ?",
-            LISTED,
+            EVENTS + 1,
         )
         read = any(repository.row["permission"] in (*CAN_PUSH, None) for repository in repositories)
         if not changed(self.activity, [bool(single), read, [(tuple(row), words.ago(row["at"])) for row in rows]]):
             return
         clear(self.activity)
-        for number, row in enumerate(rows):
+        for number, row in enumerate(rows[:EVENTS]):
             text = f"{row['actor']} {VERBS[row['kind']]} “{row['title']}”"
             if not single:
                 text = f"{row['name'].split('/')[-1]}: {text}"
@@ -290,7 +327,9 @@ class Panel(Gtk.ScrolledWindow):
             line.get_accessible().set_name(text)
             self.activity.attach(line, 0, number, 1, 1)
             self.activity.attach(label(words.ago(row["at"]), dim=True), 1, number, 1, 1)
+        text = "The older ones are on GitHub" if len(rows) > EVENTS else ""
         if not rows:
             text = "Nothing yet from other people" if read else "It is read in the repositories that you maintain only"
-            self.activity.attach(label(text, dim=True), 0, 0, 1, 1)
+        if text:
+            self.activity.attach(label(text, dim=True), 0, len(rows[:EVENTS]), 2, 1)
         self.activity.show_all()

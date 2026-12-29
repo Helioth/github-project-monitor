@@ -33,6 +33,8 @@ class FirstRun(Gtk.Box):
         self.sign_in = SignInBox(settings, self._account_found)
         self.accounts = AccountChoice(settings, lambda *_: self.sign_in.look())
         self.choice = RepositoryChoice(store, settings, lambda: None)
+        self.choice.set_min_content_height(110)
+        self.choice.set_propagate_natural_height(True)  # as long as the page has room for it
         self.other = OtherRepository(self._show_choice)
         self.found = label("Your repositories will be listed here once you are signed in.", dim=True, wrap=True)
         self.choices = box(self.accounts, self.choice, label(OTHERS, dim=True, wrap=True), self.other, vertical=True)
@@ -65,7 +67,7 @@ class FirstRun(Gtk.Box):
         return label(f"<b>{text}</b>", markup=True, margin_top=12)
 
     def _daily_found(self, state):
-        """There may already be one: of version 2.0, or of another copy of the program, which is left as it is."""
+        """There may already be one: of the old version, or of another copy of the program, which is left as it is."""
         if isinstance(state, schedule.State) and state.mechanism:
             text = f"With {state.mechanism}, at {state.time or schedule.DEFAULT_TIME}."
             if state.foreign:

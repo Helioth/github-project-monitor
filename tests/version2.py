@@ -1,4 +1,4 @@
-"""An invented database of version 2.0, with the same tables and the same defects."""
+"""An invented database of the old version, which called itself 2.0, with the same tables and the same defects."""
 
 import sqlite3
 

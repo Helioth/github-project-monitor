@@ -1,4 +1,4 @@
-"""The database of version 2.0, or of 1.0, turned into one of this version.
+"""The database of the old program, which called itself 2.0, or 1.0, turned into one of this version.
 
 What they wrote without knowing becomes unknown: the watchers, always 0, and what they stored when
 GitHub refused to answer. The days before the creation of a repository, also stored as zeros, are
@@ -19,7 +19,7 @@ COUNTED = "stars", "forks", "release_downloads", "open_issues", "open_pulls"
 
 
 def take_over(old_path, new_path, folder):
-    """Makes the history of this version from that of version 2.0, with the help of a folder. Returns what to say."""
+    """Makes the history of this version from that of the old one, with the help of a folder. Returns what to say."""
     try:
         rows, lost = convert(_copy(old_path, folder), new_path)
     except sqlite3.DatabaseError as error:
@@ -28,19 +28,21 @@ def take_over(old_path, new_path, folder):
         rows, lost = 0, "all"
     if lost and not rows:
         return (
-            "The history of version 2.0 could not be read: it is damaged. A new one was started, and the old one"
+            "The history of the old version could not be read: it is damaged. A new one was started, and the old one"
             f" was left as it is: {old_path}"
         )
     if lost:
         return (
-            f"The history of version 2.0 was taken over, except {lost} that could not be read. The old file was left"
-            f" as it is: {old_path}"
+            f"The history of the old version was taken over, except {lost} that could not be read. The old file was"
+            f" left as it is: {old_path}"
         )
-    return f"The history of version 2.0 was taken over. The old file is no longer used, you may delete it: {old_path}"
+    return (
+        f"The history of the old version was taken over. The old file is no longer used, you may delete it: {old_path}"
+    )
 
 
 def _copy(path, folder):
-    """A copy to read of a database that version 2.0 may be writing."""
+    """A copy to read of a database that the old program may be writing."""
     source = Path(folder) / "source.sqlite3"
     address = f"{Path(path).resolve().as_uri()}?mode=ro"
     try:

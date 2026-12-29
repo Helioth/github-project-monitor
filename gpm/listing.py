@@ -6,7 +6,7 @@ from .widgets import colours, label, rgb, scrolled
 
 NAME, FIGURE = 150, 80  # smallest widths of the columns, pixels
 EVERYTHING = 0  # the number of the first row, “All repositories”
-TITLES = {"issues": "Issues", "pulls": "Pull req."}  # shorter than elsewhere
+LONGEST = 40  # characters of a name that is shown whole, if there is room
 
 
 class Curve(Gtk.CellRenderer):
@@ -57,6 +57,7 @@ class RepositoryList(Gtk.Overlay):
         super().__init__()
         self.selected, self.menu_of = selected, menu_of
         self.columns, self.query, self.updating = None, "", False
+        self.name_width = NAME  # what the names need
         self.chosen = None  # the number of the last row that was selected
         self.model = Gtk.ListStore(object)
         self.filtered = self.model.filter_new()
@@ -69,7 +70,8 @@ class RepositoryList(Gtk.Overlay):
         self.view.connect("popup-menu", lambda *_: self._popup(self._current()))
         self.view.connect("query-tooltip", self._tooltip)
         self.view.set_has_tooltip(True)
-        self.add(scrolled(self.view, shadow_type=Gtk.ShadowType.IN))
+        self.add(scrolled(self.view, shadow_type=Gtk.ShadowType.IN, hscrollbar_policy=Gtk.PolicyType.AUTOMATIC))
+        self.set_size_request(NAME + FIGURE, -1)  # the columns that have no room are reached with the bar
         self.nothing = label(dim=True, wrap=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, no_show_all=True)
         self.add_overlay(self.nothing)
 
@@ -84,12 +86,12 @@ class RepositoryList(Gtk.Overlay):
         elif columns != self.columns:
             self._make_columns(columns)
         available = [r for r in repositories if not r.row["gone"]]
-        owners = {r.name.split("/")[0] for r in repositories}
-        rows = {
-            r.id: Row(r.id, [r], r.name if len(owners) > 1 else r.short, columns, period, today) for r in repositories
-        }
+        titles = words.titles([r.name for r in repositories])
+        rows = {r.id: Row(r.id, [r], titles[r.name], columns, period, today) for r in repositories}
         if len(available) > 1:
             rows[EVERYTHING] = Row(EVERYTHING, available, "All repositories", columns, period, today)
+        needed = [self.create_pango_layout(row.title[:LONGEST]).get_pixel_size()[0] for row in rows.values()]
+        self.name_width = max(NAME, *needed) + 20 if needed else NAME  # and what is around a name
         self.updating = True
         position = self.model.get_iter_first()
         while position:
@@ -106,32 +108,40 @@ class RepositoryList(Gtk.Overlay):
         self._show_whether_found()
         GLib.idle_add(self.view.columns_autosize)  # GTK leaves columns cut when their content has just changed
 
+    def natural_width(self, columns=0):
+        """With all its columns, and the names whole unless they are very long. At the first start, for so many."""
+        if self.columns is None:
+            return NAME + FIGURE * columns
+        return self.view.get_preferred_width()[1] - NAME + self.name_width
+
     def _make_columns(self, columns):
         self.columns = list(columns)
         for column in self.view.get_columns():
             self.view.remove_column(column)
-        self.set_size_request(NAME + Curve.WIDTH + FIGURE * len(columns), -1)
         name = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=5, xpad=6)
         self._add_column("Repository", 0, [(name, True, self._write_name)], expand=True)
+        self.view.get_column(0).set_min_width(NAME)
         for position, key in enumerate(columns, 1):
             text = Gtk.CellRendererText(xalign=1, xpad=6)
             cells = [(text, True, self._write_figure(key))]
             if position == 1:
                 cells.insert(0, (Curve(), False, self._draw_curve))
-            self._add_column(TITLES.get(key, figures.METRICS[key].name), position, cells, key)
+            metric = figures.METRICS[key]
+            short = metric.short if metric.kind != figures.AVERAGE else ""  # a column does not say “/day” elsewhere
+            self._add_column(short or metric.name, position, cells, key)
 
     def _add_column(self, title, position, cells, key=None, expand=False):
         column = Gtk.TreeViewColumn(title)
         column.set_expand(expand)
-        column.set_sort_column_id(position)
-        if key:
-            column.set_alignment(1)
-            column.set_sort_order(Gtk.SortType.DESCENDING)
         for renderer, fills, write in cells:
             column.pack_start(renderer, fills)
             column.set_cell_data_func(renderer, write)
         self.sorted.set_sort_func(position, self._compare, (position, key))
         self.view.append_column(column)
+        column.set_sort_column_id(position)  # once it has its place: its title then keeps room for the arrow
+        if key:
+            column.set_alignment(1)
+            column.set_sort_order(Gtk.SortType.DESCENDING)
 
     def _compare(self, model, one, other, where):
         """The row of all the repositories stays first, in both orders; unknown numbers are the smallest."""

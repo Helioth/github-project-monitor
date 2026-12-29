@@ -1,0 +1,115 @@
+"""The Help window: the documents of the program, read on this computer.
+
+They are thus those of this very version, without the network. On GitHub, they may be those of another one.
+"""
+
+from pathlib import Path
+
+from . import NAME, config, markdown
+from .gtk import Gdk, GLib, Gtk, Pango
+from .widgets import box, label, open_page, scrolled
+
+GUIDE = "docs/how-it-works.md"  # each part of it has its line on the left; so has each of the others as a whole
+OTHERS = "CHANGELOG.md", "SECURITY.md"
+SIZES = {1: "x-large", 2: "x-large", 3: "large"}
+
+
+class HelpWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title=f"Help – {NAME}")
+        area = Gdk.Display.get_default().get_monitor(0).get_workarea()
+        self.set_default_size(min(940, area.width * 9 // 10), min(720, area.height * 9 // 10))
+        self.parts = {}  # {title: its widget}, those that have a line on the left
+        self.titles = {}  # {document: its first title}
+        self.index = Gtk.ListBox()
+        self.index.connect("row-activated", lambda _, row: self.show_section(row.title))
+        self.page = box(vertical=True, spacing=8, margin=18)
+        for name in (GUIDE, *OTHERS):
+            self._add_document(name)
+        self.scroll = scrolled(self.page)
+        content = box(scrolled(self.index, width_request=230), Gtk.Separator(), spacing=0)
+        content.pack_start(self.scroll, True, True, 0)
+        self.add(content)
+        keys = Gtk.AccelGroup()
+        self.add_accel_group(keys)
+        keys.connect(Gdk.KEY_Escape, 0, Gtk.AccelFlags.VISIBLE, lambda *_: self.destroy() or True)
+        self.show_all()
+        self.show_section(next(iter(self.parts), ""))
+
+    def show_section(self, title):
+        if title not in self.parts:
+            return
+        self.index.select_row(self.index.get_row_at_index(list(self.parts).index(title)))
+        GLib.idle_add(self._go_to, self.parts[title], priority=GLib.PRIORITY_LOW)  # once everything has its place
+
+    def _go_to(self, widget):
+        place = widget.translate_coordinates(self.page, 0, 0)
+        if place:
+            self.scroll.get_vadjustment().set_value(place[1] - 10)
+
+    # ------------------------------------------------------------------------ the documents
+
+    def _add_document(self, name):
+        try:
+            blocks = markdown.read((config.PROGRAM / name).read_text(encoding="utf-8"))
+        except OSError:  # this copy of the program was made without it
+            return
+        for block in blocks:
+            if name == GUIDE and block.kind == markdown.TITLE and block.level == 1:
+                continue  # that of the window says it
+            widget = self._make(block)
+            self.page.pack_start(widget, False, False, 0)
+            if block.kind == markdown.TITLE and block.level == (2 if name == GUIDE else 1):
+                self._add_line(widget)
+                self.titles.setdefault(Path(name).name, widget.get_text())
+
+    def _add_line(self, widget):
+        """The title of a part, on the left."""
+        row = Gtk.ListBoxRow()
+        row.title = widget.get_text()
+        row.add(label(row.title, margin=7, margin_start=12, margin_end=12))
+        self.index.add(row)
+        self.parts[row.title] = widget
+
+    def _make(self, block):
+        if block.kind == markdown.TITLE:
+            text = f"<span size='{SIZES.get(block.level, 'medium')}' weight='bold'>{block.text}</span>"
+            return self._paragraph(text, margin_top=18 if block.level < 3 else 8)
+        if block.kind == markdown.CODE:
+            return self._paragraph(f"<tt>{block.text}</tt>", margin_start=16)
+        if block.kind == markdown.TABLE:
+            return self._table(block.rows)
+        if block.kind == markdown.ITEM:
+            text = self._paragraph(block.text)
+            text.set_hexpand(True)
+            mark = Gtk.Label(label=block.mark, valign=Gtk.Align.START)
+            return box(mark, text, spacing=8, margin_start=10 + 20 * block.level)
+        return self._paragraph(block.text)
+
+    def _paragraph(self, text, **properties):
+        widget = label(text, markup=True, wrap=True, selectable=True, can_focus=False, **properties)
+        widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)  # a long address does not widen the window
+        widget.connect("activate-link", self._follow)
+        return widget
+
+    def _table(self, rows):
+        grid = Gtk.Grid(column_spacing=18, row_spacing=6, margin_start=10)
+        for number, row in enumerate(rows):
+            for column, text in enumerate(row):
+                cell = self._paragraph(f"<b>{text}</b>" if number == 0 else text, valign=Gtk.Align.START)
+                cell.set_max_width_chars(28 if column == 0 else 50)
+                cell.set_hexpand(column > 0)
+                grid.attach(cell, column, 2 * number, 1, 1)
+            grid.attach(Gtk.Separator(), 0, 2 * number + 1, len(row), 1)
+        return grid
+
+    def _follow(self, _label, address):
+        """A link to another part, or to another document, stays here; the others open in the browser."""
+        document, _, part = address.partition("#")
+        if "://" in address:
+            open_page(self, address)
+        elif document:
+            self.show_section(self.titles.get(Path(document).name, ""))
+        else:
+            self.show_section(next((title for title in self.parts if markdown.anchor(title) == part), ""))
+        return True

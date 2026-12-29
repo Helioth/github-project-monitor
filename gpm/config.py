@@ -12,7 +12,7 @@ from . import environment
 
 FOLDER = "github-project-monitor"
 PROGRAM = Path(__file__).resolve().parent.parent
-HISTORY_OF_2_0 = PROGRAM / "data" / "github_monitor.sqlite3"
+OLD_HISTORY = PROGRAM / "data" / "github_monitor.sqlite3"
 
 DEFAULTS = {
     "ready": False,  # the first-run page was completed
@@ -33,8 +33,12 @@ DEFAULTS = {
     "terminal": "",
     "editor_command": "",
     "terminal_command": "",
+    "layout": {},  # size of the window and of its parts, in pixels; what is absent has its usual size
 }
-INSIDE = {"accounts": bool, "clones": str, "folders": str, "columns": str, "notify_kinds": bool, "refused": str}
+INSIDE = {
+    "accounts": bool, "clones": str, "folders": str, "columns": str, "notify_kinds": bool, "refused": str,
+    "layout": int,
+}  # fmt: skip
 
 
 def program_in(command, name):

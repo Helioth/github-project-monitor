@@ -32,6 +32,7 @@ class Metric:
     name: str
     kind: str
     help: str
+    short: str = ""  # for the narrow places, if the name is long
 
 
 METRICS = {
@@ -42,20 +43,20 @@ METRICS = {
             "visitors", "Visitors/day", AVERAGE,
             "Different visitors of one day, on average. Someone who comes back the next day counts again,"
             " so these numbers are never added.",
+            "Visitors",
         ),
+        Metric("clones", "Clones", FLOW, "Most clones are made by machines: automatic tests, mirrors, search engines."),
+        Metric("cloners", "Cloners/day", AVERAGE,
+               "Different computers that cloned the repository in one day, on average. Most are machines.", "Cloners"),
         Metric("downloads", "Downloads", STOCK, "Downloads of the files of the releases, deleted files included."),
         Metric("stars", "Stars", STOCK, "GitHub does not date the stars that were taken back: in the past recovered"
                " at the first collection, they are missing."),
-        Metric("clones", "Clones", FLOW, "Most clones are made by machines: automatic tests, mirrors, search engines."),
-        Metric("cloners", "Cloners/day", AVERAGE,
-               "Different computers that cloned the repository in one day, on average. Most are machines."),
         Metric("forks", "Forks", STOCK, "Copies of the repository on GitHub."),
-        Metric("issues", "Open issues", STOCK, "Issues that are not closed."),
-        Metric("pulls", "Open pull requests", STOCK, "Pull requests that are neither merged nor closed."),
         Metric("watchers", "Watchers", STOCK, "People who receive every notification of the repository."),
+        Metric("issues", "Open issues", STOCK, "Issues that are not closed.", "Issues"),
+        Metric("pulls", "Open pull requests", STOCK, "Pull requests that are neither merged nor closed.", "Pull req."),
     )
 }  # fmt: skip
-MAIN = "views", "visitors", "downloads", "stars"
 TOTALS = [key for key, metric in METRICS.items() if metric.kind == STOCK]
 OLDEST = date(2008, 1, 1)  # GitHub opened: for a repository whose creation is not known yet
 
@@ -166,6 +167,7 @@ class Figure:
     gained: "int | None" = None  # for a total: the difference since the beginning of the period
     note: str = ""  # what must be known to read the figure
     help: str = ""
+    partial: bool = False  # the number itself lacks days or repositories, and not only what it is compared with
 
 
 def start_of(period, repositories, key, today):
@@ -190,6 +192,7 @@ class _Known:
     first: date  # since when
     note: str  # what is missing in the sum, in a few words; empty if nothing is
     sentences: list
+    missing: bool = False  # nothing, or nothing recent, is known of a repository
 
 
 def _known(repositories, metric, first, today):
@@ -230,7 +233,7 @@ def _known(repositories, metric, first, today):
     if refused:
         names = words.names([r.short for r in refused])
         sentences.append(f"The traffic of {names} is refused now. {refused[0].row['no_traffic']}")
-    return _Known(known, since, note, sentences)
+    return _Known(known, since, note, sentences, bool(never or ended))
 
 
 def _day(day, today):
@@ -269,7 +272,7 @@ def _flow_figure(repositories, metric, period, first, today):
     if averaged and different and different[metric.key == "cloners"] is not None:
         number = words.number(different[metric.key == "cloners"])
         help_lines.append(f"GitHub counted {number} different {metric.key} in 14 days.")
-    return Figure(value, words.number(value), change, note=note, help="\n".join(help_lines))
+    return Figure(value, words.number(value), change, note=note, help="\n".join(help_lines), partial=bool(note))
 
 
 def _complete_days(repositories, key, days):
@@ -310,13 +313,14 @@ def _stock_figure(repositories, metric, period, first, today):
     if not found.repositories:
         return _nothing(repositories, metric)
     value = sum(r.series[key][max(r.series[key])] for r in found.repositories)
+    partial = found.missing
     changes = [history.change(r.series[key], r.born, first, today) for r in found.repositories]
     changes = [change for change in changes if change is not None]
     gained = sum(changes) if changes and period != "all" else None
     note, sentences = found.note, list(found.sentences)
     last = max(max(r.series[key]) for r in found.repositories)
     if last < today - 2 * ONE_DAY:
-        note = f"on {_day(last, today)}"
+        note, partial = f"on {_day(last, today)}", True
         sentences.append("Nothing more recent is known.")
     elif found.first > max(first, min(r.born for r in found.repositories)) + ONE_DAY:
         note = note or f"since {_day(found.first, today)}"
@@ -326,7 +330,7 @@ def _stock_figure(repositories, metric, period, first, today):
         note = note and f"{note}, the past is too long to be read"
         sentences.append(f"{words.names(too_many)}: there are too many of them to read those of the past.")
     text = "\n".join([metric.help, *sentences])
-    return Figure(value, words.number(value), words.signed(gained), gained, note, text)
+    return Figure(value, words.number(value), words.signed(gained), gained, note, text, partial)
 
 
 # ---------------------------------------------------------------------------- chart

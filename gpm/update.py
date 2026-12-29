@@ -12,7 +12,7 @@ from .clones import QUIET
 ROOT = config.PROGRAM
 WINDOW = "github_project_monitor.py"
 DESKTOP_ENTRY = f"{ID}.desktop"
-ENTRY_OF_2_0 = "github-project-monitor.desktop"
+OLD_ENTRY = "github-project-monitor.desktop"
 NOTHING_CHANGED = "Nothing was changed."
 
 
@@ -192,7 +192,7 @@ def _entries(root):
     """The names of the menu entries that start this copy of the program, and not another one."""
     menu = environment.folder("XDG_DATA_HOME") / "applications"
     found = []
-    for name in (DESKTOP_ENTRY, ENTRY_OF_2_0):
+    for name in (DESKTOP_ENTRY, OLD_ENTRY):
         try:
             command = re.search(r"^Exec=(.*)$", (menu / name).read_text(encoding="utf-8", errors="replace"), re.M)
         except OSError:
@@ -203,9 +203,9 @@ def _entries(root):
     return found
 
 
-def replace_entry_of_2_0():
-    """The menu entry of version 2.0 has another name and does not know the new icon of the window."""
-    if ENTRY_OF_2_0 in _entries(ROOT):
+def replace_old_entry():
+    """The menu entry of the old version has another name and does not know the new icon of the window."""
+    if OLD_ENTRY in _entries(ROOT):
         _renew_menu_entry(ROOT)
 
 

@@ -51,6 +51,12 @@ def path(place):
         return str(place)
 
 
+def titles(repositories):
+    """{owner/name: what a list shows of it}. Without its owner, if it is the same one for all of them."""
+    owners = {name.split("/")[0] for name in repositories}
+    return {name: name if len(owners) > 1 else name.split("/")[-1] for name in repositories}
+
+
 def names(several):
     return ", ".join(several[:MOST]) + (f" and {len(several) - MOST} more" if len(several) > MOST else "")
 

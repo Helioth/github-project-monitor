@@ -105,6 +105,9 @@ class Install(Copies):
         self.unpack(folder)
         for _ in range(2):
             self.check(self.install(folder / "install.sh"), self.copy)
+        for document in (help_documents := re.findall(r'"([\w/-]+\.md)"', (ROOT / "gpm" / "help_view.py").read_text())):
+            self.assertTrue((self.copy / document).exists(), document)
+        self.assertEqual(len(help_documents), 3)
         shutil.rmtree(folder)
         self.check(self.install(self.copy / "install.sh"), self.copy)
         self.assertEqual(self.install(self.copy / "install.sh", "--uninstall").returncode, 0)
