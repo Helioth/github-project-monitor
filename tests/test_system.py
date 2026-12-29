@@ -10,7 +10,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from helpers import TestCase
+from helpers import TestCase, full_disk
 from published import git
 
 from gpm import clones, config, environment, launch, notify, schedule, signin
@@ -332,6 +332,14 @@ class Settings(TestCase):
         self.assertEqual(config.set_aside_if_damaged(), "")
         expected = {**config.DEFAULTS, "ready": True, "accounts": {"guild": False}, "columns": ["views"]}
         self.assertEqual(config.load(), {**expected, "clones": {"octo/b": "/b"}})
+
+    def test_a_disk_that_is_full(self):
+        """The file stays as it was, and nothing else is left beside it."""
+        config.write(config.settings_file(), '{"period": "7"}')
+        with full_disk(20), self.assertRaises(OSError):
+            config.write(config.settings_file(), json.dumps(config.DEFAULTS))
+        self.assertEqual([file.name for file in config.settings_file().parent.iterdir()], ["settings.json"])
+        self.assertEqual(config.load()["period"], "7")
 
     def test_damaged_file(self):
         self.assertEqual(config.set_aside_if_damaged(), "")  # there is none yet

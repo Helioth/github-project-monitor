@@ -81,9 +81,11 @@ def _replace(path, error):
         if error:
             shutil.copyfile(path, kept)
             notes.append(f"The damaged file is kept: {kept}")
-        with contextlib.closing(Store(ready)) as new, new.writing():
-            if notes:
-                new.add_note(" ".join(notes))
+        with contextlib.closing(Store(ready)) as new:
+            with new.writing():
+                if notes:
+                    new.add_note(" ".join(notes))
+            new.connection.execute("PRAGMA journal_mode = DELETE")  # one file, that can be moved: or the disk is full
         for suffix in "-journal", "-wal", "-shm":  # SQLite would add what they hold to the new file
             with contextlib.suppress(FileNotFoundError):
                 os.replace(f"{path}{suffix}", f"{kept}{suffix}")

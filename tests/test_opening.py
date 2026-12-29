@@ -9,7 +9,7 @@ import unittest
 from datetime import timedelta
 from unittest import mock
 
-from helpers import TestCase, d
+from helpers import TestCase, d, full_disk
 
 from gpm import config, figures, opening, running
 from gpm.opening import copies, make_copy, open_history
@@ -260,6 +260,21 @@ class Replacing(Copies):
             open_history()
         self.assertEqual((self.path.read_bytes(), self.kept()), (before, []))
         self.assertEqual(self.views(), {"tool": 12})
+
+    def test_a_new_history_is_complete_or_absent(self):
+        """The disk has room for what SQLite writes first in its journal, and not for the history itself."""
+        write, enough = Store.writing, contextlib.ExitStack()
+
+        @contextlib.contextmanager
+        def nearly(store):
+            with write(store):
+                yield
+            enough.enter_context(full_disk(8192))
+
+        with enough, mock.patch.object(Store, "writing", nearly), self.assertRaises(sqlite3.OperationalError):
+            open_history()
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.open().take_notes(), [], "nothing was damaged")
 
     def test_what_the_former_history_was_writing_is_not_added(self):
         """The -wal file of the damaged history stays when a program is killed. SQLite would add it to the new one."""

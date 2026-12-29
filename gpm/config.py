@@ -101,8 +101,12 @@ def write(path, text):
     """Replaces a file in one go: an interruption leaves the old one or the new one."""
     make_folder(path.parent)
     temporary = path.with_name(f"{path.name}.{os.getpid()}")
-    temporary.write_text(text, encoding="utf-8")
-    os.replace(temporary, path)
+    try:
+        temporary.write_text(text, encoding="utf-8")
+        os.replace(temporary, path)
+    except BaseException:  # the disk is full…
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def read_json(path):

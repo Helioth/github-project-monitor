@@ -1,6 +1,8 @@
 """A home of its own for each test. Nothing here touches the user, the network or the desktop."""
 
+import contextlib
 import os
+import resource
 import sys
 import tempfile
 import unittest
@@ -61,6 +63,17 @@ class TestCase(unittest.TestCase):
         change = mock.patch.object(owner, name, value)
         change.start()
         self.addCleanup(change.stop)
+
+
+@contextlib.contextmanager
+def full_disk(size=0):
+    """As if a file could not be longer: the system refuses to write what is beyond."""
+    usual = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (size, usual[1]))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, usual)
 
 
 def d(text):
