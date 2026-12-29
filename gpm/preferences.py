@@ -510,7 +510,8 @@ class Preferences(Gtk.Dialog):
         self._title(page, "Columns of the list on the left")
         text = (
             "As many as you like. If they do not fit, widen the window, drag the line between the list and the figures,"
-            " or use the bar under the list. A click on the title of a column sorts the list."
+            " or use the bar under the columns: the names stay where they are. A click on the title of a column sorts"
+            " the list."
         )
         page.pack_start(label(text, dim=True, wrap=True), False, False, 0)
         self.columns, grid = {}, Gtk.Grid(column_spacing=40, row_spacing=6)

@@ -5,7 +5,7 @@ The same text is in the program, under Menu › Help (F1).
 ## The window
 
 - **On top**, what needs your attention. The title of the window tells how many items there are, after the name and the version of the program. When there is nothing, it tells nothing.
-- **On the left**, the repositories that you follow, with their figures in the period that is chosen above: 7, 30 or 90 days, one year, or everything known. A click on the title of a column sorts them, the largest figures first; a second click, the smallest first. A right click on a repository opens its menu: its pages on GitHub, a terminal in its clone, and **Stop following**. Preferences › Appearance chooses the columns, as many as you like.
+- **On the left**, the repositories that you follow, with their figures in the period that is chosen above: 7, 30 or 90 days, one year, or everything known. A click on the title of a column sorts them, the largest figures first; a second click, the smallest first. A right click on a repository opens its menu: its pages on GitHub, a terminal in its clone, and **Stop following**. Preferences › Appearance chooses the columns, as many as you like: when there is no room for all of them, they are scrolled and the names stay in view.
 - **On the right**, all the figures of the repository that is selected, or of all of them together. A click on a figure draws its chart. [The figures](#the-figures) says what each of them counts, and why some are pale.
 - **Under the chart**, the recent activity of other people and, for one repository, the sites that send visitors and the pages that they read.
 

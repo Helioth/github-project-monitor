@@ -109,7 +109,6 @@ class RepositoryList(Gtk.Overlay):
         self.names.get_accessible().set_name("Repositories")
         self.numbers.get_accessible().set_name("Figures of the repositories")
         self.names.connect("style-updated", lambda _: self._measure())  # other letters
-        self.titles = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
         name = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=5, xpad=6)
         self._add_column(self.names, "Repository", 0, [(name, True, self._write_name)], expand=True)
         self.names.get_column(0).set_min_width(NAME)
@@ -191,7 +190,6 @@ class RepositoryList(Gtk.Overlay):
             column.set_cell_data_func(renderer, write)
         self.sorted.set_sort_func(position, self._compare, (position, key))
         view.append_column(column)
-        self.titles.add_widget(column.get_button())
         column.set_sort_column_id(position)  # once it has its place: its title then keeps room for the arrow
         # After GTK has done the same, but always with the smallest first
         column.connect("clicked", lambda _: self._title_clicked(key or BY_NAME))

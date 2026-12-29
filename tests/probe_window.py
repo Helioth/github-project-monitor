@@ -496,8 +496,8 @@ class Sizes(Windows):
             self.assertGreater(view.get_column(0).get_width(), bold.get_pixel_size()[0] + 12, letters)
 
     def test_all_the_columns(self):
-        """As many as there are figures, then their bar; and the names are whole if there is room for them."""
-        self.history(8, 60)
+        """As many as there are figures, then their bar; and the names keep half of the room if they need it."""
+        self.history(8, 60, long_names=True)
         window = self.open(1300, 720)
         window.show_preferences("Appearance")
         for check in window.preferences.columns.values():
@@ -509,6 +509,7 @@ class Sizes(Windows):
         self.assertEqual(config.load()["columns"], list(figures.METRICS))
         bar = window.list.right.get_hadjustment()
         self.assertGreater(bar.get_upper(), bar.get_page_size())
+        self.assertGreater(names.get_allocated_width(), 200)  # 150 at least
         self.assertGreaterEqual(window.panel.get_allocated_width(), window.panel.get_preferred_width()[0])
         self.picture(window, "main-every-column")
         window.settings["columns"] = ["views"]
@@ -521,24 +522,30 @@ class Sizes(Windows):
 
     def test_the_names_stay_beside_their_figures(self):
         """The two halves of the list are one: same rows at the same height, same choice, and one bar for both."""
+        settings = Gtk.Settings.get_default()
+        self.addCleanup(settings.reset_property, "gtk-overlay-scrolling")
         self.history(24, 60)
         self.settings["columns"] = list(figures.METRICS)
-        window = self.open(1100, 720)
+        for over in (True, False):  # the bars are over what they move, or have a place of their own
+            settings.props.gtk_overlay_scrolling = over
+            with self.subTest(over=over):
+                self.check_halves(self.open(1100, 720))
+
+    def check_halves(self, window):
         shown = window.list
         names, numbers, across = shown.names, shown.numbers, shown.right.get_hadjustment()
         down = shown.right.get_vadjustment()
         places = shown.names.get_column(0).get_width(), shown.names.translate_coordinates(window, 0, 0)
 
+        def heights(view):
+            rows = range(len(shown.sorted))
+            areas = [view.get_background_area(Gtk.TreePath([row]), view.get_column(0)) for row in rows]
+            top = view.convert_bin_window_to_widget_coords(0, 0)[1]
+            return view.get_allocated_height(), top, [(area.y, area.height) for area in areas]
+
         def check():
             settle()
-            self.assertEqual(names.get_allocated_height(), numbers.get_allocated_height())
-            for row in range(len(shown.sorted)):
-                one, other = (
-                    view.get_background_area(Gtk.TreePath([row]), view.get_column(0)) for view in (names, numbers)
-                )
-                self.assertEqual((one.y, one.height), (other.y, other.height))
-            one, other = (view.convert_bin_window_to_widget_coords(0, 0)[1] for view in (names, numbers))
-            self.assertEqual(one, other)
+            wait(lambda: heights(names) == heights(numbers), limit=5)  # GTK measures the rows little by little
             chosen = [view.get_selection().get_selected_rows()[1] for view in (names, numbers)]
             self.assertEqual(chosen[0], chosen[1])
             self.assertEqual([view.get_cursor()[0] for view in (names, numbers)], [chosen[0][0]] * 2)
@@ -561,8 +568,9 @@ class Sizes(Windows):
         for column in window.preferences.columns.values():
             column.set_active(False)
         settle()
-        self.assertEqual(names.get_allocated_width() + 2, shown.get_allocated_width())
+        self.assertEqual(shown.left.get_allocated_width() + 2, shown.get_allocated_width())
         self.assertGreater(names.get_allocated_height(), 300)
+        window.destroy()
 
 
 class Help(Windows):
