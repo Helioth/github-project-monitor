@@ -1060,15 +1060,24 @@ class Lists(Windows):
             database.execute("UPDATE attention SET at = '2099-01-01T00:00:00Z' WHERE url = ?", [second])
         window.reload()
         self.assertEqual(state(), (everything - {first}, True), "it came back by itself")
-        database.execute("PRAGMA busy_timeout = 10")
-        with contextlib.closing(sqlite3.connect(config.history_file())) as other:
-            other.execute("BEGIN IMMEDIATE")
-            for click, told in ((lambda: done(0), "set aside"), (attention.undo.clicked, "brought back")):
-                GLib.idle_add(lambda click=click: click() and None)
-                self.assertIn(f"could not be {told}", self.said())
-                self.assertEqual(state(), (everything - {first}, True))
         attention.undo.clicked()
         self.assertEqual(state(), (everything, False), "the one before")
+        database.execute("PRAGMA busy_timeout = 10")
+
+        def refused(click):
+            """What is said when the history cannot be written."""
+            with contextlib.closing(sqlite3.connect(config.history_file())) as other:
+                other.execute("BEGIN IMMEDIATE")
+                GLib.idle_add(lambda: click() and None)
+                return self.said()
+
+        self.assertIn("could not be set aside", refused(lambda: done(0)))
+        self.assertEqual(state(), (everything, False), "there is nothing to bring back")
+        done(0)  # the second one, which is the latest since then
+        self.assertIn("could not be brought back", refused(attention.undo.clicked))
+        self.assertEqual(state(), (everything - {second}, True))
+        attention.undo.clicked()
+        self.assertEqual(state(), (everything, False), "another try")
 
     def test_a_search_does_not_forget_the_chosen_repository(self):
         """It may hide it for a while, and the figures may be read again meanwhile."""
