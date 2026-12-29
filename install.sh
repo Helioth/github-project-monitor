@@ -247,19 +247,23 @@ fi
 
 # ---------------------------------------------------------------- program
 
+# The history is beside the copy of the program: the names of private repositories are nobody else's business
+private_folder() { mkdir -p -m 700 "$(dirname "$COPY")"; }
+
 if [ ! -f "$HERE/github_project_monitor.py" ]; then
     if [ -d "$COPY/.git" ]; then
         say "The program is already in $COPY. Its updates are in its menu, under About."
     else
         [ ! -e "$COPY" ] || fail "$COPY already exists. Run “$0 --uninstall” first."
-        mkdir -p "$(dirname "$COPY")"
+        private_folder
         git clone --quiet "$REPOSITORY" "$COPY" || fail "The program could not be downloaded from $REPOSITORY"
     fi
     HERE="$COPY"
 elif [ "$TARGET" != "$HERE" ]; then
     # An archive: the folder where it was opened may well be deleted later
     rm -rf "$COPY.new"
-    mkdir -p "$COPY.new"
+    private_folder
+    mkdir "$COPY.new"
     for item in gpm collector.py github_project_monitor.py assets docs install.sh CHANGELOG.md README.md SECURITY.md LICENSE data; do
         [ ! -e "$HERE/$item" ] || cp -R "$HERE/$item" "$COPY.new/"
     done

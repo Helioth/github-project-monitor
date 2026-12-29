@@ -106,6 +106,7 @@ class Install(Copies):
         self.unpack(folder)
         for _ in range(2):
             self.check(self.install(folder / "install.sh"), self.copy)
+        self.assertEqual(self.copy.parent.stat().st_mode & 0o777, 0o700, "the history will be there")
         for document in (help_documents := re.findall(r'"([\w/-]+\.md)"', (ROOT / "gpm" / "help_view.py").read_text())):
             self.assertTrue((self.copy / document).exists(), document)
         self.assertEqual(len(help_documents), 3)
@@ -120,6 +121,7 @@ class Install(Copies):
         shutil.copy(ROOT / "install.sh", script)
         for _ in range(2):
             self.check(self.install(script), self.copy)
+        self.assertEqual(self.copy.parent.stat().st_mode & 0o777, 0o700, "the history will be there")
         self.assertTrue((self.copy / ".git").exists(), "it could not be updated")
 
     def test_after_version_2(self):
