@@ -254,12 +254,15 @@ class Replacing(Copies):
         make_copy(history, TODAY)
         history.close()
         self.damage()
+        with open(self.path, "ab") as file:
+            file.write(bytes(100_000))  # longer than its copy: there is room for this one only
         before = self.path.read_bytes()
-        full = OSError(28, "No space left on device")
-        with mock.patch.object(shutil, "copyfile", side_effect=full), self.assertRaises(OSError):
-            open_history()
-        self.assertEqual((self.path.read_bytes(), self.kept()), (before, []))
+        for size in 0, 4096, len(before) - 50_000, len(before) - 1:
+            with self.subTest(size=size), full_disk(size), self.assertRaises((OSError, sqlite3.OperationalError)):
+                open_history()
+            self.assertEqual((self.path.read_bytes(), self.kept()), (before, []))
         self.assertEqual(self.views(), {"tool": 12})
+        self.assertEqual([file.read_bytes() for file in self.kept()], [before])
 
     def test_a_new_history_is_complete_or_absent(self):
         """The disk has room for what SQLite writes first in its journal, and not for the history itself."""
