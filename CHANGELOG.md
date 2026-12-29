@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 (2026-12-29)
+
+- A new icon, which tells what the program is about: a cat that recalls GitHub, behind a bar chart in the green of the contributions. The former one, a letter and a line, said nothing of either.
+
 ## 1.0.0 (2026-12-29)
 
 First release.
