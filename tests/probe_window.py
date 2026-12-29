@@ -5,6 +5,7 @@ PICTURES=folder keeps a picture of what each test shows.
 
 import contextlib
 import dataclasses
+import gc
 import importlib
 import io
 import itertools
@@ -15,6 +16,7 @@ import sqlite3
 import threading
 import time
 import unittest
+import weakref
 import zipfile
 from datetime import datetime, timedelta
 from unittest import mock
@@ -894,6 +896,19 @@ class Help(Windows):
         self.assertGreater(scroll(window.help.scroll), 0)
         window.preferences.destroy()
 
+    def test_it_leaves_the_memory(self):
+        """Once it is closed. Its texts are long: each time, two megabytes would stay there."""
+        self.history(1, 3)
+        window = self.open()
+        window.show_help()
+        settle()
+        closed = weakref.ref(window.help)
+        window.help.destroy()
+        for _ in range(3):
+            settle(0.02)
+            gc.collect()
+        self.assertIsNone(closed())
+
     def test_it_opens_soon(self):
         """GTK also measures a text at its smallest width: with one letter in each line, all of it takes seconds."""
         self.history(1, 3)
@@ -1606,6 +1621,19 @@ class State(Windows):
         window.reload()
         self.assertEqual(window.attention.title.get_text(), "What needs your attention is not known yet")
         window.store.mark_gone(2, "2026-06-15")  # nothing will ever be read of it
+        window.reload()
+        self.assertEqual(window.attention.title.get_text(), "Nothing needs your attention")
+
+    def test_only_the_repositories_of_others(self):
+        """Their messages are never read, but what is asked of you is: this is not known before the first collection."""
+        self.history(2, 10)
+        now = stamp(utc_now())
+        with contextlib.closing(open_history()) as store:
+            for what in ("UPDATE repositories SET permission = 'READ'", "DELETE FROM attention", "DELETE FROM runs"):
+                store.connection.execute(what)
+        window = self.open()
+        self.assertEqual(window.attention.title.get_text(), "What needs your attention is not known yet")
+        window.store.save_run(now, now, "octo", 2, 2, None, [])
         window.reload()
         self.assertEqual(window.attention.title.get_text(), "Nothing needs your attention")
 

@@ -5,10 +5,10 @@ import os
 import sys
 from pathlib import Path
 
-from gpm import environment
-
 
 def main():
+    from gpm import environment
+
     if any(argument.startswith("-") for argument in sys.argv[1:]):  # --version, --status…
         from gpm.command import main as command
 
@@ -32,4 +32,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:  # Ctrl+C in the terminal where it was started
+        sys.exit(130)

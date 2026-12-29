@@ -5,7 +5,6 @@ from datetime import date, timedelta
 from . import clones, figures, words
 from .chart import Chart
 from .gtk import Gtk, Pango
-from .queries import CAN_PUSH
 from .widgets import (
     DropDown,
     Split,
@@ -329,7 +328,7 @@ class Panel(Gtk.ScrolledWindow):
             EVENTS + 1,
         )
         nothing = "Nothing yet from other people"
-        if not any(repository.row["permission"] in (*CAN_PUSH, None) for repository in repositories):
+        if not any(repository.maintained for repository in repositories):
             nothing = "It is read in the repositories that you maintain only"
         elif not all(repository.heard for repository in repositories):
             nothing = "Not known yet"

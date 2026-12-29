@@ -3,7 +3,10 @@
 
 import sys
 
-from gpm.command import main
-
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        from gpm.command import main
+
+        sys.exit(main())
+    except KeyboardInterrupt:  # Ctrl+C in a terminal, while it was being loaded
+        sys.exit(130)

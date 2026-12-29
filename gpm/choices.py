@@ -11,7 +11,8 @@ NEW_TOKEN = "https://github.com/settings/tokens/new?scopes=repo,read:org&descrip
 WITH_CLI = f"The easiest way is GitHub CLI. In a terminal, type “{COMMAND}”, answer its questions, then come back here."
 WITHOUT_CLI = (
     "The easiest way is GitHub CLI, a program of GitHub. Install the package “gh” (“github-cli” on some"
-    f" distributions) or see cli.github.com, then type “{COMMAND}” in a terminal."
+    f" distributions) or see cli.github.com, then type “{COMMAND}” in a terminal, answer its questions and come back"
+    " here."
 )
 WITH_TOKEN = (
     "Or paste a token with the rights “repo” and “read:org”. It is kept in the keyring of the desktop, never in a file."

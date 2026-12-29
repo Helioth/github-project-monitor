@@ -87,6 +87,11 @@ class Repository:
         return max(self.series["stars"], default=OLDEST)
 
     @property
+    def maintained(self):
+        """By you: its traffic, its issues and its pull requests are read. It is supposed so until this is known."""
+        return self.row["permission"] in (*CAN_PUSH, None)
+
+    @property
     def refused(self):
         """Its traffic is refused to who maintains it. For the others, this is normal."""
         return bool(self.row["no_traffic"]) and self.row["permission"] in CAN_PUSH and not self.row["gone"]
@@ -123,7 +128,7 @@ def read(store, row):
     ]
     last = store.rows("SELECT visitors, cloners FROM windows WHERE repository = ? ORDER BY day DESC LIMIT 1", row["id"])
     repository.different = tuple(last[0]) if last else None
-    if row["permission"] in (*CAN_PUSH, None):  # None: this is not known yet
+    if repository.maintained:
         repository.heard = all(store.cursor(row["id"], source) for source in ("issue", "pull"))
     return repository
 

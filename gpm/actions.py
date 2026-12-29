@@ -5,7 +5,6 @@ from pathlib import Path
 
 from . import clones, launch, words
 from .environment import find_program
-from .queries import CAN_PUSH
 from .widgets import open_page, trying
 
 TRAFFIC = "graphs/traffic"  # GitHub shows this page to those who maintain the repository only
@@ -109,7 +108,7 @@ class Actions:
 
     def pages(self, repository):
         """The pages of a repository on GitHub, as (text, action)."""
-        hidden = [] if repository.row["permission"] in (*CAN_PUSH, None) else [TRAFFIC]
+        hidden = [] if repository.maintained else [TRAFFIC]
         pages = ("Open on GitHub", ""), *PAGES
         return [
             (text, lambda page=page: open_page(self.window, launch.github_page(repository.name, page)))

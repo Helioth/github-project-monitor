@@ -3,6 +3,7 @@
 They are thus those of this very version, without the network. On GitHub, they may be those of another one.
 """
 
+import weakref
 from pathlib import Path
 
 from . import NAME, config, markdown
@@ -111,7 +112,8 @@ class HelpWindow(Gtk.Window):
         properties.update(selectable=True, can_focus=False, width_chars=narrowest)
         widget = label(text, markup=True, wrap=True, **properties)
         widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)  # a long address does not widen the window
-        widget.connect("activate-link", self._follow)
+        follow = weakref.WeakMethod(self._follow)  # a text that knows its window keeps it in memory once it is closed
+        widget.connect("activate-link", lambda link, address: follow()(link, address))
         return widget
 
     def _table(self, rows):

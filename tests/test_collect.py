@@ -1407,6 +1407,15 @@ class Concurrency(Collections):
         self.assertEqual(len(self.fake.requests), asked)
         self.assertEqual(self.rows("SELECT name FROM counts JOIN repositories ON id = repository"), [("octo/r0",)])
 
+    def test_stopped_while_it_is_loaded(self):
+        """Ctrl+C at once: no page of errors in the terminal either."""
+        (self.folder / "sqlite3.py").write_text("raise KeyboardInterrupt\n")  # as if it came at this moment
+        environment = {**os.environ, "PYTHONPATH": str(self.folder)}
+        for program in ("collector.py", "github_project_monitor.py"):
+            command = sys.executable, str(ROOT / program), "--status"
+            done = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=30)
+            self.assertEqual((done.returncode, done.stdout, done.stderr), (130, "", ""), program)
+
     def test_writing_does_not_wait_for_the_network(self):
         self.fake.add("octo/tool")
         self.fake.held = lambda name: "/traffic/" in name

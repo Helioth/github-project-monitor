@@ -6,6 +6,8 @@ a real one, whose name is in WM: see run_tests.sh.
 
 import contextlib
 import os
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -46,6 +48,34 @@ class NextStart(Windows):
         windows = {"": window, "preferences": window.preferences, "help": window.help, "about": self.about()}
         wait(lambda: all(one.place.first for one in windows.values()))  # where the desktop has put them
         return windows
+
+
+class Stopped(Windows):
+    PROGRAM = """
+import os, runpy, signal, sys
+signal.signal(signal.SIGINT, signal.default_int_handler)  # why: see test_stopped_in_a_terminal
+sys.argv.pop(0)
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+from gpm.gtk import GLib, Gtk
+
+def stop():
+    shown = any(window.get_mapped() for window in Gtk.Window.list_toplevels())
+    if shown:
+        os.kill(os.getpid(), signal.SIGINT)
+    return not shown
+
+GLib.timeout_add(20, stop)
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+    def test_in_the_terminal_where_it_was_started(self):
+        """Ctrl+C leaves no page of errors there."""
+        self.history(3, 30)
+        config.save(self.settings)
+        alone = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.folder}/no-bus"}  # not that of the tests
+        command = [sys.executable, "-c", self.PROGRAM, str(config.PROGRAM / "github_project_monitor.py")]
+        done = subprocess.run(command, env=alone, stderr=subprocess.PIPE, text=True, timeout=40)
+        self.assertEqual((done.returncode, "Traceback" in done.stderr), (130, False), done.stderr)
 
 
 class EachWindow(NextStart):
