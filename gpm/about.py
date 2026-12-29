@@ -75,6 +75,9 @@ class AboutDialog(Gtk.Dialog):
         self.spinner.stop()
         self.spinner.hide()
         self._show(outcome)
+        if not self.get_focus():  # “Update now” had the keyboard, and is not shown any more
+            shown = [action for action in self.actions.values() if action.get_visible()]
+            (shown or [self.get_widget_for_response(Gtk.ResponseType.CLOSE)])[0].grab_focus()
 
     def _show(self, outcome):
         self.headline.set_markup(f"<b>{GLib.markup_escape_text(outcome.title)}</b>")

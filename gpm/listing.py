@@ -298,13 +298,22 @@ class RepositoryList(Gtk.Overlay):
             self.names.get_selection().unselect_all()
         self._follow(self.names, self.numbers)
 
+    def take_keyboard(self):
+        """GTK then selects the first row if none is. This is not a choice: nothing else is shown for that."""
+        self.updating = True
+        self.names.grab_focus()
+        self.updating = False
+        self._select_again()
+
     def _follow(self, view, other):
         """The choice made in a half of the list is that of the other half. Not while the rows change, one by one."""
         model, position = view.get_selection().get_selected()
         if self.updating:
             return
         if position:
-            other.set_cursor(model.get_path(position), None, False)
+            path = model.get_path(position)
+            if other.get_cursor()[0] != path or not other.get_selection().path_is_selected(path):
+                other.set_cursor(path, None, False)  # this also scrolls to it
         else:
             other.get_selection().unselect_all()
 

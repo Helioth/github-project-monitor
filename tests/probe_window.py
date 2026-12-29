@@ -110,8 +110,11 @@ class FirstStart(Windows):
         self.picture(window, "first-1-not-signed-in")
 
         os.environ["FAKE_GH"] = "invented"
+        page.sign_in.token.grab_focus()
         page.sign_in.again.clicked()
         wait(lambda: "Signed in as octo" in page.sign_in.state.get_text())
+        settle()
+        self.assertTrue(window.get_focus().is_ancestor(page), "what had the keyboard is hidden: another one has it")
         ticked = {row[2]: row[1] for row in page.choice.model}
         self.assertEqual(ticked, {"tool": True, "secret": False, "copy": False, "second": True})
         page.choice._toggled(next(row for row in page.choice.model if row[2] == "second"))
@@ -299,17 +302,20 @@ class FirstStart(Windows):
             self.assertIs(window.get_focus(), tick, "GitHub was looked at, and it stays")
         page.choice._toggled(page.choice.model[0])
         self.fake.delay = 0.5
+        page.start.grab_focus()
         page.start.clicked()
         wait(lambda: window.following)
-        self.assertIs(after(Gdk.KEY_f, control), window.search)
-        self.assertIs(after(Gdk.KEY_Escape), window.search, "there is no button at this moment")
+        settle()
+        self.assertIsNone(window.get_focus(), "the repositories are looked for: there is nothing to give it to")
         self.fake.delay = 0
-        window.set_focus(None)  # as when a button that has it cannot be used any more
         wait(lambda: not window.following)
         self.assertEqual(window.stack.get_visible_child_name(), "nothing")
         self.assertIs(window.get_focus(), window.choose)
         self.assertIs(after(Gdk.KEY_f, control), window.search)
         self.assertIs(after(Gdk.KEY_Escape), window.choose)
+        window.search.grab_focus()
+        window.choose.hide()  # as during a collection
+        self.assertIs(after(Gdk.KEY_Escape), window.search, "there is no button at this moment")
         [tool] = [row["id"] for row in window.store.repositories()]
         for start, kept in ((window.choose, window.list.names), (window.search, window.search)):
             start.grab_focus()
@@ -1129,6 +1135,78 @@ class Lists(Windows):
         self.assertTrue(escape())
         self.assertEqual(seen(), everything, "without any search: back to the list")
 
+    def test_a_long_list_stays_where_it_was_scrolled(self):  # U11
+        """While figures are read, several times in a collection, whatever is chosen."""
+        self.history(40, 10)
+        window = self.open(1000, 500)
+        bar = window.list.right.get_vadjustment()
+        known = [repository.id for repository in window.repositories]
+        for chosen in (EVERYTHING, known[-1]):
+            window.list.select(chosen)
+            settle()  # GTK scrolls to it a moment later
+            for place in (200, 350):
+                bar.set_value(place)
+                for only in ((), known[:3], (chosen,)):
+                    window.reload(only=only)
+                    settle(0.02)
+                    self.assertEqual((bar.get_value(), window.list.current()), (place, chosen))
+        first = window.list.sorted[0][0].number
+        window.list.select(first)
+        wait(lambda: not bar.get_value())  # another choice is shown, by an animation
+        for view in (window.list.names, window.list.numbers):
+            self.assertTrue(view.get_selection().path_is_selected(Gtk.TreePath([0])))
+
+    def test_the_choice_is_not_that_of_the_keyboard(self):  # U10
+        """The search hides the repository that is looked at, and the button that had the keyboard goes away."""
+        self.history(3, 30)
+        window = self.open()
+        chosen = next(repository for repository in window.repositories if repository.short == "tide-clock")
+        window.list.select(chosen.id)
+        for text in ("nothing-like-this", "paper"):
+            window.list.search(text)
+            window.set_focus(None)
+            window.reload()
+            self.assertIs(window.get_focus(), window.list.names)
+            self.assertEqual((window.panel.name.get_text(), window.list.current()), ("tide-clock", None), text)
+        window.list.search("")
+        self.assertEqual((window.panel.name.get_text(), window.list.current()), ("tide-clock", chosen.id))
+        halves = [view.get_selection().get_selected()[1] for view in (window.list.names, window.list.numbers)]
+        self.assertEqual([window.list.sorted[row][0].number for row in halves], [chosen.id, chosen.id])
+        window.list.search("paper")
+        window.list.take_keyboard()  # it is on this row, which is not chosen yet
+        self.assertIsNone(window.list.current())
+        window.list.numbers.get_selection().select_path(Gtk.TreePath([0]))  # a click on its figures
+        self.assertEqual(window.panel.name.get_text(), "paper-lantern")
+        self.assertTrue(window.list.names.get_selection().path_is_selected(Gtk.TreePath([0])))
+
+    def test_what_had_the_keyboard_goes_away(self):
+        """GTK would give it to nobody: one would have to begin again at the top of the window."""
+        self.history(3, 30)
+        window = self.open()
+        names, attention = window.list.names, window.attention
+
+        def use(widget, action=None):
+            """Then who has the keyboard."""
+            widget.grab_focus()
+            self.assertIs(window.get_focus(), widget)
+            (action or widget.clicked)()
+            settle()
+            return window.get_focus()
+
+        while attention.items:
+            last = use(find_button(attention.grid, "Done"))
+        self.assertIs(last, names)
+        self.assertIs(use(attention.undo), names)
+        window._stop_following(window.repositories[0])
+        self.assertIs(use(find_button(window.messages, "OK")), names)
+        for then in (window.refresh, window.search):  # it is enabled at the end of the collection
+            self.assertIsNone(use(window.refresh, lambda: window.refresh.set_sensitive(False)), "it comes back")
+            if then is window.search:
+                then.grab_focus()  # in the meantime
+            window.refresh.set_sensitive(True)
+            settle()
+            self.assertIs(window.get_focus(), then)
+
     def test_order(self):
         """The largest figures first. It is remembered, and stays that of its figure when other columns are chosen."""
         self.history(5, 90)
@@ -1192,6 +1270,26 @@ class Lists(Windows):
             self.assertEqual(bar.get_upper() <= bar.get_page_size(), whole)
             self.assertLessEqual(window.attention.scroll.get_allocated_height(), height // 2)
             self.picture(window, f"main-attention-{height}")
+        resize(window, 1100, 500)
+        grid = window.attention.grid
+
+        def held():
+            focus = window.get_focus()
+            return [grid.child_get_property(focus, side) for side in ("left-attach", "top-attach")]
+
+        grid.get_child_at(4, 9).grab_focus()  # as Tab does: it is then in sight
+        settle()
+        place = bar.get_value()
+        self.assertGreater(place, 0)
+        for left in (14, 13, 12):  # with the Space key
+            window.get_focus().clicked()
+            settle()
+            self.assertEqual((len(window.attention.items), held()), (left, [4, 9]), "the line that takes its place")
+            self.assertEqual(bar.get_value(), place)
+        grid.get_child_at(4, 11).grab_focus()
+        for left in (11, 10):
+            window.get_focus().clicked()
+            self.assertEqual((len(window.attention.items), held()), (left, [4, left - 1]), "the last one")
 
     def test_a_long_activity(self):
         self.history(1, 10)
@@ -1715,6 +1813,9 @@ class Damaged(Windows):
         store.connection.execute("PRAGMA user_version = 999")
         store.close()
         page.start.clicked()  # an error that nobody catches would be seen at the end of this test
+        window.search.set_text("tide")  # it was being searched for
+        Gtk.accel_groups_activate(window, Gdk.KEY_Escape, 0)
+        self.assertTrue(window.get_focus().get_mapped(), "what is not shown would take the keyboard for nothing")
         self.check_that_the_menu_works(window)
         window.show_preferences()
         window.find_clones()  # it was running when the history was replaced
@@ -1929,6 +2030,34 @@ class PreferencesTabs(WithPreferences):
                 told = one.get_title(), size, least.width, least.height
                 self.assertTrue(least.width < 1000 and least.height < 700, told)
             window.destroy()
+
+    def test_what_had_the_keyboard_goes_away(self):
+        """While something is done, or for good."""
+        self.history(3, 30)
+        self.settings["folders"] = [str(config.Path.home()), str(config.Path.home() / "other")]
+        window, preferences = self.open_preferences()
+        wait(lambda: preferences.daily.get_sensitive() and not window.following)
+        remove = find_button(preferences.folders, "Remove")
+        export = find_button(preferences, "Export…")
+        for tab, used, action, then in (
+            ("Local clones", preferences.search_again, preferences.search_again.clicked, preferences.search_again),
+            ("Local clones", remove, remove.clicked, preferences.book),
+            ("Notifications", preferences.example, preferences.example.clicked, preferences.example),
+            ("Data", export, lambda: preferences._set_working("Writing the file…"), None),
+            ("Data", None, lambda: preferences._set_working(""), export),
+            ("Data", None, lambda: preferences._set_working("Writing the file…"), None),
+            ("Tools", None, lambda: preferences._set_working(""), preferences.book),  # it is not shown any more
+        ):
+            preferences.show_page(tab)
+            if used:
+                used.grab_focus()
+                self.assertIs(preferences.get_focus(), used)
+            action()
+            wait(lambda then=then: preferences.get_focus() is then)
+            settle(0.05)
+            self.assertIs(preferences.get_focus(), then, tab)
+        preferences.child_focus(Gtk.DirectionType.TAB_FORWARD)  # from the name of the tab
+        self.assertTrue(preferences.get_focus().is_ancestor(preferences.book.get_nth_page(6)), "to what is in it")
 
     def test_the_wheel_never_chooses(self):  # Q1
         """It scrolls the page, also when the pointer is over a list of choices."""
@@ -2406,8 +2535,10 @@ class About(Windows):
         self.assertIsInstance(dialog, about.AboutDialog)
         wait(dialog.actions["install"].get_visible)
         self.picture(dialog, "about-available")
+        dialog.actions["install"].grab_focus()
         dialog.actions["install"].clicked()
         wait(dialog.actions["restart"].get_visible)
+        self.assertIs(dialog.get_focus(), dialog.actions["restart"], "the other one has gone away with the keyboard")
         dialog.actions["restart"].clicked()
         self.assertTrue(APPLICATION.restart)
 

@@ -10,7 +10,7 @@ from .gtk import Gdk, GLib, Gtk, Pango
 from .listing import LONGEST
 from .opening import open_history
 from .places import Place, can_be_placed, keep
-from .widgets import DropDown, Progress, box, button, changed, clear, in_background, label, say, scrolled
+from .widgets import DropDown, Progress, box, button, changed, clear, in_background, keep_keyboard, label, say, scrolled
 
 KINDS = {
     "review": "Someone asks for your review",
@@ -135,6 +135,7 @@ class Preferences(Gtk.Dialog):
         self.book.connect("switch-page", lambda _, child, number: self._keep(tab=self.book.get_tab_label_text(child)))
         self.show_page(page or self.settings["last"].get("tab"))
         self.leave.grab_focus()
+        keep_keyboard(self, self.book.grab_focus)  # on the name of the tab
 
     def _fill(self):
         """The pages take all the room: what is going on is told beside the buttons."""

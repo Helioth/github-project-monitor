@@ -31,6 +31,7 @@ from .widgets import (
     box,
     button,
     in_background,
+    keep_keyboard,
     label,
     menu,
     open_on_github,
@@ -77,6 +78,7 @@ class Window(Gtk.ApplicationWindow):
         self.connect("size-allocate", lambda *_: GLib.idle_add(self._fit))
         for part in (self.paned, self.panel.split, self.panel, self.attention):
             part.on_change = self._remember_soon
+        keep_keyboard(self, self._give_keyboard)
         self.connect("destroy", self._closed)
         self.connect("notify::is-active", lambda *_: (application.appearance.look(), self._came_back()))
         GLib.timeout_add_seconds(60, self._each_minute)
@@ -332,7 +334,7 @@ class Window(Gtk.ApplicationWindow):
         self.choose.set_visible(not self.following)
         self._show_page("content" if self.repositories else "nothing")
         self._show_selected()
-        if not self.get_focus():  # what had it is not shown any more
+        if not self.get_focus():  # there was nothing to give it to
             self._give_keyboard()
 
     def _select(self, number):
@@ -346,9 +348,13 @@ class Window(Gtk.ApplicationWindow):
 
     def _give_keyboard(self):
         """To what the page is for. What is not shown would take it too, and nobody could use it any more."""
-        widget = self.list.names if self.stack.get_visible_child_name() == "content" else self.choose
-        if widget.get_visible():
-            widget.grab_focus()
+        page = self.stack.get_visible_child_name()
+        if page == "content":
+            self.list.take_keyboard()
+        elif page == "nothing" and self.choose.get_visible():
+            self.choose.grab_focus()
+        else:
+            self.stack.child_focus(Gtk.DirectionType.TAB_FORWARD)  # the first control of the page
 
     def _start_search(self):
         if self.tools.get_visible():

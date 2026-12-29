@@ -243,6 +243,35 @@ def changed(widget, content):
     return content != before
 
 
+def keep_keyboard(window, usual):
+    """GTK takes the keyboard from what is disabled, hidden or destroyed, and then gives it to nobody.
+
+    What is only disabled has it again as soon as it is enabled. Else ``usual()`` gives it. Something else may have it
+    by then.
+    """
+
+    def lost(_window, widget):
+        if not widget:
+            GLib.idle_add(give, window.get_focus())  # it is still what had it
+
+    def give(last):
+        if window.get_focus() or not window.get_mapped():
+            return
+        if not last.get_mapped():
+            usual()
+        elif last.is_sensitive():
+            last.grab_focus()
+        else:
+            last.connect("state-flags-changed", changes)
+
+    def changes(last, _before):
+        if last.is_sensitive():
+            last.disconnect_by_func(changes)
+            give(last)
+
+    window.connect("set-focus", lost)
+
+
 def in_background(owner, work, done):
     """Runs ``work`` without blocking the window, then ``done(result)``. An exception is a result too.
 

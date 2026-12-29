@@ -74,6 +74,8 @@ class AttentionList(Gtk.Box):
         self.toggle.set_visible(len(groups) > SHOWN)
         self.toggle.set_label("Show fewer" if self.complete else "Show all")
         self.scroll.set_visible(bool(count))
+        held = self.grid.get_focus_child()  # the button that has the keyboard
+        place = [self.grid.child_get_property(held, side) for side in ("left-attach", "top-attach")] if held else None
         clear(self.grid)
         rows = []
         for group in groups if self.complete else groups[:SHOWN]:
@@ -86,6 +88,11 @@ class AttentionList(Gtk.Box):
             for column, widget in enumerate(widgets):
                 self.grid.attach(widget, column, row, 1, 1)
         self.grid.show_all()
+        if place and rows:  # it goes to the line that is there now
+            bar = self.scroll.get_vadjustment()
+            position = bar.get_value()
+            self.grid.get_child_at(place[0], min(place[1], len(rows) - 1)).grab_focus()
+            bar.set_value(position)  # GTK has scrolled to this button, which has no place yet
 
     def _line(self, group, inside=False):
         """The widgets of an item, or of several that unfold."""
