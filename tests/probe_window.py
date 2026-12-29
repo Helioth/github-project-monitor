@@ -1653,6 +1653,25 @@ class Damaged(Windows):
         window._each_minute()
         self.assertFalse(window.following)
 
+    def test_history_from_a_later_version_before_start(self):
+        """It took the place of the empty one while the page of the first start was shown."""
+        self.settings["ready"] = False
+        os.environ["GH_TOKEN"] = "invented"
+        window = self.open()
+        page = window.stack.get_visible_child()
+        wait(page.start.get_sensitive)
+        for file in config.data_folder().glob("history.sqlite3*"):
+            file.unlink()
+        store = open_history()
+        store.connection.execute("PRAGMA user_version = 999")
+        store.close()
+        page.start.clicked()  # an error that nobody catches would be seen at the end of this test
+        self.check_that_the_menu_works(window)
+        window.show_preferences()
+        window.find_clones()  # it was running when the history was replaced
+        wait(lambda: not window.searches)
+        window.preferences.destroy()
+
     def test_history_from_a_later_version(self):
         self.history(1, 3)
         store = open_history()

@@ -284,6 +284,8 @@ class Window(Gtk.ApplicationWindow):
         if self.selected is None:  # at the start: the one that was left, whatever its name is now
             self.list.chosen = self.store.find(name=self.settings["last"].get("repository"))
         self.reload()
+        if not self.store:
+            return  # another one took its place, which cannot be opened: the window says so
         self.list.names.grab_focus()
         self.find_clones()
         in_background(self, schedule.state, self._schedule_read)
@@ -691,7 +693,7 @@ class Window(Gtk.ApplicationWindow):
                 self.actions.clones = result
                 if self.repositories:
                     self.panel.show_clone()
-            if self.preferences:
+            if self.preferences and self.store:  # without a history, they have no tab about the clones
                 self.preferences.show_clones()
             if again:
                 self.find_clones()
