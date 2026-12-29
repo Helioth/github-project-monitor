@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+import warnings
 from datetime import date
 from pathlib import Path
 from unittest import mock
@@ -11,6 +12,9 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 FAKES = Path(__file__).resolve().parent / "fakes"
 sys.path.insert(0, str(ROOT))
+if sys.warnoptions:  # those of run_tests.sh. In our own code only: PyGObject uses some of what it deprecates
+    warnings.filterwarnings("error", category=DeprecationWarning, module=r"gpm\b")
+    warnings.filterwarnings("ignore", r"Gtk\.Container\.set_focus_chain")  # nothing replaces it
 
 from gpm import config  # noqa: E402
 

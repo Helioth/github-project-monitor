@@ -9,8 +9,7 @@ memory=/dev/shm # where the files of the tests cost less than on the disk
 [[ -w $memory ]] || memory="${TMPDIR:-/tmp}"
 logs="$(mktemp -d -p "$memory")"
 export TMPDIR="$logs" PYTHONPYCACHEPREFIX="$logs/bytecode" NO_AT_BRIDGE=1
-# What is deprecated is an error, except two functions that nothing replaces in some versions of GTK and PyGObject
-export PYTHONWARNINGS="error::DeprecationWarning,ignore:Gtk.Container.set_focus_chain,ignore:Gio.DBusConnection.register_object"
+export PYTHONWARNINGS=default # asks helpers.py for more: what is deprecated is then an error
 export MESA_SHADER_CACHE_DISABLE=true # written by the invisible screen while the folder is removed at the end
 trap 'rm -rf "$logs"' EXIT
 # Each test has a home of its own (helpers.py). This one is for a test that would forget it: without it, the
