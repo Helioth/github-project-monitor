@@ -62,7 +62,7 @@ def settle(seconds=0.15):
 
 
 def resize(window, width, height):
-    """And waits until it has this size, or the smallest one that it can have, and has noted it: a busy computer is slow."""
+    """And waits until it has this size, or its smallest one, and has noted it: not at once on a busy computer."""
     window.resize(width, height)
 
     def done():

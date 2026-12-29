@@ -1128,7 +1128,9 @@ class Several(Collections):
         self.many(18)
         self.fake.repositories["octo/r03"]["permission"] = "READ"
         self.fake.repositories["octo/r05"]["forbidden"] = ["issues", "defaultBranchRef"]
-        self.fake.failures = {"/r07/traffic": NO_RIGHT, "/r09/releases": (502, "Bad gateway")}
+        # The first thing that is asked of a repository, and the last one of another that comes before
+        self.fake.failures = {"/r09/traffic": NO_RIGHT, "/r07/releases": (502, "Bad gateway")}
+        self.fake.left = past.RESERVE + 9  # not enough for the past of all of them
         chance, answer = random.Random(3), self.fake.refusal
         self.replace(self.fake, "refusal", lambda name: time.sleep(chance.random() / 100) or answer(name))
         found = []
@@ -1144,6 +1146,7 @@ class Several(Collections):
             self.fake.now = now
             found.append((tables, result.failures))
         self.assertGreater(sum(map(len, found[0][0][1].values())), 600)
+        self.assertTrue(1 < sum(reason == past.LATER for *_, reason in found[0][1]) < 20, found[0][1])
         self.assertEqual(found[0], found[1])
         self.assertEqual(found[1], found[2])
 
@@ -1214,7 +1217,8 @@ class Several(Collections):
         with self.assertRaises(sqlite3.OperationalError):
             self.collect()
         self.assertFalse([one.name for one in threading.enumerate() if "ThreadPool" in one.name])
-        self.assertEqual(self.rows("SELECT count(*) FROM counts"), [(5,)])
+        for table in ("counts", "traffic"):  # nothing is left of the one that could not be written
+            self.assertEqual(self.rows(f"SELECT count(DISTINCT repository) FROM {table}"), [(5,)])
         run = self.rows("SELECT followed, collected, problem FROM runs")
         self.assertEqual(run, [(40, 5, "The program failed: database or disk is full.")])
         self.assertLess(sum("/traffic/views" in name for name in self.fake.requests), 5 + 2 * collect_module.SEVERAL)
