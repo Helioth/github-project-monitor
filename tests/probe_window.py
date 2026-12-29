@@ -18,7 +18,7 @@ from unittest import mock
 
 import cairo
 from fake_github import NO_RIGHT, release
-from helpers import ROOT
+from helpers import BUS, ROOT
 from windows import APPLICATION, Windows, dialogs, every, find_button, settle, setUpModule, wait  # noqa: F401
 
 from gpm import (
@@ -371,7 +371,7 @@ class Sizes(Windows):
 
     def test_more_room_for_the_activity(self):
         self.history(9, 60)
-        window = self.open()
+        window = self.open(1100, 860)  # with large letters too, the chart is then well above its smallest height
         names, chart, lists = self.sizes(window)
         self.drag(window.panel.split, -30)
         self.assertEqual(self.sizes(window), (names, chart - 30, lists + 30))
@@ -383,14 +383,14 @@ class Sizes(Windows):
         settle()
         self.assertEqual(self.sizes(window)[2], lists + 40)
         self.drag(window.paned, 45)
-        window.resize(1100, 800)  # the chart and the figures take what is added
+        window.resize(1100, 890)  # the chart and the figures take what is added
         settle()
         self.assertEqual(self.sizes(window)[::2], (names + 45, lists + 40))
         window.destroy()
 
         self.settings = config.load()
         window = self.open(0)
-        self.assertEqual(window.get_size(), (1100, 800))
+        self.assertEqual(window.get_size(), (1100, 890))
         self.assertEqual(self.sizes(window)[::2], (names + 45, lists + 40))
         window.show_preferences("Appearance")
         find_button(window.preferences, "Back to the usual sizes").clicked()
@@ -1239,6 +1239,7 @@ class PreferencesDaily(WithPreferences):
         preferences._schedule_read(schedule.State(schedule.CRON, "07:30", "/moved/collector.py"))
         self.assertIn("does not work any more: no notification will come", how.get_text())
 
+    @unittest.skipUnless(BUS, "there is no bus")
     def test_example_of_a_notification(self):
         self.history(1, 3)
         _window, preferences = self.open_preferences()
