@@ -10,6 +10,11 @@ LONGEST = 40  # characters of a name that is shown whole, if there is room
 BY_NAME = "name"  # an order that is not the one of a figure
 
 
+def _which(one, other):
+    """1 if the first is the largest, -1 if the second is, or 0."""
+    return (one > other) - (one < other)
+
+
 class Curve(Gtk.CellRenderer):
     """A few small bars, pale where a repository is not known."""
 
@@ -218,18 +223,20 @@ class RepositoryList(Gtk.Overlay):
         self.sorted_by(self.order)
 
     def _compare(self, model, one, other, where):
-        """The row of all the repositories stays first, in both orders; unknown numbers are the smallest."""
+        """In both orders, the row of all the repositories stays first, and equals follow their names, from A to Z.
+
+        Unknown numbers are the smallest.
+        """
         position, key = where
-        first, second = model[one][0], model[other][0]
-        if EVERYTHING in (first.number, second.number):
-            up = self.sorted.get_sort_column_id()[1] == Gtk.SortType.ASCENDING
-            return (-1 if first.number == EVERYTHING else 1) * (1 if up else -1)
-        if key:
-            found = [row.figures.get(key) for row in (first, second)]  # absent while the columns change
-            values = [-1 if not figure or figure.number is None else figure.number for figure in found]
-        else:
-            values = [row.title.lower() for row in (first, second)]
-        return (values[0] > values[1]) - (values[0] < values[1])
+        rows = model[one][0], model[other][0]
+        up = 1 if self.sorted.get_sort_column_id()[1] == Gtk.SortType.ASCENDING else -1  # GTK reverses what is told
+        if EVERYTHING in (rows[0].number, rows[1].number):
+            return -up if rows[0].number == EVERYTHING else up
+        names = _which(*(row.title.lower() for row in rows))
+        if not key:
+            return names
+        found = [row.figures.get(key) for row in rows]  # absent while the columns change
+        return _which(*(-1 if not figure or figure.number is None else figure.number for figure in found)) or up * names
 
     def _write_name(self, _column, cell, model, position, _data):
         row = model[position][0]

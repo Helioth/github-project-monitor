@@ -869,6 +869,13 @@ class Lists(Windows):
             column.clicked()
             check(key, down)
         self.assertEqual(config.load()["sort"], "-downloads")
+        for row in window.list.sorted:
+            row[0].figures["stars"] = figures.Figure(7, "7")
+        for _ in range(2):  # equals: their names, from A to Z in both orders
+            stars.clicked()
+            titles = [row[0].title for row in window.list.sorted][1:]
+            self.assertEqual(titles, sorted(titles))
+        downloads.clicked()
         window.show_preferences("Appearance")
         window.preferences.columns["clones"].set_active(True)  # before the one that sorts
         check("downloads", down=True)
