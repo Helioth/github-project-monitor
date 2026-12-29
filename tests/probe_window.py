@@ -1018,9 +1018,9 @@ class State(Windows):
         self.history(2, 30)
         window = self.open()
         with running.collection():
-            running.Progress("2026-06-15T08:00:00Z").begin(1, name="tool", position=1, total=2)
+            running.Progress("2026-06-15T08:00:00Z").plan("figures", 2, 10)
             wait(lambda: window.following)
-            wait(lambda: window.updated.get_text() == "Reading tool, 1 of 2")
+            wait(lambda: window.updated.get_text() == "Reading the figures, 0 of 2 repositories")
         wait(lambda: not window.following)
 
     def test_problems_are_said(self):

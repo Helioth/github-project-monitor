@@ -1,9 +1,9 @@
 """An invented GitHub on this computer, whose content, clock and failures are decided by the tests."""
 
-import contextlib
 import json
 import re
 import ssl
+import sys
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -41,9 +41,19 @@ class FakeGitHub:
         self.delay = 0
         self.held = lambda name: False  # requests that wait until the test lets them go
         self.requests = []
+        self.connections = 0
+        self.leaves = False  # it closes a connection after each answer, without a word
+        self.busy, self.most = [], 0  # what is being answered, and how many at the same time
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"  # a connection stays open from one request to the next
+            disable_nagle_algorithm = True
+
+            def setup(self):
+                super().setup()
+                fake.connections += 1
+
             def log_message(self, *_):
                 pass
 
@@ -64,6 +74,8 @@ class FakeGitHub:
 
             def reply(self, name, answer):
                 fake.requests.append(name)
+                fake.busy.append(name)
+                fake.most = max(fake.most, len(fake.busy))
                 time.sleep(fake.delay)
                 while fake.held(name):
                     time.sleep(0.005)
@@ -76,11 +88,20 @@ class FakeGitHub:
                 for header, value in headers.items():
                     self.send_header(header, value)
                 self.send_header("Content-Length", str(len(content)))
-                with contextlib.suppress(BrokenPipeError):  # the program was killed by a test
-                    self.end_headers()
-                    self.wfile.write(content)
+                fake.busy.remove(name)
+                self.end_headers()
+                self.wfile.write(content)
+                self.close_connection = self.close_connection or fake.leaves
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        class Server(ThreadingHTTPServer):
+            request_queue_size = 50
+
+            def handle_error(self, *_):
+                """The program was killed by a test."""
+                if not isinstance(sys.exc_info()[1], ConnectionError):
+                    super().handle_error(*_)
+
+        self.server = Server(("127.0.0.1", 0), Handler)
         self.address = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
 

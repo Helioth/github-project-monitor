@@ -1,18 +1,22 @@
-"""One collection: reads GitHub, then writes the history, one repository after the other.
+"""One collection: several threads read GitHub, and one writes the history, one repository after the other.
 
 Only an answer writes data. What could not be read keeps its last known value and is recorded with
 its reason; it is asked again at the next collection.
 """
 
 import contextlib
+import math
 import re
 import sqlite3
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import partial
 
 from . import config, past, queries, running, signin, words
 from .github import (
+    TOO_FAST,
     Client,
     Failed,
     NotFound,
@@ -29,8 +33,9 @@ from .store import stamp
 
 FIRST_LOOK = timedelta(days=90)  # how far back the issues are read the first time
 OVERLAP = timedelta(minutes=10)  # read twice rather than never
-BATCH = 10  # repositories in one question
-STEPS = 8  # what is read of a repository each day, a request each if nothing much happened
+SEVERAL = 16  # repositories read at the same time. With more of them, what GitHub allows in a minute is spent sooner
+CALM = timedelta(days=30)  # one at a time, after GitHub asked to go slower
+BATCH = 10  # repositories in one question, at most
 NO_SIGN_IN = "You are not signed in to GitHub. See Preferences › Account, or run “gh auth login”."
 NO_KEYRING = (
     "You are not signed in to GitHub, or your sign-in is in the keyring of the desktop, which can only be read while"
@@ -81,14 +86,15 @@ def _collect(store, settings, progress):
 
     if not sign_in:
         return record(Result(problem=NO_SIGN_IN if signin.keyring_can_be_read() else NO_KEYRING))
-    collection = Collection(store, Client(sign_in.token), settings, sign_in, progress)
-    try:
-        collection.run()
-    except Exception as error:  # of this computer: the disk is full…
-        collection.result.problem = f"The program failed: {error or repr(error)}."
-        with contextlib.suppress(sqlite3.Error):
-            record(collection.result, collection.login)
-        raise
+    with contextlib.closing(Client(sign_in.token)) as client:
+        collection = Collection(store, client, settings, sign_in, progress)
+        try:
+            collection.run()
+        except Exception as error:  # of this computer: the disk is full…
+            collection.result.problem = f"The program failed: {error or repr(error)}."
+            with contextlib.suppress(sqlite3.Error):
+                record(collection.result, collection.login)
+            raise
     return record(collection.result, collection.login)
 
 
@@ -100,30 +106,57 @@ class Collection:
         self.result = Result()
         self.login, self.unlisted = None, ""  # why your organisations could not be listed
         self.today = []  # (our number, answer of GitHub) of the repositories that were read
-        self.past = {}  # position of a repository: number of requests for its past
+        asked = "SELECT count(*) FROM runs WHERE problem LIKE ? AND started > ?"
+        calm = store.value(asked, f"{TOO_FAST}%", stamp(client.now - CALM))
+        self.several = 1 if calm else SEVERAL
 
     def run(self):
         """GitHub never makes it raise: the reasons are in the result."""
+        followed = []
         try:
             self.find_repositories()
-            followed = [
+            followed += [
                 row
                 for row in self.store.repositories()
                 if row["node_id"] and config.is_followed(row, self.settings, self.login)
             ]
             self.result.followed = len(followed)
-            self._read_requests()
-            for first in range(0, len(followed), BATCH):
-                self._read_batch(followed[first : first + BATCH], first)
+            self._read_figures(self._describe(followed))
             self._read_past()
             self.progress.end()
         except Problem as reason:
             self.result.problem = str(reason)
+        order = {row["name"]: number for number, row in enumerate(followed)}
+        self.result.failures.sort(key=lambda failure: (order.get(failure[0], -1), failure[1]))
         if self.result.collected:
             try:
                 make_copy(self.store, self.client.now.date())
             except (sqlite3.Error, OSError) as error:  # what was read is in the history all the same
                 self._failed("This computer", "daily copy of the history", words.reason(error))
+
+    def _several(self, jobs):
+        """Reads several things at a time, in threads, and writes each one here as soon as it is read.
+
+        A job is (whose, what, function that reads, function that writes what the first one returned). When GitHub
+        asks to stop, what has not begun is left out.
+        """
+
+        def read(name, what, action):
+            with contextlib.suppress(Stop):  # the client knows it
+                return None if self.client.stopped else self._attempt(name, what, action)
+
+        with ThreadPoolExecutor(self.several) as pool:
+            asked = {pool.submit(read, *job[:3]): job for job in jobs}
+            try:
+                for one in as_completed(asked):
+                    (name, what, _, write), found = asked[one], one.result()
+                    if found is not None:
+                        self._attempt(name, what, partial(write, found))
+            except BaseException:  # of this computer: nothing more is asked for nothing
+                self.client.stopped = Stop("The program failed.")
+                raise
+        if self.client.stopped:
+            raise self.client.stopped
 
     def _attempt(self, name, what, action):
         """What the action returns, or None after having recorded why it failed."""
@@ -179,9 +212,11 @@ class Collection:
         organisations = [node["login"] for node in dig(viewer, "organizations", "nodes") or [] if node]
         if self.unlisted:  # those that you follow are read all the same
             organisations += sorted({name for name in accounts if accounts[name]} - {self.login, *organisations})
-        for account in (self.login, *organisations):
-            if accounts.get(account, account == self.login):
-                self._attempt(account, "repositories", lambda account=account: self._list(account))
+        self._several(
+            (account, "repositories", partial(self._list, account), partial(self._save_list, account))
+            for account in (self.login, *organisations)
+            if accounts.get(account, account == self.login)
+        )
         for row in self.store.repositories():
             if not row["node_id"]:
                 self._attempt(row["name"], "repository", lambda row=row: self._identify(row))
@@ -189,14 +224,16 @@ class Collection:
 
     def _list(self, account):
         refused = []
-        nodes = list(
-            self.client.connection(queries.OWNED, "repositoryOwner", "repositories", refused=refused, login=account)
-        )
+        found = self.client.connection(queries.OWNED, "repositoryOwner", "repositories", refused=refused, login=account)
+        return list(found), refused
+
+    def _save_list(self, account, found):
+        nodes, refused = found
         with self.store.writing():
             for node in nodes:
                 self.store.save_repository(queries.repository_facts(node))
         if refused:
-            raise graphql_problem(refused)
+            self._failed(account, "repositories", graphql_problem(refused))
 
     def _mark_gone(self, row):
         """Only for what GitHub does not find. Absent from a list, it may have been refused or transferred."""
@@ -226,19 +263,32 @@ class Collection:
             with contextlib.suppress(Stop):  # it will be known another time
                 self._attempt(name, "traffic", lambda: self.client.get(f"/repos/{name}/traffic/views", per="day"))
 
-    # ------------------------------------------------------------------------ what is asked of you
+    # ------------------------------------------------------------------------ what is asked of you, and descriptions
 
-    def _read_requests(self):
-        for kind, query in queries.SEARCHES.items():
-            self._attempt("GitHub", queries.ASKED[kind], lambda kind=kind, query=query: self._ask(kind, query))
+    def _describe(self, followed):
+        """Returns what is to be read of each repository. The answers tell how many requests this will take."""
+        readings, size = {}, min(BATCH, math.ceil(len(followed) / SEVERAL))
+        jobs = [
+            ("GitHub", queries.ASKED[kind], partial(self._ask, query), partial(self._save_asked, kind))
+            for kind, query in queries.SEARCHES.items()
+        ]
+        for first in range(0, len(followed), size or 1):
+            rows = followed[first : first + size]
+            jobs.append((rows[0]["name"], "everything", partial(self._look_at, rows), partial(self._prepare, readings)))
+        self._several(jobs)
+        return [readings[row["id"]] for row in followed if row["id"] in readings]
 
-    def _ask(self, kind, query):
+    def _ask(self, query):
         refused = []
+        return list(self.client.connection(queries.SEARCH, "search", refused=refused, query=query)), refused
+
+    def _save_asked(self, kind, found):
+        nodes, refused = found
         items = [
             queries.asked(
                 item, self.login, self.store.find(item["repository"]["databaseId"], item["repository"]["nameWithOwner"])
             )
-            for item in self.client.connection(queries.SEARCH, "search", refused=refused, query=query)
+            for item in nodes
         ]
         with self.store.writing():
             if not refused:
@@ -246,45 +296,35 @@ class Collection:
             else:  # those that are missing may still be there
                 self.store.add_attention(kind, items)
         if refused:
-            raise graphql_problem(refused)
+            self._failed("GitHub", queries.ASKED[kind], graphql_problem(refused))
 
-    # ------------------------------------------------------------------------ one repository
-
-    def _begin(self, row, position):
-        """One repository. Those that GitHub did not describe yet are supposed to have as much past as the others."""
-        followed = self.result.followed
-        unread = sum(self.past.values()) * followed / max(len(self.past), 1)
-        self.progress.plan(STEPS * (followed - position) + unread)
-        name = row["name"].split("/")[-1]
-        self.progress.begin(0, name=name, repository=row["id"], position=position + 1, total=followed)
-
-    def _read_batch(self, rows, position):
-        self._begin(rows[0], position)
+    def _look_at(self, rows):
+        """[(what we know of a repository, what GitHub says of it or None, its errors or the reason)]."""
         try:
             data, errors = self.client.graphql(queries.DETAILS, ids=[row["node_id"] for row in rows])
-            nodes = data["nodes"]
         except Stop:
             raise
         except Problem as reason:
-            if len(rows) > 1:  # one of them may be the reason
-                for index, row in enumerate(rows):
-                    self._read_batch([row], position + index)
-            else:
-                self._refused(rows[0], reason)
-            return
-        now = self.client.now
-        for index, (row, node) in enumerate(zip(rows, nodes)):
-            parts = past.work(self.store, row["id"], node, now) if node else []
-            self.past[position + index] = sum(part.requests(now) for part in parts)
-        for index, (row, node) in enumerate(zip(rows, nodes)):
-            self._begin(row, position + index)
-            own = [error for error in errors if (error.get("path") or [])[:2] == ["nodes", index]]
+            if len(rows) == 1:
+                return [(rows[0], None, reason)]
+            return [found for row in rows for found in self._look_at([row])]  # one of them may be the reason
+        return [
+            (row, node, [error for error in errors if (error.get("path") or [])[:2] == ["nodes", index]])
+            for index, (row, node) in enumerate(zip(rows, data["nodes"]))
+        ]
+
+    def _prepare(self, readings, found):
+        for row, node, errors in found:
             if node:
-                self._attempt(row["name"], "everything", partial(self._read, row, node, own))
-            elif any(error.get("type") == "NOT_FOUND" for error in own):
+                readings[row["id"]] = Reading(self, row, node, errors)
+            elif isinstance(errors, Problem):
+                self._refused(row, errors)
+            elif any(error.get("type") == "NOT_FOUND" for error in errors):
                 self._mark_gone(row)
             else:
-                self._refused(row, graphql_problem(own))
+                self._refused(row, graphql_problem(errors))
+
+    # ------------------------------------------------------------------------ the repositories
 
     def _refused(self, row, reason):
         """A whole repository, by an organisation for example. Its traffic is then being lost too."""
@@ -293,55 +333,80 @@ class Collection:
             with self.store.writing():
                 self.store.save_repository({**{key: row[key] for key in ("github_id", "name")}, "no_traffic": text})
 
-    def _read(self, row, node, errors):
-        """Reads first, without holding the database, then writes everything in one transaction."""
-        refused = {error["path"][2] for error in errors if len(error["path"]) > 2}
-        if "viewerPermission" in refused:
-            node["viewerPermission"] = row["permission"]
-        reading = Reading(self, row, node, refused)
-        for error in errors:
-            what = queries.PARTS.get(error["path"][2] if len(error["path"]) > 2 else "", "some details")
-            self._failed(node["nameWithOwner"], what, graphql_problem([error]))
-        try:
-            reading.read(self.progress)
-        finally:  # what was read before GitHub asked to stop is kept
-            with self.store.writing():
-                repository = reading.save()
-            self.result.collected += 1
-            self.today.append((repository, node))
+    def _read_figures(self, readings):
+        answers = sum(len(reading.steps) + reading.past for reading in readings)
+        self.progress.plan("figures", len(readings), answers)
+        self._several(
+            (reading.name, "everything", partial(reading.read, self.progress), partial(self._save, reading))
+            for reading in readings
+        )
+
+    def _save(self, reading, complete):
+        """In one transaction: all that was read, even if GitHub asked to stop in the middle."""
+        with self.store.writing():
+            repository = reading.save()
+        self.result.collected += complete
+        self.today.append((repository, reading.node))
+        self.progress.written(repository)
 
     def _read_past(self):
-        """Last, since it may take many requests."""
-        now = self.client.now
-        found = list(filter(None, (past.work(self.store, number, node, now) for number, node in self.today)))
-        self.progress.plan(sum(part.requests(now) for parts in found for part in parts))
-        for position, parts in enumerate(found, 1):
-            name, number = parts[0].node["nameWithOwner"], parts[0].repository
-            what = {"name": f"the past of {name.split('/')[-1]}", "repository": number, "position": position}
-            for part in parts:
-                self.progress.begin(part.requests(now), part.requests(now), **what, total=len(found))
-                self._attempt(name, f"past of the {past.KINDS[part.kind]}", partial(part.read, self.client, self.store))
+        """Last, since it may take many requests. Some of those that are allowed are left to the other programs."""
+        now, allowed = self.client.now, self.client.left.get("graphql", math.inf) - past.RESERVE
+        jobs, answers, left = [], 0, Counter()
+        for number, node in self.today:
+            for part in past.work(self.store, number, node, now):
+                name, what, needed = node["nameWithOwner"], f"past of the {past.KINDS[part.kind]}", part.requests(now)
+                if part.too_long:
+                    with self.store.writing():
+                        self.store.refuse_past(number, part.kind, part.total)
+                elif part.kind != "stars" and needed > allowed:
+                    self._failed(name, what, past.LATER)
+                else:
+                    allowed -= needed if part.kind != "stars" else 0
+                    answers, left[number] = answers + needed, left[number] + 1
+                    read = partial(self._read_part, part, needed)
+                    jobs.append((name, what, read, partial(self._save_part, part, left)))
+        if jobs:
+            self.progress.plan("past", len(left), answers)
+            self._several(jobs)
+
+    def _read_part(self, part, needed):
+        with self.progress.step(needed):
+            return part.read(self.client)
+
+    def _save_part(self, part, left, found):
+        numbers, until = found
+        with self.store.writing():
+            self.store.save_past(part.repository, numbers, part.kind, until)
+        left[part.repository] -= 1
+        self.progress.written(part.repository, done=not left[part.repository])
 
 
 class Reading:
-    """Everything about one repository, before it is written."""
+    """What is read of one repository, before it is written. Only read() is called in another thread."""
 
-    def __init__(self, collection, row, node, refused):
+    def __init__(self, collection, row, node, errors):
         self.client, self.store, self.login = collection.client, collection.store, collection.login
-        self.attempt = partial(collection._attempt, node["nameWithOwner"])
-        self.failed = partial(collection._failed, node["nameWithOwner"])
-        self.row, self.node, self.name = row, node, node["nameWithOwner"]
-        self.refused = refused  # what GitHub did not tell about it
+        self.name, self.row, self.node = node["nameWithOwner"], row, node
+        self.attempt = partial(collection._attempt, self.name)
+        self.failed = partial(collection._failed, self.name)
+        self.refused = {error["path"][2] for error in errors if len(error["path"]) > 2}  # what GitHub did not tell
+        for error in errors:
+            what = queries.PARTS.get(error["path"][2] if len(error["path"]) > 2 else "", "some details")
+            self.failed(what, graphql_problem([error]))
+        if "viewerPermission" in self.refused:
+            node["viewerPermission"] = row["permission"]
         self.maintained = node.get("viewerPermission") in queries.CAN_PUSH
         self.no_traffic = "" if self.maintained else NOT_YOURS
         self.traffic, self.sources, self.activity, self.lost = {}, {}, {}, []
         self.releases = None
-
-    def read(self, progress):
-        """Each step goes on even if another one failed."""
-        steps = []
+        self.cursors = {source: self.store.cursor(row["id"], source) for source in ("issue", "pull")}
+        self.waiting = self.store.waiting(row["id"])
+        now = self.client.now
+        self.past = sum(part.requests(now) for part in past.work(self.store, row["id"], node, now))
+        self.steps = []  # about one request each
         if self.maintained:
-            steps += [
+            self.steps += [
                 ("views", partial(self._read_traffic, "views")),
                 ("clones", partial(self._read_traffic, "clones")),
                 ("referring sites", partial(self._read_sources, "referrer", "referrers")),
@@ -350,11 +415,17 @@ class Reading:
                 ("pull requests", partial(self._read_activity, "pull")),
                 ("what waits for an answer", self._look_for_the_lost),
             ]
-        if dig(self.node, "releases", "totalCount"):
-            steps.append(("releases", self._read_releases))
-        for what, action in steps:
-            progress.begin(STEPS / len(steps))
-            self.attempt(what, action)
+        if dig(node, "releases", "totalCount"):
+            self.steps.append(("releases", self._read_releases))
+
+    def read(self, progress):
+        """Each step goes on even if another one failed. Returns whether GitHub did not ask to stop before the end."""
+        with contextlib.suppress(Stop):
+            for what, action in self.steps:
+                with progress.step():
+                    self.attempt(what, action)
+            return True
+        return False
 
     def _read_traffic(self, kind):
         if self.no_traffic:  # refused a moment ago
@@ -383,8 +454,8 @@ class Reading:
             "issue": (queries.ISSUES, "issues", "lastIssue"),
             "pull": (queries.PULLS, "pullRequests", "lastPull"),
         }[source]
-        now, cursor = self.client.now, self.store.cursor(self.row["id"], source)
-        since = cursor or stamp(now - FIRST_LOOK)
+        now = self.client.now
+        since = self.cursors[source] or stamp(now - FIRST_LOOK)
         latest = max((node["updatedAt"] for node in dig(self.node, last, "nodes") or []), default="")
         events, waiting, refused = [], {}, []
         if latest >= since or last in self.refused:
@@ -418,7 +489,7 @@ class Reading:
     def _look_for_the_lost(self):
         """An issue that was deleted, transferred or made a discussion does not wait any more."""
         read = {url for _, waiting, _ in self.activity.values() for url in waiting}
-        waiting = {url.rsplit("/", 1)[-1]: url for url in self.store.waiting(self.row["id"]) if url not in read}
+        waiting = {url.rsplit("/", 1)[-1]: url for url in self.waiting if url not in read}
         if waiting:
             data, errors = self.client.graphql(queries.presence(waiting), id=self.node["id"])
             absent = {error["path"][-1] for error in errors if error.get("type") == "NOT_FOUND"}
@@ -487,9 +558,8 @@ def look_at_account(settings):
     sign_in = signin.find()
     if not sign_in:
         return Account(problem="You are not signed in to GitHub.")
-    store = open_history()
+    store, client = open_history(), Client(sign_in.token)
     try:
-        client = Client(sign_in.token)
         collection = Collection(store, client, settings, sign_in)
         organisations = collection.find_repositories()
         if client.scopes is None or client.scopes & {"repo", "public_repo"}:  # else it is known, and said below
@@ -506,6 +576,7 @@ def look_at_account(settings):
     except Problem as reason:
         return Account(origin=sign_in.origin, problem=str(reason))
     finally:
+        client.close()
         store.close()
 
 
@@ -530,7 +601,8 @@ def add_by_name(name):
     sign_in = signin.find()
     if not sign_in:
         raise Problem(NO_SIGN_IN)
-    node = find_by_name(Client(sign_in.token), found[1])
+    with contextlib.closing(Client(sign_in.token)) as client:
+        node = find_by_name(client, found[1])
     store = open_history()
     try:
         with store.writing():

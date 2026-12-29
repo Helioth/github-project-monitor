@@ -307,7 +307,8 @@ class Panel(Gtk.ScrolledWindow):
                 grid.attach(label(name, hexpand=True, tooltip_text=help_text), 0, number, 1, 1)
                 grid.attach(views, 1, number, 1, 1)
             if not rows:
-                grid.attach(label(f"Nothing in the {period}" if read else "Not known yet", dim=True), 0, 0, 1, 1)
+                text = f"Nothing in the {period}" if read else "Not known yet"
+                grid.attach(label(text, dim=True, wrap=True), 0, 0, 1, 1)
             grid.show_all()
 
     def _show_activity(self, repositories, single):

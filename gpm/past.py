@@ -9,17 +9,14 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
 from . import queries
-from .github import Problem, dig
+from .github import dig
 
 PAST_LIMIT = 50_000  # of a kind in a repository, that is 500 requests out of the 5,000 allowed in an hour
 PAGE = 100
 WEEKS = 30  # of stars in a page
 RESERVE = 1000  # requests left to the other programs
 KINDS = {"stars": "stars", "forks": "forks", "issues": "issues", "pulls": "pull requests"}
-
-
-class Later(Problem):
-    pass
+LATER = "It takes many requests. It will be read later, when GitHub allows more of them."
 
 
 def work(store, repository, node, now):
@@ -48,6 +45,10 @@ class Past:
     total: int
     since: str
 
+    @property
+    def too_long(self):
+        return self.total > PAST_LIMIT and self.kind != "stars" and not self.since
+
     def requests(self, now):
         """About how many are needed."""
         if not self.total:
@@ -57,22 +58,14 @@ class Past:
             return min((now.date() - first).days // 7, self.total) // WEEKS + 1
         return 1 if self.since or self.total > PAST_LIMIT else self.total // PAGE + 1
 
-    def read(self, client, store):
-        repository, kind, total, since = self.repository, self.kind, self.total, self.since
-        if total > PAST_LIMIT and kind != "stars" and not since:
-            with store.writing():
-                store.refuse_past(repository, kind, total)
-            return
-        left = client.left.get("graphql")
-        if kind != "stars" and left is not None and total / PAGE > left - RESERVE:
-            raise Later("It takes many requests. It will be read later, when GitHub allows more of them.")
+    def read(self, client):
+        """{kind or “kind closed”: {day: number}}, and up to when it is now known."""
         today = client.now.date().isoformat()
-        if kind == "stars":
-            found = {"stars": _stars(client, self.node["nameWithOwner"], since) if total else {}}
-        else:
-            found = _dates(client, self.node["id"], kind, since) if total else {}
-        with store.writing():
-            store.save_past(repository, found, kind, today)
+        if not self.total:
+            return {}, today
+        if self.kind == "stars":
+            return {"stars": _stars(client, self.node["nameWithOwner"], self.since)}, today
+        return _dates(client, self.node["id"], self.kind, self.since), today
 
 
 def _stars(client, name, since):

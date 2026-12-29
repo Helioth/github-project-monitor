@@ -3,6 +3,7 @@
 import contextlib
 import fcntl
 import json
+import threading
 import time
 
 from . import config
@@ -78,41 +79,62 @@ def progress():
 class Progress:
     """How far a collection is. Its share, from 0 to 1, grows at each answer of GitHub and never goes back.
 
-    It is None until the quantity of work is known. When this quantity changes, only what is left is shared out again.
+    It is None until the quantity of work is known. Each step has a part of it, given when it begins: several threads
+    read at the same time.
     """
 
     def __init__(self, started=None):
-        self.told = {"started": started, "share": None, "name": "", "repository": None, "position": 0, "total": 0}
-        self.start = self.size = self.answers = 0  # the present part: where it starts, its size, its answers
-        self.left = self.expected = 1
+        self.told = {"started": started, "share": None, "what": "", "done": 0, "total": 0, "written": []}
+        self.free, self.left = 1, 0  # the share that no step has yet, for what is left to do
+        self.lock, self.mine = threading.Lock(), threading.local()
 
-    def plan(self, left):
-        """How many requests are needed from now on, more or less."""
-        self.left = left
+    def plan(self, what, total, left):
+        """What is read from now on, of how many repositories, and in about how many requests to the end."""
+        with self.lock:
+            self.left = left
+            self._tell(what=what, done=0, total=total, share=self.told["share"] or 0)
 
-    def begin(self, weight, expected=1, **what):
-        """The next part of the work: its weight and its answers, in requests, and what it is."""
-        self.start += self.size
-        self.size = (1 - self.start) * weight / max(self.left, weight, 1)
-        self.left, self.expected, self.answers = self.left - weight, expected, 0
-        self.told.update(what)
-        self._advance()
-
-    def end(self):
-        self.start, self.size = 1, 0
-        self._advance()
+    @contextlib.contextmanager
+    def step(self, expected=1):
+        """In the thread that reads. It may need more requests than expected, or fewer."""
+        with self.lock:
+            size = self.free * expected / max(self.left, expected, 1)
+            self.free, self.left = self.free - size, self.left - expected
+        self.mine.size, self.mine.expected, self.mine.answers, self.mine.gone = size, expected, 0, 0
+        try:
+            yield
+        finally:
+            self._advance(1)
+            self.mine.size = 0
 
     def answered(self):
-        """There may be more answers than expected: each one then goes a part of the way that is left."""
-        self.answers += 1
-        if self.told["name"]:
-            self._advance()
+        """There may be more answers than expected: each one then goes a part of the way that its step has left."""
+        if getattr(self.mine, "size", 0):
+            self.mine.answers += 1
+            self._advance(self.mine.answers / max(self.mine.expected, self.mine.answers + 1))
 
-    def _advance(self):
-        self.told["share"] = self.start + self.size * self.answers / max(self.expected, self.answers + 1)
-        self.tell()
+    def _advance(self, gone):
+        """``gone`` is a share of the present step."""
+        with self.lock:
+            self._tell(share=self.told["share"] + self.mine.size * (gone - self.mine.gone))
+            self.mine.gone = gone
+
+    def written(self, repository, done=1):
+        """The figures of a repository can be shown."""
+        with self.lock:
+            self._tell(written=[*self.told["written"], repository], done=self.told["done"] + done)
+
+    def end(self):
+        with self.lock:
+            self._tell(share=1)
 
     def tell(self):
+        """That it has begun."""
+        with self.lock:
+            self._tell()
+
+    def _tell(self, **news):
+        self.told.update(news)
         if self.told["started"]:  # a real collection, that others may watch
             with contextlib.suppress(OSError):
                 config.write(progress_file(), json.dumps(self.told))

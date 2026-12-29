@@ -420,7 +420,7 @@ def _why_empty(repositories, metric):
     reasons = [r.row["no_traffic"] for r in first if r.row["no_traffic"]]
     if metric.kind != STOCK and reasons:
         return reasons[0]
-    return "Nothing is known yet. The first figures come with the next collection."
+    return "Nothing is known yet. The first figures come as soon as a collection has read them."
 
 
 def spark(repositories, key, period, today, points=16):

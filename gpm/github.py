@@ -3,15 +3,18 @@
 A request that was refused says nothing about the data: the caller must keep what it knows.
 """
 
+import base64
 import contextlib
 import http.client
 import json
 import os
 import re
+import socket
+import threading
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
@@ -22,6 +25,7 @@ API = os.environ.get("GPM_GITHUB_API", GITHUB)  # the tests have their own
 API_VERSION = "2026-03-10"
 TIMEOUT = 30
 RETRIES = 2, 6  # seconds before asking again after a temporary failure
+TOO_FAST = "GitHub asks to go slower"
 
 
 class Problem(Exception):
@@ -82,7 +86,7 @@ def _refusal(message):
 
 
 def _limit_text(headers):
-    """When the collection can go on, in local time."""
+    """When GitHub can be asked again, in local time. It has a limit for an hour, and others for a minute."""
     now = datetime.now(timezone.utc)
     wait, reset = headers.get("retry-after", ""), headers.get("x-ratelimit-reset", "")
     until = now + timedelta(minutes=1)
@@ -90,7 +94,9 @@ def _limit_text(headers):
         until = now + timedelta(seconds=int(wait))
     elif reset.isdigit():
         until = max(until, datetime.fromtimestamp(int(reset), timezone.utc))
-    return f"GitHub allows no more requests until {until.astimezone():%H:%M}."
+    if headers.get("x-ratelimit-remaining") == "0":
+        return f"GitHub allows no more requests until {until.astimezone():%H:%M}."
+    return f"{TOO_FAST}. It can be asked again at {until.astimezone():%H:%M}."
 
 
 def elsewhere():
@@ -98,23 +104,52 @@ def elsewhere():
     return "" if API == GITHUB else f"The token is sent to {API}, as asked by GPM_GITHUB_API, and not to GitHub."
 
 
-class _NoRedirection(urllib.request.HTTPRedirectHandler):
-    """A redirection would carry the token to an address that nobody checked."""
+class Pace:
+    """What GitHub works for one account in a minute, which is about the time that its answers take.
 
-    def redirect_request(self, *_):
-        return None
+    Nothing waits as long as less than ``most`` seconds were spent in the last minute.
+    """
+
+    MINUTE, LEAST = 60, 0.1  # seconds. The second one is for the shortest answers: only 900 are allowed in a minute
+
+    def __init__(self, most):
+        self.most, self.spent, self.lock = most, deque(), threading.Lock()
+
+    def wait(self):
+        """Before a request."""
+        while True:
+            with self.lock:
+                before = time.monotonic() - self.MINUTE
+                while self.spent and self.spent[0][0] <= before:
+                    self.spent.popleft()
+                if sum(seconds for _, seconds in self.spent) < self.most:
+                    return
+                pause = self.spent[0][0] - before
+            time.sleep(pause)
+
+    def spend(self, seconds):
+        """After its answer."""
+        with self.lock:
+            self.spent.append((time.monotonic(), max(seconds, self.LEAST)))
 
 
 class Client:
-    """Reads GitHub with a token, one request after the other as GitHub asks."""
+    """Reads GitHub with a token. Several threads may use it at the same time.
+
+    The connections stay open from one request to the next: opening one takes half as long as an answer. Every request
+    only reads: it can be sent twice.
+    """
 
     def __init__(self, token, pauses=RETRIES):
         self.pauses = pauses
+        # GitHub allows 90 seconds, of which 60 for GraphQL. What is being asked when they are spent comes in addition
+        self.paces = Pace(78), Pace(48)
         self.now = datetime.now(timezone.utc)  # then the clock of GitHub, after each answer
         self.scopes = None  # rights of the token, when GitHub tells them
         self.left = {}  # requests that are still allowed, for “core” (REST) and “graphql”
+        self.stopped = None  # the reason why nothing else is asked
         self.answered = lambda: None  # called after each answer
-        self._open = urllib.request.build_opener(_NoRedirection).open
+        self.idle = []  # connections that are open, and that no thread uses
         self._headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
@@ -122,33 +157,81 @@ class Client:
             "X-GitHub-Api-Version": API_VERSION,
         }
 
+    def close(self):
+        while self.idle:
+            with contextlib.suppress(IndexError):  # another thread has just taken it
+                self.idle.pop().close()
+
+    def _connect(self):
+        """Through the proxy that the environment gives, if there is one."""
+        to = urllib.parse.urlsplit(API)
+        if to.scheme == "http":  # that of the tests
+            return http.client.HTTPConnection(to.hostname, to.port, timeout=TIMEOUT)
+        proxy = urllib.request.getproxies().get("https")
+        if not proxy or urllib.request.proxy_bypass(to.hostname):
+            return http.client.HTTPSConnection(to.hostname, to.port, timeout=TIMEOUT)
+        through, headers = urllib.parse.urlsplit(proxy if "://" in proxy else f"http://{proxy}"), {}
+        if through.username:
+            words = f"{urllib.parse.unquote(through.username)}:{urllib.parse.unquote(through.password or '')}"
+            headers["Proxy-Authorization"] = f"Basic {base64.b64encode(words.encode()).decode()}"
+        connection = http.client.HTTPSConnection(through.hostname, through.port, timeout=TIMEOUT)
+        connection.set_tunnel(to.hostname, to.port, headers)
+        return connection
+
     def _ask(self, address, body=None):
         """The answer, as (data, headers). Asks again after a temporary failure."""
         for pause in (*self.pauses, None):
+            if self.stopped:  # the answer to another request
+                raise self.stopped
             try:
                 return self._ask_once(address, body)
-            except (Failed, Unreachable):
-                if pause is None:
+            except Problem as reason:
+                if pause is None or not isinstance(reason, (Failed, Unreachable)):
+                    if isinstance(reason, Stop):
+                        self.stopped = reason
                     raise
                 time.sleep(pause)
 
     def _ask_once(self, address, body):
-        data = None if body is None else json.dumps(body).encode()
+        paces = self.paces if body else self.paces[:1]
+        for pace in paces:
+            pace.wait()
+        start = time.monotonic()
         try:
-            with self._open(urllib.request.Request(address, data, self._headers), timeout=TIMEOUT) as answer:
-                content, headers = answer.read(), _lower(answer.headers)
-        except urllib.error.HTTPError as error:
-            with error:
-                raise problem(error.code, _lower(error.headers), _message(error)) from None
-        except (OSError, http.client.HTTPException) as error:
-            reason = getattr(error, "reason", None) or error
-            raise Unreachable(f"GitHub could not be reached ({reason}).") from None
+            status, headers, content = self._exchange(address, json.dumps(body).encode() if body else None)
+        finally:
+            for pace in paces:
+                pace.spend(time.monotonic() - start)
+        if not 200 <= status < 300:  # a redirection too: it would carry the token to an address that nobody checked
+            raise problem(status, headers, _message(content))
         self._listen(headers)
         self.answered()
         try:
             return (json.loads(content) if content else None), headers
         except ValueError:
             raise Failed("GitHub gave an answer that cannot be read.") from None
+
+    def _exchange(self, address, data):
+        """The status, the headers and the content of an answer."""
+        place = f"/{address.split('/', 3)[3]}"
+        headers = {**self._headers, "Content-Type": "application/json"} if data else self._headers
+        while True:
+            try:
+                connection, kept = self.idle.pop(), True
+            except IndexError:
+                connection, kept = self._connect(), False
+            try:
+                connection.request("POST" if data else "GET", place, data, headers)
+                answer = connection.getresponse()
+                content = answer.read()
+            except (OSError, http.client.HTTPException) as error:
+                connection.close()
+                self.close()  # the others are probably in the same state
+                if kept and not isinstance(error, socket.timeout):  # GitHub had closed it meanwhile
+                    continue
+                raise Unreachable(f"GitHub could not be reached ({error}).") from None
+            self.idle.append(connection)
+            return answer.status, _lower(answer.headers), content
 
     def _listen(self, headers):
         with contextlib.suppress(KeyError, TypeError, ValueError):
@@ -180,7 +263,8 @@ class Client:
         answer = answer or {}
         errors = answer.get("errors") or []
         if any(error.get("type") == "RATE_LIMITED" for error in errors):
-            raise RateLimited(_limit_text(headers))
+            self.stopped = RateLimited(_limit_text(headers))
+            raise self.stopped
         if not answer.get("data"):
             raise graphql_problem(errors)
         return answer["data"], errors
@@ -225,8 +309,8 @@ def _lower(headers):
     return {name.lower(): value for name, value in (headers or {}).items()}
 
 
-def _message(error):
+def _message(content):
     try:
-        return str(json.loads(error.read()).get("message", ""))
-    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+        return str(json.loads(content).get("message", ""))
+    except (ValueError, AttributeError):
         return ""

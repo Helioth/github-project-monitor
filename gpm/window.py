@@ -289,16 +289,16 @@ class Window(Gtk.ApplicationWindow):
         except OSError as error:
             say(self, "The settings could not be written", words.reason(error))
 
-    def reload(self, only=None):
-        """Reads the history again, or that of one repository. The selection and the position are kept."""
+    def reload(self, only=()):
+        """Reads the history again, or that of some repositories. The selection and the position are kept."""
         if not self.store.is_current():
             self._open()
             return
         self.today = datetime.now(timezone.utc).date()
         rows = {row["id"]: row for row in self.store.repositories()}
-        if only in rows:
-            read = figures.read(self.store, rows[only])
-            self.repositories = [read if known.id == only else known for known in self.repositories]
+        if only:
+            read = {number: figures.read(self.store, rows[number]) for number in only if number in rows}
+            self.repositories = [read.get(known.id, known) for known in self.repositories]
         else:
             self.repositories = figures.load(self.store, self.settings)
         names = {}
@@ -481,10 +481,11 @@ class Window(Gtk.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     def _tell_progress(self, told):
-        """The figures of a repository are shown as soon as the next one is being read."""
-        text, share, step = "Looking at GitHub…", told.get("share"), told.get("name")
-        if step:
-            text = f"Reading {step}, {told['position']} of {told['total']}"
+        """The figures of a repository are shown as soon as they are written."""
+        text, share, total = "Looking at GitHub…", told.get("share"), told.get("total")
+        if total:
+            several = words.plural(total, "repository", "repositories")
+            text = f"Reading the {told['what']}, {told['done']} of {several}"
         if told != self.told:
             self.run, self.moved = told.get("started"), time.monotonic()
         elif time.monotonic() - self.moved > SLOW:
@@ -495,8 +496,10 @@ class Window(Gtk.ApplicationWindow):
         self.updated.set_tooltip_text(text)
         if self.preferences:
             self.preferences.show_collection(text, share)
-        if step and step != former.get("name"):
-            self.reload(only=former.get("repository"))
+        if total and not former.get("total"):
+            self.reload()  # those that were just listed
+        elif told.get("written", []) != former.get("written", []):
+            self.reload(only=set(told["written"][len(former["written"]) :]))
 
     def _collect_if_stale(self):
         """Without being asked, but not again and again after a failure."""

@@ -3,10 +3,12 @@
 import contextlib
 import io
 import os
+import random
 import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from datetime import timedelta
@@ -15,6 +17,7 @@ from unittest import mock
 from fake_github import NO_RIGHT, FakeGitHub, issue, release, review, word
 from helpers import ROOT, TestCase
 
+from gpm import collect as collect_module
 from gpm import command, config, figures, github, past, running, signin, words
 from gpm.collect import NOT_YOURS, add_by_name, collect, look_at_account
 from gpm.opening import open_history
@@ -79,21 +82,37 @@ class Refusals(Collections):
         return self.rows("SELECT day, stars, downloads, issues FROM counts ORDER BY day, repository")
 
     def test_rate_limit_in_the_middle(self):
+        """What was read is kept. Nothing else is asked, and what was not read does not become zero."""
         self.three()
         before, waiting = self.counts(), self.attention()
         self.assertEqual(before, [("2026-06-15", 5, 150, 1)] * 3)
         self.assertEqual(len(waiting), 3)
         self.fake.advance(days=1)
+        for number in range(3):
+            self.fake.repositories[f"octo/r{number}"]["views"][self.fake.day(1)] = (20, 6)
         self.fake.requests.clear()
-        self.fake.limit_after = 8  # during the first repository
+        self.fake.held = self.until_the_first_one_is_read
         result = self.collect(clean=False)
         self.assertTrue(result.problem.startswith(LIMIT), result.problem)
-        self.assertEqual(result.collected, 1)
+        self.assertEqual((result.followed, result.collected), (3, 1))
         self.assertEqual(self.counts()[:3], before)
         self.assertNotIn(0, [value for row in self.counts() for value in row])
         self.assertEqual(self.attention(), waiting)
-        self.assertEqual(self.traffic("octo/r2"), {"2026-06-14": (10, 3, 4, 2)})
-        self.assertLess(len(self.fake.requests), 12, "the collection went on in spite of the limit")
+        known = {"2026-06-14": (10, 3, 4, 2)}
+        self.assertEqual(self.traffic("octo/r2"), known)
+        self.assertEqual(self.traffic("octo/r0"), {**known, "2026-06-15": (20, 6, 0, 0)})
+        asked = [name for name in self.fake.requests if "/r1/" in name or "/r2/" in name]
+        self.assertEqual(sorted(asked), [f"/repos/octo/r{number}/traffic/views" for number in (1, 2)])
+
+    def until_the_first_one_is_read(self, name):
+        """The two others wait for it, then GitHub refuses them."""
+        last = "/repos/octo/r0/releases"
+        if "/r0/" in name or "traffic" not in name:
+            return False
+        if last not in self.fake.requests or last in self.fake.busy:
+            return True
+        self.fake.limit_after = 0
+        return False
 
     def test_rate_limit_from_the_first_request(self):
         self.three()
@@ -109,8 +128,11 @@ class Refusals(Collections):
         self.assertIn(LIMIT, run[2])
 
     def test_secondary_limit(self):
-        self.assertIsInstance(github.problem(403, {}, "You have exceeded a secondary rate limit"), github.RateLimited)
-        self.assertIsInstance(github.problem(429, {"retry-after": "60"}, ""), github.RateLimited)
+        for refusal in (403, {}, "You have exceeded a secondary rate limit"), (429, {"retry-after": "60"}, ""):
+            reason = github.problem(*refusal)
+            self.assertIsInstance(reason, github.RateLimited)
+            self.assertTrue(str(reason).startswith(github.TOO_FAST), reason)
+        self.assertTrue(str(github.problem(403, {"x-ratelimit-remaining": "0"}, "")).startswith(LIMIT))
 
     def test_one_kind_of_data_fails(self):
         self.three()
@@ -402,7 +424,7 @@ class Rights(Collections):
         self.fake.add("octo/tool", stars={"2026-01-01": 5}, issues=[issue("alice", self.fake.ago(days=3))])
         self.fake.failures = {"stargazers|^issues$": NO_RIGHT}
         found = [failure[1] for failure in self.collect(clean=False).failures]
-        self.assertEqual(found, ["past of the stars", "past of the issues"])
+        self.assertEqual(found, ["past of the issues", "past of the stars"])
 
     def test_organisations_that_cannot_be_listed(self):
         """Those that are followed are read all the same, and the preferences say it."""
@@ -1055,14 +1077,137 @@ class Repositories(Collections):
         self.assertEqual((result.followed, result.collected), (23, 23))
 
 
+class Several(Collections):
+    """Several repositories are read at the same time. The history is the same as with one after the other."""
+
+    def many(self, number):
+        ago, talk = self.fake.ago, [word("alice", self.fake.ago(hours=2)), word("octo", self.fake.ago(hours=1))]
+        for n in range(number):
+            name = f"octo/r{n:02}"
+            closed = [ago(hours=1) if d % 2 else None for d in range(n % 4)]
+            self.fake.add(
+                name,
+                stars={self.fake.day(40): n}, forks=[self.fake.day(9)] * (n % 3), watchers=n,
+                views={self.fake.day(d): (n + d, d) for d in range(1, 14)}, clones={self.fake.day(2): (n, 1)},
+                referrers=[{"referrer": "example.org", "count": n + 1, "uniques": 1}],
+                paths=[{"path": f"/{name}", "count": 3, "uniques": 1}],
+                releases=[release("v1", "2026-02-01", n)] * (n % 2), tests="FAILURE" if n % 7 == 0 else None,
+                issues=[issue("bob", ago(days=d), talk, name=name, closed=end) for d, end in enumerate(closed)],
+                pulls=[issue("carol", ago(days=3), name=name)] * (n % 5 == 0),
+            )  # fmt: skip
+
+    def tables(self):
+        """All that is known, without the dates of the collections and the numbers that only depend on the order."""
+        found = {}
+        store = open_history()
+        for (name,) in store.connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
+            columns = [row[1] for row in store.connection.execute(f"PRAGMA table_info({name})")]
+            shown = [c for c in columns if (name, c) not in {("runs", "started"), ("runs", "finished")}]
+            rows = store.connection.execute(f"SELECT {', '.join(shown)} FROM {name}").fetchall()
+            found[name] = sorted((tuple(row) for row in rows), key=repr)
+        store.close()
+        return found
+
+    def at_once(self):
+        """How many repositories are read at the same time, for their traffic."""
+        found, refusal = [], self.fake.refusal
+
+        def counted(name):
+            found.append(sum("/traffic/" in name for name in self.fake.busy))
+            return refusal(name)
+
+        with mock.patch.object(self.fake, "refusal", counted):
+            result = self.collect(clean=False)
+        return max(found), result
+
+    def test_the_same_history_as_one_after_the_other(self):
+        self.many(24)
+        self.fake.repositories["octo/r03"]["permission"] = "READ"
+        self.fake.repositories["octo/r05"]["forbidden"] = ["issues", "defaultBranchRef"]
+        self.fake.failures = {"/r07/traffic": NO_RIGHT, "/r09/releases": (502, "Bad gateway")}
+        chance, answer = random.Random(3), self.fake.refusal
+        self.replace(self.fake, "refusal", lambda name: time.sleep(chance.random() / 100) or answer(name))
+        found = []
+        for several in (1, collect_module.SEVERAL, collect_module.SEVERAL):
+            self.replace(collect_module, "SEVERAL", several)
+            shutil.rmtree(self.folder / "data", ignore_errors=True)
+            now, tables = self.fake.now, []
+            for _ in range(2):  # the first day, then the next one
+                result = self.collect(clean=False)
+                self.assertEqual((result.problem, result.followed, result.collected), ("", 24, 24))
+                tables.append(self.tables())
+                self.fake.advance(days=1)
+            self.fake.now = now
+            found.append((tables, result.failures))
+        self.assertGreater(sum(map(len, found[0][0][1].values())), 800)
+        self.assertEqual(found[0], found[1])
+        self.assertEqual(found[1], found[2])
+
+    def test_one_thread_for_each_repository(self):
+        self.fake.delay = 0.03
+        self.fake.add("octo/r0")
+        self.assertEqual(self.at_once()[0], 1)
+        for number in range(1, 5):
+            self.fake.add(f"octo/r{number}")
+        self.assertEqual(self.at_once()[0], 5)
+        for number in range(5, 40):
+            self.fake.add(f"octo/r{number}")
+        self.assertEqual(self.at_once()[0], collect_module.SEVERAL)
+        self.assertLessEqual(self.fake.most, collect_module.SEVERAL)
+
+    def test_one_at_a_time_after_github_asked_to_go_slower(self):
+        for number in range(5):
+            self.fake.add(f"octo/r{number}")
+        self.fake.delay = 0.02
+        self.fake.failures = {"/traffic/": (403, "You have exceeded a secondary rate limit")}
+        most, result = self.at_once()
+        self.assertTrue(result.problem.startswith(github.TOO_FAST), result.problem)
+        self.assertEqual((most, result.collected, len(self.rows("SELECT * FROM traffic"))), (5, 0, 0))
+        self.fake.failures = {}
+        for _ in range(3):
+            most, result = self.at_once()
+            self.assertEqual((most, result.problem, result.collected), (1, "", 5))
+        store = open_history()
+        with store.writing():
+            store.connection.execute("UPDATE runs SET started = '2020-01-01T00:00:00Z'")
+        store.close()
+        self.assertEqual(self.at_once()[0], 5, "not for ever")
+
+    def test_nothing_is_asked_for_nothing(self):
+        """The disk is full in the middle: those that are being read stop too."""
+        self.many(40)
+        save, written = Store.save_counts, []
+
+        def full(store, repository, *values):
+            written.append(repository)
+            if len(written) > 5:
+                raise sqlite3.OperationalError("database or disk is full")
+            save(store, repository, *values)
+
+        self.replace(Store, "save_counts", full)
+        self.fake.delay = 0.01
+        with self.assertRaises(sqlite3.OperationalError):
+            self.collect()
+        self.assertFalse([one.name for one in threading.enumerate() if "ThreadPool" in one.name])
+        self.assertEqual(self.rows("SELECT count(*) FROM counts"), [(5,)])
+        run = self.rows("SELECT followed, collected, problem FROM runs")
+        self.assertEqual(run, [(40, 5, "The program failed: database or disk is full.")])
+        self.assertLess(sum("/traffic/views" in name for name in self.fake.requests), 5 + 2 * collect_module.SEVERAL)
+
+
 class Progress(Collections):
     """What the bar of the window shows: it only grows, at each answer of GitHub, and reaches its end."""
 
     def setUp(self):
         super().setUp()
         self.told = []
-        tell = running.Progress.tell
-        self.replace(running.Progress, "tell", lambda told: (tell(told), self.told.append(running.progress())))
+        tell = running.Progress._tell
+
+        def told(progress, **news):
+            tell(progress, **news)
+            self.told.append(running.progress())
+
+        self.replace(running.Progress, "_tell", told)
 
     def check(self, repositories):
         self.told.clear()
@@ -1072,29 +1217,34 @@ class Progress(Collections):
         known = shares[shares.count(None) :]
         self.assertEqual(shares[: shares.count(None)], [None] * shares.count(None), "it goes back")
         self.assertEqual((known[0], known[-1], known), (0, 1, sorted(known)))
-        self.assertGreater(len(set(known)), len(self.fake.requests) - 6 - repositories // 5)
+        before = 4 + self.fake.requests.count("details")
+        self.assertGreater(len(set(known)), len(self.fake.requests) - before)
         self.assertLess(max(after - before for before, after in zip(known, known[1:])), 0.4 / repositories**0.5)
-        return [told for told in self.told if told["name"]]
+        return [told for told in self.told if told["total"]]
 
     def test_one_repository_with_a_long_past(self):
         issues = [issue("alice", self.fake.ago(days=n % 300), closed=self.fake.ago()) for n in range(720)]
         self.fake.add("octo/tool", issues=issues, forks=["2026-01-01"], stars={"2026-01-01": 5})
         told = self.check(1)
-        self.assertEqual({(one["name"], one["position"], one["total"]) for one in told},
-                         {("tool", 1, 1), ("the past of tool", 1, 1)})  # fmt: skip
-        day = max(one["share"] for one in told if one["name"] == "tool")
+        self.assertEqual({(one["what"], one["done"], one["total"]) for one in told},
+                         {("figures", 0, 1), ("figures", 1, 1), ("past", 0, 1), ("past", 1, 1)})  # fmt: skip
+        day = max(one["share"] for one in told if one["what"] == "figures")
         self.assertGreater(1 - day, 0.4, "eight pages of issues weigh more than a single request")
         self.fake.advance(days=1)
-        self.assertEqual({one["name"] for one in self.check(1)}, {"tool"})
+        self.assertEqual({one["what"] for one in self.check(1)}, {"figures"})
 
     def test_forty_repositories(self):
         for number in range(40):
             values = {"permission": "READ"} if number % 9 == 8 else {"releases": [release("v1", "2026-02-01", 3)]}
             self.fake.add(f"octo/r{number:02}", stars={"2026-01-01": number}, **values)
         told = self.check(40)
-        positions = [one["position"] for one in told if "past" not in one["name"]]
-        self.assertEqual((sorted(set(positions)), positions), (list(range(1, 41)), sorted(positions)))
-        self.assertTrue(all(one["total"] == 40 for one in told if "past" not in one["name"]))
+        for what in ("figures", "past"):
+            done = [one["done"] for one in told if one["what"] == what]
+            self.assertEqual((sorted(set(done)), done), (list(range(41)), sorted(done)))
+            self.assertEqual({one["total"] for one in told if one["what"] == what}, {40})
+        numbers = [number for (number,) in self.rows("SELECT id FROM repositories")]
+        written = told[-1]["written"]
+        self.assertEqual((sorted(written[:40]), len(written)), (sorted(numbers), 40 * 5), "each one when it is known")
 
     def test_what_fails_does_not_make_it_go_back(self):
         for number in range(4):
@@ -1111,7 +1261,7 @@ class Progress(Collections):
 
     def test_what_a_killed_collection_told_is_not_shown_again(self):
         self.fake.add("octo/tool")
-        config.write(running.progress_file(), '{"share": 0.9, "name": "tool"}')
+        config.write(running.progress_file(), '{"share": 0.9, "total": 1}')
         self.assertIsNone(running.progress())
         with running.collection():
             self.assertIsNone(running.progress())
@@ -1144,19 +1294,19 @@ class Concurrency(Collections):
         self.assertIsNone(running.progress())
 
     def test_killed_in_the_middle(self):
+        """A repository is written at once or not at all."""
         for number in range(3):
             self.fake.add(f"octo/r{number}", views={self.fake.day(1): (3, 1)})
-        self.fake.delay = 0.1
+        self.fake.held = lambda name: "/r0/" not in name and "popular/paths" in name
         process = self.start()
-        while "/repos/octo/r1/traffic/clones" not in self.fake.requests:
+        while len((running.progress() or {}).get("written", [])) < 1 or len(self.fake.busy) < 2:
             time.sleep(0.01)
         process.kill()
         process.communicate()
         self.assertIsNone(running.progress())
-        self.assertEqual(
-            self.rows("SELECT count(*) FROM counts"), [(1,)], "a repository is written at once or not at all"
-        )
-        self.fake.delay = 0
+        self.assertEqual(self.rows("SELECT name FROM counts JOIN repositories ON id = repository"), [("octo/r0",)])
+        self.assertEqual(self.rows("SELECT count(*), sum(views) FROM traffic"), [(14, 3)])
+        self.fake.held = lambda name: False
         self.assertEqual(self.collect().collected, 3)
 
     def test_writing_does_not_wait_for_the_network(self):
