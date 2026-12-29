@@ -28,8 +28,10 @@ cd github-project-monitor
 ./install.sh
 ```
 
-`install.sh` asks before it installs what is missing (Python 3.9 or later, GTK 3, GitHub CLI), then adds the program to the menu of your account. It also works from the ZIP archive of GitHub, but only a clone receives the updates, which are in the menu under **About**.
+`install.sh` asks before it installs what is missing (Python 3.9 or later, GTK 3, GitHub CLI), then adds the program to the menu of your desktop, among the development tools. `./github_project_monitor.py` starts it too.
 
+- The program stays in this folder: keep it. Its updates are in its own menu, under **About**.
+- It also works from the ZIP archive of GitHub. The program is then copied to `~/.local/share/github-project-monitor/program`, and does not receive the updates.
 - Only one copy of the program is the installed one. In another copy, `install.sh` names it and asks before it takes its place.
 - To remove it: `./install.sh --uninstall`. The history and the settings are kept.
 
@@ -84,5 +86,7 @@ Everything stays on your computer. The program talks to GitHub only, reads and n
 ```
 
 ## More
+
+A question, a problem, an idea? [Open an issue](https://github.com/Helioth/github-project-monitor/issues).
 
 [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT licence](LICENSE). By Helioth.
