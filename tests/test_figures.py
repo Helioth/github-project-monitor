@@ -30,6 +30,12 @@ class Figures(unittest.TestCase):
     def figure(self, key, *repositories, period="30"):
         return figures.figure(list(repositories), key, period, TODAY)
 
+    def test_who_maintains_it(self):
+        """GitHub tells it. Until then, it is supposed to be you."""
+        for permission, yours in (("ADMIN", True), ("WRITE", True), ("TRIAGE", False), ("READ", False), (None, True)):
+            repository = figures.Repository(1, "octo/tool", {"permission": permission}, figures.OLDEST)
+            self.assertEqual(repository.maintained, yours, permission)
+
     def test_views_are_added_and_visitors_are_not(self):
         tool = repository(views=daily(60, 10), visitors=daily(60, 4))
         self.assertEqual(self.figure("views", tool).value, "290")  # today is not known yet
