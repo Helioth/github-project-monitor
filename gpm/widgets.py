@@ -174,6 +174,8 @@ class Split(Gtk.Paned):
         self.usual, self.size, self.vertical, self.kept_first = usual, size, vertical, kept is first
         self.pack1(first, resize=False, shrink=False)  # GTK then leaves the line where it is put
         self.pack2(second, resize=True, shrink=False)
+        # The Tab key: GTK would begin with the smallest part. This is deprecated, but nothing else does it
+        self.set_focus_chain([first, second])
         self.placed = self.wanted = None  # where the line is, and what was asked for
         self.on_change = lambda: None  # what to do once its size was chosen, or forgotten
 

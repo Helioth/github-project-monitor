@@ -412,6 +412,20 @@ class Sizes(Windows):
         window.destroy()
         self.assertEqual({key: config.load()["layout"][key] for key in ("list", "lists")}, {"list": 0, "lists": 0})
 
+    def test_the_tab_key_goes_down(self):  # Q9
+        """From the figures to the chart, then to the activity, whatever the height of each."""
+        self.history(9, 60)
+        window = self.open(1100, 860)
+        chart, lists = window.panel.split.get_children()
+        for pixels in (0, 150):
+            self.drag(window.panel.split, pixels)
+            window.panel.tiles["pulls"].grab_focus()  # the last one
+            met = []
+            for _ in range(3):
+                window.child_focus(Gtk.DirectionType.TAB_FORWARD)
+                met += [one for one in (chart, lists) if window.get_focus().is_ancestor(one)]
+            self.assertEqual(met, [chart, chart, lists])  # its unit, the chart itself, the last event
+
     def test_a_part_never_disappears(self):
         self.history(9, 60)
         self.settings["layout"] = {"width": 1100, "height": 720, "list": 5000, "lists": 5000}
