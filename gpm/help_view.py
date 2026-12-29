@@ -13,6 +13,13 @@ from .widgets import box, label, open_page, scrolled
 GUIDE = "docs/how-it-works.md"  # each part of it has its line on the left; so has each of the others as a whole
 OTHERS = "CHANGELOG.md", "SECURITY.md"
 SIZES = {1: "x-large", 2: "x-large", 3: "large"}
+READ_ON = {  # the keyboard is on the left: there, these keys would go to other parts
+    Gdk.KEY_Page_Down: Gtk.ScrollType.PAGE_DOWN,
+    Gdk.KEY_KP_Page_Down: Gtk.ScrollType.PAGE_DOWN,
+    Gdk.KEY_space: Gtk.ScrollType.PAGE_DOWN,
+    Gdk.KEY_Page_Up: Gtk.ScrollType.PAGE_UP,
+    Gdk.KEY_KP_Page_Up: Gtk.ScrollType.PAGE_UP,
+}
 
 
 class HelpWindow(Gtk.Window):
@@ -35,6 +42,8 @@ class HelpWindow(Gtk.Window):
         keys = Gtk.AccelGroup()
         self.add_accel_group(keys)
         keys.connect(Gdk.KEY_Escape, 0, Gtk.AccelFlags.VISIBLE, lambda *_: self.destroy() or True)
+        for key, step in READ_ON.items():
+            keys.connect(key, 0, Gtk.AccelFlags.VISIBLE, lambda *_, step=step: self._read_on(step))
         self.show_all()
         self.show_section(next(iter(self.parts), ""))
 
@@ -43,6 +52,7 @@ class HelpWindow(Gtk.Window):
             row = self.index.get_row_at_index(list(self.parts).index(title))
             self.index.select_row(None)  # it may be the one that is selected, while something else is read
             self.index.select_row(row)
+            row.grab_focus()  # the arrow keys go on from there
 
     def _go_to(self, row):
         def scroll():
@@ -52,6 +62,10 @@ class HelpWindow(Gtk.Window):
 
         if row:
             GLib.idle_add(scroll, priority=GLib.PRIORITY_LOW)  # once everything has its place
+
+    def _read_on(self, step):
+        self.scroll.emit("scroll-child", step, False)
+        return True
 
     # ------------------------------------------------------------------------ the documents
 

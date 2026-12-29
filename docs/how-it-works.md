@@ -15,7 +15,7 @@ The same text is in the program, under Menu › Help (F1).
 
 | Key | What it does |
 | --- | --- |
-| F1 | opens this help |
+| F1 | opens this help; Page Down, or Space, and Page Up read on in it |
 | F5 | collects now |
 | Ctrl+F | goes to the search; Enter chooses the first repository that was found, Escape shows all of them again |
 | Ctrl+, | opens the preferences |

@@ -833,6 +833,28 @@ class Help(Windows):
         Gtk.accel_groups_activate(window.help, Gdk.KEY_Escape, 0)
         self.assertIsNone(window.help)
 
+    def test_with_the_keyboard_only(self):
+        """Some parts are longer than the page."""
+        self.history(1, 3)
+        window = self.open()
+        window.show_preferences("Local clones")
+        self.addCleanup(lambda: window.preferences and window.preferences.destroy())
+        find_button(window.preferences, "Help").clicked()
+        pages, bar = window.help, window.help.scroll.get_vadjustment()
+        settle()
+        shown = pages.index.get_selected_row()
+        self.assertEqual((shown.title, pages.get_focus()), ("Local clones", shown))
+        Gtk.bindings_activate(pages.index, Gdk.KEY_Down, 0)
+        shown = pages.index.get_row_at_index(shown.get_index() + 1)
+        self.assertIs(pages.index.get_selected_row(), shown)
+        settle()
+        for key, pages_down in ((Gdk.KEY_Page_Down, 1), (Gdk.KEY_space, 1), (Gdk.KEY_Page_Up, -1)):
+            wanted = bar.get_value() + pages_down * bar.get_page_increment()
+            Gtk.accel_groups_activate(pages, key, 0)
+            wait(lambda wanted=wanted: abs(bar.get_value() - wanted) < 1)
+            self.assertIs(pages.index.get_selected_row(), shown, "it is read further")
+            settle()
+
     def test_links(self):
         self.history(1, 3)
         window = self.open()
