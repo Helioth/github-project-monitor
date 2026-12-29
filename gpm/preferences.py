@@ -106,6 +106,7 @@ class Preferences(Gtk.Dialog):
     def __init__(self, main, page=""):
         super().__init__(title="Preferences", transient_for=main, destroy_with_parent=True)
         self.main, self.settings, self.store = main, main.settings, main.store
+        self.set_modal(not self.settings["ready"])  # the page of the first start asks for the same things
         self.set_border_width(8)
         self.working = False  # an export or an import must not be interrupted
         self.connect("response", lambda *_: self.working or self.destroy())
@@ -409,7 +410,7 @@ class Preferences(Gtk.Dialog):
         self.daily.connect("notify::active", lambda *_: self._daily_changed())
         for combo in (self.hour, self.minute):
             combo.connect("changed", lambda *_: self._daily_changed())
-        in_background(self, schedule.state, self._schedule_read)
+        in_background(self, schedule.state, self.show_schedule)
 
     def show_collection(self, text, share=None):
         """Called by the window while it follows a collection, whoever started it, then with no text at its end."""
@@ -437,7 +438,10 @@ class Preferences(Gtk.Dialog):
         lines.append(figures.health(self.main.repositories, self.main.today))
         return "\n".join(lines)
 
-    def _schedule_read(self, state):
+    def show_schedule(self, state):
+        """Also called by the window each time that it has read it: a button of its messages can change it."""
+        if self.changes:  # what it was before; the window will read it again
+            return
         self.reading = True
         if isinstance(state, schedule.State):
             hour, minute = (state.time or schedule.usual_time(self.settings)).split(":")
@@ -492,8 +496,7 @@ class Preferences(Gtk.Dialog):
             if isinstance(problem, Exception):
                 say(self, "The daily collection was not changed", str(problem))
             if not self.changes:
-                in_background(self, schedule.state, self._schedule_read)  # what it is now, whatever was asked
-                self.main.settings_changed("daily")
+                self.main.settings_changed("daily")  # it reads what it is now, whatever was asked, and tells it here
 
         in_background(self, work, done)
 
@@ -723,7 +726,7 @@ class Preferences(Gtk.Dialog):
             text = f"The copy made before is {words.path(result[1])}"
             rows = [row for row in self.store.repositories() if row["id"] in result[0].received]
             unseen = [row["name"] for row in rows if not config.is_followed(row, self.settings, self.store.login())]
-            if unseen:
+            if unseen and self.settings["ready"]:  # else they are chosen on the page of the first start
                 text += f"\nNot followed, so not in the window: {words.names(unseen)}. See Preferences › Repositories."
             say(self, "The history was imported", text)
             self.main.reload()  # last: it may close the preferences

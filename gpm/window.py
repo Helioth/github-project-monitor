@@ -65,6 +65,7 @@ class Window(Gtk.ApplicationWindow):
         self.preferences = self.help = None  # their windows, while they are open
         self.tried = None  # when this window last started a collection
         self.again = False  # whether another one must follow it
+        self.searches = 0  # how many times the clones were looked for, or should have been, since the last answer
         self.failure = self.unrecorded = ""  # why it failed, if it could not write it in the history
         self.stopped = None  # the repository that was followed until its menu was used
         self.repositories, self.selected, self.scheduled = [], None, None
@@ -86,8 +87,9 @@ class Window(Gtk.ApplicationWindow):
 
         If it cannot be shown, it is opened ``thorough``: something in it may be wrong that SQLite does not see.
         """
-        if self.preferences:
-            self.preferences.destroy()  # they have this history, or none
+        for one in self.preferences, self.stack.get_child_by_name("first run"):
+            if one:
+                one.destroy()  # it has this history, or none
         self._close()
         try:
             self.store = open_history(thorough=thorough)
@@ -273,8 +275,9 @@ class Window(Gtk.ApplicationWindow):
     def _first_run_finished(self):
         self.settings["ready"] = True
         self._save_settings()
+        page = self.stack.get_child_by_name("first run")
         self._show_content()
-        self.stack.get_child_by_name("first run").destroy()
+        page.destroy()
 
     def _show_content(self):
         self.actions.clones = clones.remembered()
@@ -298,6 +301,8 @@ class Window(Gtk.ApplicationWindow):
         if not self.store.is_current():
             self._open()
             return
+        if not self.settings["ready"]:
+            return  # the page of the first start stays until “Start”, also after an import
         self.today = datetime.now(timezone.utc).date()
         rows = {row["id"]: row for row in self.store.repositories()}
         if only:
@@ -576,6 +581,8 @@ class Window(Gtk.ApplicationWindow):
     def _schedule_read(self, state):
         self.scheduled = state if isinstance(state, schedule.State) else None
         self._show_message()
+        if self.preferences:
+            self.preferences.show_schedule(state)
 
     def _show_message(self):
         """One message at a time; nothing if everything is fine."""
@@ -666,15 +673,19 @@ class Window(Gtk.ApplicationWindow):
         """From another program, which may have changed the clone that is shown, or made one that it was asked for."""
         if not (self.is_active() and self.store and self.repositories):
             return
-        if any(one.id in self.actions.asked and not self.actions.found(one) for one in self.repositories):
+        if any(map(self.actions.is_awaited, self.repositories)):
             self.find_clones()
         else:
             self.panel.show_clone()
 
     def find_clones(self):
-        """Looks for the local clones in the background."""
+        """Looks for the local clones in the background, which can take seconds: never twice at the same time."""
+        self.searches += 1
+        if self.searches > 1:
+            return  # another one will follow, in the folders of that time
 
         def found(result):
+            again, self.searches = self.searches > 1, 0
             if isinstance(result, dict):
                 clones.remember(result)
                 self.actions.clones = result
@@ -682,6 +693,8 @@ class Window(Gtk.ApplicationWindow):
                     self.panel.show_clone()
             if self.preferences:
                 self.preferences.show_clones()
+            if again:
+                self.find_clones()
 
         folders = list(self.settings["folders"])
         in_background(self, lambda: clones.find(folders), found)
@@ -701,7 +714,8 @@ class Window(Gtk.ApplicationWindow):
         elif key == "daily":
             in_background(self, schedule.state, self._schedule_read)
         elif key == "columns":
-            self._show_list()
+            if self.stack.get_visible_child_name() == "content":
+                self._show_list()
             self.paned.forget()  # all of them are shown, also after the line was dragged
         elif key in ("repositories", "accounts", "private", "forks", "archived") and self.settings["ready"]:
             self.followed_changed(unlisted)
@@ -715,6 +729,9 @@ class Window(Gtk.ApplicationWindow):
 
         def closed(*_):
             self.preferences = None
+            first = self.stack.get_child_by_name("first run")
+            if first:
+                first.look_again()
 
         self.preferences.connect("destroy", closed)
 

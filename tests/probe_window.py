@@ -12,6 +12,8 @@ import os
 import re
 import shutil
 import sqlite3
+import threading
+import time
 import unittest
 import zipfile
 from datetime import datetime, timedelta
@@ -136,6 +138,140 @@ class FirstStart(Windows):
         self.assertIn("7", window.panel.tiles["stars"].value.get_text())
         self.picture(window, "first-3-figures")
         self.assertTrue(config.load()["ready"])
+
+    def test_signed_in_from_a_terminal(self):
+        """What GitHub CLI has written is looked at when the user comes back, and only then: this can ask for the
+        password of the keyring, each time."""
+        self.settings["ready"] = False
+        self.fake.add("octo/tool")
+        window = self.open()
+        page = window.stack.get_visible_child()
+        window.show_preferences("Account")
+        boxes = page.sign_in, window.preferences.sign_in
+        for box in boxes:
+            wait(lambda box=box: "not signed in" in box.state.get_text())
+        looks, look = [], choices.look_at_account
+        self.replace(choices, "look_at_account", lambda settings: looks.append(settings) or look(settings))
+
+        def come_back():
+            for one in filter(None, (window, window.preferences)):
+                one.notify("is-active")
+            settle()
+            return len(looks)
+
+        self.assertEqual(come_back(), 0, "nothing has changed")
+        os.environ["FAKE_GH"] = "invented"
+        written = self.folder / "config" / "gh" / "hosts.yml"
+        written.parent.mkdir()
+        written.write_text("github.com:\n")
+        self.assertEqual(come_back(), 2)
+        for box in boxes:
+            wait(lambda box=box: "Signed in as octo" in box.state.get_text())
+            self.assertFalse(box.ways.get_visible())
+        self.assertEqual(come_back(), 2)
+        window.preferences.destroy()  # the page looks again after them
+        page.start.clicked()
+        wait(lambda: window.repositories and not window.following)
+        written.unlink()  # “gh auth logout”: neither of them is there any more
+        self.assertEqual(come_back(), 3)
+
+    def test_with_the_preferences(self):
+        """The page tells what was chosen there meanwhile, then begins with it."""
+        self.settings["ready"] = False
+        self.fake.add("octo/tool")
+        self.fake.add("octo/secret", private=True)
+        self.fake.organisations = {"octo-guild": None}
+        self.fake.add("octo-guild/shared")
+        window = self.open()
+        page = window.stack.get_visible_child()
+        wait(lambda: "not signed in" in page.sign_in.state.get_text())
+        wait(lambda: f"at {schedule.DEFAULT_TIME}" in page.daily_note.get_text())
+        window.show_preferences("Account")
+        preferences = window.preferences
+        self.assertTrue(preferences.get_modal(), "both could change the same things")
+        os.environ["FAKE_GH"] = "invented"
+        preferences.sign_in.again.clicked()
+        wait(preferences.accounts.get_children)
+        for text in ("Private repositories too", "Those of the organisation (octo-guild)"):
+            find_button(preferences, text).set_active(True)
+        wait(preferences.daily.get_sensitive)
+        preferences.daily.set_active(True)
+        wait(preferences.time.get_sensitive)
+        preferences.hour.set_active_id("21")
+        wait(lambda: "21:00" in preferences.mechanism.get_text())
+        preferences.destroy()
+        wait(lambda: "at 21:00" in page.daily_note.get_text() and len(page.choice.model) == 3)
+        self.assertEqual([tuple(row)[1:3] for row in page.choice.model], [
+            (True, "octo-guild/shared"), (True, "octo/secret"), (True, "octo/tool"),
+        ])  # fmt: skip
+        self.assertTrue(find_button(page, "Those of the organisation (octo-guild)").get_active())
+        self.picture(window, "first-8-with-the-preferences")
+        page.daily.set_active(False)  # this is said last
+        page.start.clicked()
+        wait(lambda: len(window.repositories) == 3 and not window.following)
+        self.assertEqual(schedule.state().time, "")
+        window.show_preferences()
+        self.assertFalse(window.preferences.get_modal())
+        window.preferences.destroy()
+
+    def other_computer(self):
+        """The history of two repositories, that are on GitHub too. This computer has none."""
+        self.history(2, 40)
+        for number, name in enumerate(("octo/paper-lantern", "octo/tide-clock")):
+            self.fake.add(name, id=1000 + number, views={self.fake.day(1): (30, 9)})
+        os.environ["GH_TOKEN"] = "invented"
+        self.settings["ready"] = False
+        return config.history_file().rename(self.folder / "other.sqlite3")
+
+    def test_import_before_start(self):
+        """The page stays there, since nothing is collected before “Start”, and tells what was imported."""
+        former = self.other_computer()
+        window = self.open()
+        page = window.stack.get_visible_child()
+        wait(page.start.get_sensitive)
+        window.show_preferences("Data")
+        preferences = window.preferences
+        self.replace(preferences, "_agree", lambda *_: True)
+        preferences.import_file(str(former))
+        said = self.said()
+        self.assertIn("The history was imported", said)
+        self.assertNotIn("Not followed", said, "this is chosen on the page, that is just behind")
+        preferences.columns["downloads"].set_active(False)
+        preferences.destroy()
+        self.assertIs(window.stack.get_visible_child(), page)
+        wait(lambda: page.sign_in.again.get_sensitive())
+        self.assertEqual({row[2]: row[1] for row in page.choice.model}, {"paper-lantern": True, "tide-clock": True})
+        page.start.clicked()
+        wait(lambda: window.repositories and not window.following)
+        self.assertGreater(len(window.repositories[0].series["views"]), 35)
+        self.assertNotIn("downloads", window.list.columns)
+
+    def test_history_replaced_before_start(self):
+        """The empty one, that the window has just made, is not there any more."""
+        former = self.other_computer()
+        window = self.open()
+
+        def pages():
+            return [one for one in window.stack.get_children() if isinstance(one, first_run.FirstRun)]
+
+        def remove():
+            for file in config.data_folder().glob("history.sqlite3*"):
+                file.unlink()
+
+        [before] = pages()
+        remove()
+        window.reload()  # as after an import
+        [page] = pages()
+        self.assertIsNot(page, before)
+        self.assertIs(window.stack.get_visible_child(), page)
+        wait(page.start.get_sensitive)
+        remove()
+        former.replace(config.history_file())
+        page.start.clicked()
+        self.assertEqual(window.stack.get_visible_child_name(), "content")
+        self.assertIsNone(window.stack.get_child_by_name("first run"))
+        self.assertGreater(len(window.repositories[0].series["views"]), 35)
+        wait(lambda: not window.following)
 
     def test_without_a_repository_of_its_own(self):
         """An account whose repositories belong to an organisation, or that only follows those of others."""
@@ -1174,6 +1310,13 @@ class Lists(Windows):
         window.panel.open_button.clicked()
         window.notify("is-active")
         wait(lambda: looked == [1, 1])  # the editor has not finished
+        until = window.actions.asked
+        self.assertGreater(min(until.values()), time.monotonic() + 600)
+        window.actions.asked = dict.fromkeys(until, time.monotonic())  # long after: it was cancelled there
+        window.notify("is-active")
+        settle()
+        self.assertEqual(looked, [1, 1])
+        window.actions.asked = until
         there["octo/paper-lantern"] = [folder]
         window.notify("is-active")
         wait(lambda: window.panel.clone_text.get_text() == "Clone: up to date")
@@ -1181,6 +1324,26 @@ class Lists(Windows):
         window.notify("is-active")
         settle()
         self.assertEqual(looked, [1, 1, 1], "it is there")
+
+    def test_one_search_of_the_clones_at_a_time(self):
+        """It can take seconds in a large home, and each coming back may ask for one."""
+        self.history(1, 30)
+        window = self.open()
+        window.show_preferences("Local clones")
+        wait(lambda: not window.searches)
+        looked, go = [], threading.Event()
+        self.addCleanup(go.set)
+        self.replace(clones, "find", lambda folders: looked.append(folders) or go.wait(20) and {})
+        for number in range(5):
+            window.settings["folders"] = [f"/code/{number}"]
+            window.find_clones()
+        settle()
+        self.assertEqual(looked, [["/code/0"]])
+        go.set()
+        wait(lambda: not window.searches)
+        settle()
+        self.assertEqual(looked, [["/code/0"], ["/code/4"]], "once more for all the others, with what was chosen last")
+        window.preferences.destroy()
 
 
 class State(Windows):
@@ -1458,6 +1621,8 @@ class Damaged(Windows):
         wait(window.preferences.daily.get_sensitive)
         window.preferences.daily.set_active(True)
         wait(lambda: schedule.state().time)
+        window.preferences.columns["downloads"].set_active(False)
+        self.assertEqual(window.stack.get_visible_child_name(), "problem", "there is no list to show")
         settle()
         window.preferences.destroy()
         help_page.activate()
@@ -1919,8 +2084,26 @@ class PreferencesDaily(WithPreferences):
         self.assertEqual(config.load()["daily_time"], "11:00")
         find_button(window.messages, "Collect every day").clicked()
         self.assertEqual(schedule.state().time, "11:00")
+        wait(preferences.daily.get_active)  # what one window changes is seen in the other
+        self.assertTrue(preferences.mechanism.get_text().startswith("Your system starts it"))
+        self.assertIn("A click on it opens the window", preferences.how.get_text())
         window.settings["daily_time"] = "25:99"  # written by hand
         self.assertEqual(schedule.usual_time(window.settings), schedule.DEFAULT_TIME)
+
+    def test_what_is_read_during_a_change(self):
+        """What it was before does not move the switch back, not even for a moment."""
+        self.history(1, 3)
+        window, preferences = self.open_preferences()
+        wait(preferences.daily.get_sensitive)
+        before, go, enable = schedule.state(), threading.Event(), schedule.enable
+        self.addCleanup(go.set)
+        self.replace(schedule, "enable", lambda time: (go.wait(20), enable(time)))
+        preferences.daily.set_active(True)
+        window._schedule_read(before)
+        self.assertTrue(preferences.daily.get_active())
+        go.set()
+        wait(preferences.time.get_sensitive)
+        self.assertEqual((schedule.state().time, preferences.daily.get_active()), (schedule.DEFAULT_TIME, True))
 
     def test_how_a_notification_comes(self):
         self.history(1, 3)
@@ -1933,13 +2116,13 @@ class PreferencesDaily(WithPreferences):
         os.environ["FAKE_SYSTEMD"] = "no"
         for running_, text in ((True, "is off"), (False, "cannot collect every day by itself")):
             self.replace(schedule, "_cron_is_running", lambda running_=running_: running_)
-            preferences._schedule_read(schedule.state())
+            preferences.show_schedule(schedule.state())
             self.assertIn(text, how.get_text())
         self.replace(schedule, "_cron_is_running", lambda: True)
         schedule.enable("07:30")
-        preferences._schedule_read(schedule.state())
+        preferences.show_schedule(schedule.state())
         self.assertIn("does not open the window: cron does not know your desktop", how.get_text())
-        preferences._schedule_read(schedule.State(schedule.CRON, "07:30", "/moved/collector.py"))
+        preferences.show_schedule(schedule.State(schedule.CRON, "07:30", "/moved/collector.py"))
         self.assertIn("does not work any more: no notification will come", how.get_text())
 
     @unittest.skipUnless(BUS, "there is no bus")

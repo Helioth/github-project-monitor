@@ -41,7 +41,7 @@ A local clone is a copy of a repository on your computer, made with `git clone`,
 - **tell its state**: new commits on GitHub, commits that were not pushed, files that were changed. It is read again when you come back to the window;
 - **bring the new commits** with **Pull**. This button is only there when nothing can be mixed or lost: no file that Git knows was changed, and no commit is missing on GitHub.
 
-The clones are looked for each time that the window opens, and when you come back to it after having asked your editor for one. This is done in your home folder, five levels of folders deep. Hidden folders are included, but not the caches nor the trash. A folder is the clone of a repository when the address in its Git configuration says so, even if the repository was renamed since.
+The clones are looked for each time that the window opens, and when you come back to it in the quarter of an hour after having asked your editor for one. This is done in your home folder, five levels of folders deep. Hidden folders are included, but not the caches nor the trash. A folder is the clone of a repository when the address in its Git configuration says so, even if the repository was renamed since.
 
 Preferences › Local clones has one line for each repository that you follow, and each line works in the same way:
 

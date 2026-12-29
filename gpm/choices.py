@@ -8,7 +8,7 @@ from .widgets import box, button, clear, in_background, label, say, trying
 
 COMMAND = "gh auth login"
 NEW_TOKEN = "https://github.com/settings/tokens/new?scopes=repo,read:org&description=GitHub%20Project%20Monitor"
-WITH_CLI = f"The easiest way is GitHub CLI. In a terminal, type “{COMMAND}” and answer its questions."
+WITH_CLI = f"The easiest way is GitHub CLI. In a terminal, type “{COMMAND}”, answer its questions, then come back here."
 WITHOUT_CLI = (
     "The easiest way is GitHub CLI, a program of GitHub. Install the package “gh” (“github-cli” on some"
     f" distributions) or see cli.github.com, then type “{COMMAND}” in a terminal."
@@ -61,9 +61,18 @@ class SignInBox(Gtk.Box):
     def _mapped(self, *_):
         if not self.looked:
             self.looked = True
+            window = self.get_toplevel()
+            handler = window.connect("notify::is-active", self._came_back)
+            self.connect("destroy", lambda *_: window.disconnect(handler))
+            self.look()
+
+    def _came_back(self, *_):
+        """From a terminal maybe, where GitHub CLI was used."""
+        if signin.written() != self.written:
             self.look()
 
     def look(self):
+        self.written = signin.written()
         self.state.set_text("Looking at GitHub…")
         self.again.set_sensitive(False)
         self.spinner.show()

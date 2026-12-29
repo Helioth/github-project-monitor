@@ -1,5 +1,6 @@
 """What can be done with a repository: opened in an editor, in a terminal, on GitHub…"""
 
+import time
 from pathlib import Path
 
 from . import clones, launch, words
@@ -15,6 +16,7 @@ PAGES = (
     ("Traffic", TRAFFIC),
     ("Contributors", "graphs/contributors"),
 )
+CLONING = 15 * 60  # seconds after which nobody waits any more for the clone that an editor was asked for
 
 
 class Actions:
@@ -24,7 +26,7 @@ class Actions:
         self.window, self.settings = window, settings
         self.clones = {}  # {owner/name in lower case: its folders}
         self.former_names = {}  # {number of a repository: its former names, unless another one has them now}
-        self.asked = set()  # the numbers of those that an editor was asked to clone
+        self.asked = {}  # {number of a repository: until when the clone that an editor was asked for may come}
 
     def names(self, repository):
         """Its name and the former ones: the address of a clone may have any of them."""
@@ -99,7 +101,11 @@ class Actions:
 
     def _clone(self, repository, editor):
         launch.clone_in_editor(repository.name, editor)
-        self.asked.add(repository.id)
+        self.asked[repository.id] = time.monotonic() + CLONING
+
+    def is_awaited(self, repository):
+        """Whether an editor may be making its clone."""
+        return time.monotonic() < self.asked.get(repository.id, 0) and not self.found(repository)
 
     def pages(self, repository):
         """The pages of a repository on GitHub, as (text, action)."""

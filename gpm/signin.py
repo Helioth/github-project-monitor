@@ -9,7 +9,7 @@ import subprocess
 from dataclasses import dataclass
 
 from . import ID, schedule
-from .environment import BUS, NO_BUS, find_program
+from .environment import BUS, NO_BUS, find_program, folder
 
 VARIABLES = "GH_TOKEN", "GITHUB_TOKEN"
 GITHUB_CLI = "GitHub CLI"
@@ -70,6 +70,15 @@ def find(given=None):
         return SignIn(token, GITHUB_CLI)
     token = from_keyring() if given.get(BUS) != NO_BUS else ""
     return SignIn(token, "the desktop keyring") if token else None
+
+
+def written():
+    """When GitHub CLI last wrote who is signed in, or None. Unlike ``find``, it never makes the desktop ask for the
+    password of its keyring."""
+    try:
+        return (folder("GH_CONFIG_DIR") / "hosts.yml").stat().st_mtime_ns
+    except OSError:
+        return None
 
 
 def for_the_daily_collection(sign_in):

@@ -62,6 +62,11 @@ class FirstRun(Gtk.Box):
         self.pack_start(box(self.start, margin=10, halign=Gtk.Align.CENTER), False, False, 0)
         in_background(self, schedule.state, self._daily_found)
 
+    def look_again(self):
+        """After the preferences, where all this may have been changed."""
+        self.sign_in.look()
+        in_background(self, schedule.state, self._daily_found)
+
     @staticmethod
     def _title(text):
         return label(f"<b>{text}</b>", markup=True, margin_top=12)
@@ -95,10 +100,12 @@ class FirstRun(Gtk.Box):
         self.found.set_text(FOUND if several else NOTHING_FOUND)
 
     def _start(self):
-        if self.daily.get_active():
-            try:
+        try:
+            if self.daily.get_active():
                 schedule.renew(time=schedule.usual_time(self.settings))
-            except schedule.Impossible as reason:
-                say(self.get_toplevel(), "The daily collection could not be set up", str(reason))
+            elif schedule.state().time:  # it was there before, or was begun in the preferences
+                schedule.remove()
+        except schedule.Impossible as reason:
+            say(self.get_toplevel(), "The daily collection could not be set up", str(reason))
         self.settings["accounts"].setdefault(self.login, True)  # they are shown before the end of the first collection
         self.finished()
