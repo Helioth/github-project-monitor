@@ -418,7 +418,7 @@ class Sizes(Windows):
         self.assertEqual(self.sizes(window)[0], names)
         self.assertLess(self.sizes(window)[2], lists + 40)
         window.destroy()
-        self.assertEqual({key: config.load()["layout"][key] for key in ("list", "lists")}, {"list": 0, "lists": 0})
+        self.assertFalse({"list", "lists"} & set(config.load()["layout"]))
 
     def test_the_tab_key_goes_down(self):  # Q9
         """From the figures to the chart, then to the activity, whatever the height of each."""
@@ -455,7 +455,7 @@ class Sizes(Windows):
         self.assertGreaterEqual(row.get_allocated_width(), row.row_width(equal=False))
         self.assertLessEqual(window.get_size()[0], 1366)
         window.destroy()
-        self.assertEqual(config.load()["layout"]["width"], 0, "nobody chose it: it will follow what there is to show")
+        self.assertNotIn("width", config.load()["layout"], "nobody chose it: it will follow what there is to show")
         for wrong in ({"width": 1, "height": 1}, {"width": 90000, "height": 90000}, {"width": -4}):
             window.destroy()
             self.settings["layout"] = wrong

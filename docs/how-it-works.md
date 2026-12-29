@@ -9,7 +9,9 @@ The same text is in the program, under Menu › Help (F1).
 - **On the right**, all the figures of the repository that is selected, or of all of them together. A click on a figure draws its chart. [The figures](#the-figures) says what each of them counts, and why some are pale.
 - **Under the chart**, the recent activity of other people and, for one repository, the sites that send visitors and the pages that they read.
 
-**To give more room to one part**, drag the line that separates it from the next one: between the list and the figures, or between the chart and the recent activity. The window remembers these sizes, and its own. Preferences › Appearance brings the usual ones back.
+**To give more room to one part**, drag the line that separates it from the next one: between the list and the figures, or between the chart and the recent activity. Preferences › Appearance brings the usual sizes back.
+
+**At the next start, you find everything as you left it**: the size and the place of each window, also when it filled the screen, the size of each part, the order of the list, and the repository, the period and the figure that you were looking at. The search alone starts empty. If the screen where a window was is not there any more, it opens on another one. With Wayland, the desktop chooses the place of the windows by itself, and does not tell the programs where they are: only their sizes come back.
 
 | Key | What it does |
 | --- | --- |
@@ -150,13 +152,13 @@ What comes from people is first. When the tests failed in several repositories, 
 ## Your data
 
 - **Export** (Preferences › Data) writes one archive: the database, and CSV tables that any spreadsheet opens. An unknown number is an empty cell.
-- **Import** adds an export of another computer, or the database of the old version. It first says what it would add, then makes a copy of your history. For each day the best known figures are kept, so nothing is counted twice, whatever the order and the number of imports. An export that is damaged, or that holds an impossible value, is refused as a whole, and your history does not change. Of a database of the old version, what cannot be used is left out, and the window says it before anything is added. If the file holds repositories that you do not follow here, the window names them: tick them in Preferences › Repositories to see them.
+- **Import** adds an export of another computer, or the database of the [former program](../CHANGELOG.md). It first says what it would add, then makes a copy of your history. For each day the best known figures are kept, so nothing is counted twice, whatever the order and the number of imports. An export that is damaged, or that holds an impossible value, is refused as a whole, and your history does not change. If the file holds repositories that you do not follow here, the window names them: tick them in Preferences › Repositories to see them.
 - A repository that was renamed or transferred keeps its history. If GitHub does not find a repository any more, its history is kept and it is shown crossed out. For a private repository, it may be that your sign-in does not see it any more: GitHub gives the same answer.
 - **A copy is made once a day**, after a collection, and it is read again before it is kept. There are two or three of them: the last one, one that is between one and two weeks old, and the one that will take its place.
 - If the history is damaged or missing, whoever finds it, the window or the daily collection, puts the last good copy in its place, and the window says so. The damaged file is renamed, never deleted: Preferences › Data tells where it is. The next collection reads again what is missing since the copy: the traffic of the last 14 days, the stars, forks, issues, pull requests, releases and messages. The downloads, the watchers and the referring sites of the days between are lost, and what you did since the copy, such as **Done** or the choice of a repository, may have to be done again.
 - Without any good copy, a new history is started, and the window says that too. Settings that are damaged are renamed as well.
 - **To forget a repository** (Preferences › Data) erases its history and stops following it. It is refused during a collection. The daily copies hold it for two more weeks at most; those made before an import and the damaged files hold it until you delete them.
-- **To start again from nothing**, close the window, then delete `history.sqlite3` and the folder `backups/` beside it: a history that is deleted alone comes back from its last copy. The settings stay. If you had the old version, its database is `data/github_monitor.sqlite3` in the folder of the program: delete it too, or it is taken over again.
+- **To start again from nothing**, close the window, then delete `history.sqlite3` and the folder `backups/` beside it: a history that is deleted alone comes back from its last copy. The settings stay.
 
 ## Files
 
@@ -165,7 +167,7 @@ What comes from people is first. When the tests failed in several repositories, 
 | History | `~/.local/share/github-project-monitor/history.sqlite3` |
 | Daily copies, and those made before an import | `~/.local/share/github-project-monitor/backups/` |
 | Damaged histories, which the program does not use any more | `~/.local/share/github-project-monitor/history-damaged-….sqlite3` |
-| Settings | `~/.config/github-project-monitor/settings.json`, or `settings-damaged.json` for damaged ones |
+| Settings, and what the windows showed last | `~/.config/github-project-monitor/settings.json`, or `settings-damaged.json` for damaged ones |
 | Daily collection | `github-project-monitor.timer` of systemd, or one line of your crontab |
 | Progress of a collection, and how long GitHub worked for it in the last minute | `~/.local/state/github-project-monitor/` |
 | Clones that were found | `~/.cache/github-project-monitor/` |

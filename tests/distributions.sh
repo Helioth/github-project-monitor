@@ -5,7 +5,7 @@
 cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
 images=("$@")
 ((${#images[@]})) || images=(
-    debian:12 ubuntu:22.04 fedora:latest almalinux:9 opensuse/tumbleweed archlinux:latest alpine:latest
+    debian:12 debian:13 ubuntu:22.04 fedora:latest almalinux:9 opensuse/tumbleweed archlinux:latest alpine:latest
 )
 logs="$(mktemp -d)"
 number=90 screens=()
@@ -33,7 +33,7 @@ fi
 echo "Font: $(fc-match sans-serif)"
 cp -R /tmp/archive/tests $program/ && rm -rf /tmp/archive && cd $program/tests
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin NO_AT_BRIDGE=1
-"$python" -m unittest test_history test_figures test_system test_environment test_exchange test_update test_opening test_github test_collect probe_window probe_theme probe_progress
+"$python" -m unittest test_history test_figures test_system test_environment test_exchange test_update test_opening test_github test_collect test_help probe_window probe_again probe_theme probe_progress
 sh $program/install.sh --uninstall
 test ! -e $entry && test ! -e $program && echo INSTALLED, TESTED AND REMOVED
 '

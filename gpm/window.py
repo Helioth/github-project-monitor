@@ -1,6 +1,7 @@
 """The main window."""
 
 import contextlib
+import copy
 import math
 import sqlite3
 import sys
@@ -19,6 +20,7 @@ from .help_view import HelpWindow
 from .listing import RepositoryList
 from .opening import open_history
 from .panel import Panel
+from .places import SOON, Place, keep, screen
 from .preferences import Preferences
 from .store import TooRecent, is_damaged
 from .widgets import (
@@ -42,7 +44,7 @@ PATIENCE = 1  # hours before trying again after a failure
 INTERRUPTED = "It was interrupted."
 SLOW = 8  # seconds without an answer before saying that GitHub is waited for
 FIRST = "The first collection also reads the past of your repositories. It takes longer this time only."
-USUAL, SMALLEST = (1100, 720), (400, 300)  # pixels
+USUAL = 1100, 720  # pixels
 LIMIT = "GitHub limits what it does for an account in a minute. The rest is read as soon as it allows it."
 NO_DAILY = "The figures are collected only while this window is open. GitHub forgets them after 14 days."
 
@@ -65,16 +67,14 @@ class Window(Gtk.ApplicationWindow):
         self.failure = self.unrecorded = ""  # why it failed, if it could not write it in the history
         self.stopped = None  # the repository that was followed until its menu was used
         self.repositories, self.selected, self.scheduled = [], None, None
+        self.kept, self.saving = copy.deepcopy(self.settings), 0  # as they are in their file; the timer to write them
         self._build()
         self._make_shortcuts()
         self._open()
-        self.size = self._first_size()  # when it is not maximized
-        self.set_default_size(*self.size)
-        if self.settings["layout"].get("maximized"):
-            self.maximize()
-        self.saving = 0  # the timer that will write these sizes
-        self.connect("size-allocate", lambda *_: GLib.idle_add(self._note_size))  # once it is told to be maximized
-        self.paned.on_change = self.panel.split.on_change = self._remember_soon
+        self.place = Place(self, "", self.settings["layout"], self.keep_settings, self._usual_size(), always=True)
+        self.connect("size-allocate", lambda *_: GLib.idle_add(self._fit))
+        for part in (self.paned, self.panel.split, self.panel, self.attention):
+            part.on_change = self._remember_soon
         self.connect("destroy", self._closed)
         self.connect("notify::is-active", lambda *_: application.appearance.look())
         GLib.timeout_add_seconds(60, self._each_minute)
@@ -122,7 +122,7 @@ class Window(Gtk.ApplicationWindow):
         self.store = None  # a collection that ends later has nothing to show any more
 
     def _closed(self, *_):
-        self._remember_layout()
+        self._remember()
         self._close()
         if self.help:
             self.help.destroy()
@@ -136,10 +136,12 @@ class Window(Gtk.ApplicationWindow):
         self.message.show()
         self.messages.get_content_area().add(self.message)
         self.messages.connect("response", self._message_answered)
-        self.attention = AttentionList(self._open_item, self._set_done)
-        self.list = RepositoryList(self._select, self._menu_of, self.settings["sort"], self._sorted)
         layout = self.settings["layout"]
-        self.panel = Panel(self.actions, layout.get("lists", 0))
+        self.attention = AttentionList(
+            self._open_item, self._set_done, bool(layout.get("attention")), bool(layout.get("unfolded"))
+        )
+        self.list = RepositoryList(self._select, self._menu_of, self.settings["sort"], self._sorted)
+        self.panel = Panel(self.actions, self.settings)
         self.paned = Split(self.list, self.panel, self.list, self._usual_list_width, layout.get("list", 0))
         content = box(self.attention, vertical=True, spacing=8, margin_top=4)
         content.pack_start(self.paned, True, True, 0)
@@ -156,22 +158,13 @@ class Window(Gtk.ApplicationWindow):
         self.add(page)
         page.show_all()
 
-    # ------------------------------------------------------------------------ size of the window and of its parts
+    # ------------------------------------------------------------------------ what is found again at the next start
 
-    def _first_size(self):
-        """The one that was left; at first, wide enough for the columns and for all the figures in one row."""
-        area = Gdk.Display.get_default().get_monitor(0).get_workarea()
-        layout = self.settings["layout"]
-        width, height = layout.get("width", 0), layout.get("height", 0)
-        chosen = width >= SMALLEST[0] and height >= SMALLEST[1]
-        if not chosen:
-            columns = len(self.settings["columns"])
-            needed = self.list.natural_width(columns) + self.panel.natural_width() + 10
-            width = min(max(USUAL[0], needed), area.width * 9 // 10)
-            height = min(max(USUAL[1], width * 5 // 8), area.height * 9 // 10)
-        size = min(width, area.width), min(height, area.height)
-        self.usual_size = None if chosen else size
-        return size
+    def _usual_size(self):
+        """Wide enough for the columns and for all the figures in one row, if the screen is."""
+        needed = self.list.natural_width(len(self.settings["columns"])) + self.panel.natural_width() + 10
+        width = min(max(USUAL[0], needed), screen().width * 9 // 10)
+        return width, max(USUAL[1], width * 5 // 8)
 
     def _usual_list_width(self, length):
         """What the columns need, but no more than half of the window."""
@@ -182,36 +175,42 @@ class Window(Gtk.ApplicationWindow):
         self.paned.forget()
         self.panel.split.forget()
 
-    def _note_size(self):
-        """It cannot be asked for any more when the window is being closed."""
+    def _fit(self):
         if self.get_mapped():
             self.attention.fit(self.get_size()[1])
-            if not self.is_maximized():
-                self.size = tuple(self.get_size())
-            self._remember_soon()
 
     def _remember_soon(self):
         """Soon after the last change, and not only at the end: the session may end while the window is open."""
         self._forget_timer()
-        self.saving = GLib.timeout_add(300, self._remember_layout)
+        self.saving = GLib.timeout_add(SOON, self._remember)
 
     def _forget_timer(self):
         if self.saving:
             GLib.source_remove(self.saving)
         self.saving = 0
 
-    def _remember_layout(self):
-        """What was chosen. The usual size of the window is computed again each time, for what there is to show."""
+    def _remember(self):
+        """What is shown, and how. Each window remembers its own place (see Place)."""
         self._forget_timer()
-        width, height = (0, 0) if self.size == self.usual_size else self.size
-        layout = {
-            "width": width, "height": height, "maximized": int(self.is_maximized()),
-            "list": self.paned.size, "lists": self.panel.split.size,
-        }  # fmt: skip
-        if layout != self.settings["layout"]:
-            self.settings["layout"] = layout
-            with contextlib.suppress(OSError):  # it is not worth a message
-                config.save(self.settings)
+        keep(
+            self.settings["layout"], list=self.paned.size or None, lists=self.panel.split.size or None,
+            attention=int(self.attention.complete) or None, unfolded=int(self.attention.unfolded) or None,
+        )  # fmt: skip
+        if self.repositories:  # else nothing is shown, for a while maybe
+            names = {repository.id: repository.name for repository in self.repositories}
+            figure, unit = self.panel.metric, self.panel.unit
+            keep(self.settings["last"], repository=names.get(self.selected), figure=figure, unit=unit)
+        self.keep_settings()
+
+    def keep_settings(self):
+        """What changed without being asked for, if anything did: no message when it cannot be written."""
+        if self.settings != self.kept:
+            with contextlib.suppress(OSError):
+                self._write_settings()
+
+    def _write_settings(self):
+        config.save(self.settings)
+        self.kept = copy.deepcopy(self.settings)
 
     @staticmethod
     def _make_page(text, action):
@@ -278,6 +277,8 @@ class Window(Gtk.ApplicationWindow):
 
     def _show_content(self):
         self.actions.clones = clones.remembered()
+        if self.selected is None:  # at the start: the one that was left, whatever its name is now
+            self.list.chosen = self.store.find(name=self.settings["last"].get("repository"))
         self.reload()
         self.list.names.grab_focus()
         self.find_clones()
@@ -287,7 +288,7 @@ class Window(Gtk.ApplicationWindow):
 
     def _save_settings(self):
         try:
-            config.save(self.settings)
+            self._write_settings()
         except OSError as error:
             say(self, "The settings could not be written", words.reason(error))
 
@@ -327,6 +328,7 @@ class Window(Gtk.ApplicationWindow):
     def _select(self, number):
         self.selected = number
         self._show_selected()
+        self._remember_soon()
 
     def _sorted(self, order):
         self.settings["sort"] = order
@@ -699,7 +701,7 @@ class Window(Gtk.ApplicationWindow):
     def show_help(self, section=""):
         """In a window of its own, that can stay open beside this one."""
         if not self.help:
-            pages = HelpWindow()
+            pages = HelpWindow(self.settings["layout"], self.keep_settings)
             if not pages.parts:  # this copy was made without the documents
                 pages.destroy()
                 open_page(self, f"{PAGE}#readme")

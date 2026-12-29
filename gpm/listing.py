@@ -265,7 +265,9 @@ class RepositoryList(Gtk.Overlay):
         """Selects a repository, or the first row if it is not there."""
         rows = {row[0].number: row.path for row in self.sorted}
         if rows:
-            self.names.get_selection().select_path(rows.get(number, min(rows.values())))
+            found = rows.get(number, min(rows.values()))
+            self.names.get_selection().select_path(found)
+            self.names.scroll_to_cell(found)  # both halves
 
     def _select_again(self):
         """The row that was chosen. While the search hides it, nothing else is: GTK would take the next one."""

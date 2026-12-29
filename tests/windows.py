@@ -63,13 +63,12 @@ def settle(seconds=0.15):
 
 
 def resize(window, width, height):
-    """And waits until it has this size, or its smallest one, and has noted it: not at once on a busy computer."""
+    """And waits until it has this size, or its smallest one: not at once on a busy computer."""
     window.resize(width, height)
 
     def done():
-        least, size = window.get_preferred_size()[0], tuple(window.get_size())
-        noted = window.is_maximized() or window.size == size
-        return window.get_mapped() and noted and size == (max(width, least.width), max(height, least.height))
+        least = window.get_preferred_size()[0]
+        return window.get_mapped() and window.get_size() == (max(width, least.width), max(height, least.height))
 
     wait(done)
     settle()

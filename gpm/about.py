@@ -2,6 +2,7 @@
 
 from . import NAME, PAGE, VERSION, update
 from .gtk import GdkPixbuf, GLib, Gtk
+from .places import Place
 from .widgets import ICON, in_background, scrolled
 
 TEXT = (
@@ -18,8 +19,9 @@ class AboutDialog(Gtk.Dialog):
 
     INSTALL, RESTART = 1, 2
 
-    def __init__(self, parent, restart):
-        super().__init__(title="About", transient_for=parent, modal=True)
+    def __init__(self, main, restart):
+        super().__init__(title="About", transient_for=main, modal=True)
+        self.place = Place(self, "about", main.settings["layout"], main.keep_settings, (520, 480), sized=False)
         self.restart = restart
         self.installing = False
         self.set_default_size(520, -1)

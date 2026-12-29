@@ -1,6 +1,6 @@
 # Contributing
 
-Bug reports and pull requests are welcome, one subject at a time. This is a spare-time project: answers may take a while.
+Bug reports and pull requests are welcome, one subject at a time. This is a spare-time project: answers may take a while. Please read the [code of conduct](CODE_OF_CONDUCT.md): it is short.
 
 ## Setting up
 
@@ -18,6 +18,7 @@ The tests take less than a minute with twelve processors. They need `git`, and f
 | `./run_tests.sh test_collect window.Damaged` | only the classes whose name holds one of these words |
 | `cd tests && python3 -m unittest test_collect` | one file, without the display that the `probe_` files need |
 | `PICTURES=/tmp/pictures ./run_tests.sh` | keeps a picture of what the window tests show (the folder must exist) |
+| `WM=openbox ./run_tests.sh EachWindow` | the sizes and the places of the windows, with a real window manager. Tried with those of Cinnamon (`muffin --x11 --sm-disable`), MATE (`marco`), Xfce (`xfwm4`), KDE (`kwin_x11`), GNOME (`mutter --x11`) and Openbox |
 | `tests/distributions.sh` | installs and tries the program in containers of other distributions (Docker, several hundred MB) |
 | `tests/screenshot.py` | makes the pictures of the README again |
 | `ruff check . && ruff format .` | style; the settings are in `pyproject.toml` |
@@ -34,7 +35,8 @@ Python 3.9 or later, with its standard library, PyGObject and pycairo. Nothing e
 | `exchange.py`, `legacy.py`, `rewriting.py` | export and import, history of the old version |
 | `history.py`, `figures.py`, `scale.py`, `words.py` | calculations: totals, comparisons, charts, texts. No window, no file, no network |
 | `environment.py`, `clones.py`, `launch.py`, `schedule.py`, `notify.py`, `update.py` | the computer: what surrounds the program, clones, editors, daily collection, notifications, updates |
-| `window.py`, `listing.py`, `panel.py`, `chart.py`, `preferences.py`… | the window |
+| `window.py`, `listing.py`, `panel.py`, `chart.py`, `preferences.py`… | the window and its dialogs |
+| `places.py` | where each window was, and how large |
 | `help_view.py`, `markdown.py` | the help, which shows the documents of this repository |
 | `command.py` | the command line |
 
@@ -49,7 +51,7 @@ Rules that matter:
 
 ## Releases
 
-The version is in `gpm/__init__.py`. A release is that number, its entry in `CHANGELOG.md`, a commit on `main` and a tag `vX.Y.Z`. The numbers begin with 0 until the first release, 1.0.0. The programs already installed follow `main`: it must always work.
+The version is in `gpm/__init__.py`. A release is that number, its entry in `CHANGELOG.md`, a commit on `main`, a tag `vX.Y.Z` and, on GitHub, a release with the text of this entry. The numbers begin with 0 until the first release, 1.0.0. The programs already installed follow `main`: it must always work.
 
 The help of the program is `docs/how-it-works.md`. Each tab of the preferences opens one of its parts, by its title.
 

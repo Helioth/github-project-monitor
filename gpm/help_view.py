@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import NAME, config, markdown
 from .gtk import Gdk, GLib, Gtk, Pango
+from .places import Place
 from .widgets import box, label, open_page, scrolled
 
 GUIDE = "docs/how-it-works.md"  # each part of it has its line on the left; so has each of the others as a whole
@@ -15,10 +16,9 @@ SIZES = {1: "x-large", 2: "x-large", 3: "large"}
 
 
 class HelpWindow(Gtk.Window):
-    def __init__(self):
+    def __init__(self, layout, save):
         super().__init__(title=f"Help – {NAME}")
-        area = Gdk.Display.get_default().get_monitor(0).get_workarea()
-        self.set_default_size(min(940, area.width * 9 // 10), min(720, area.height * 9 // 10))
+        self.place = Place(self, "help", layout, save, (940, 720))
         self.parts = {}  # {title: its widget}, those that have a line on the left
         self.titles = {}  # {document: its first title}
         self.index = Gtk.ListBox()

@@ -79,18 +79,23 @@ class Tiles(Gtk.FlowBox):
 
 
 class Panel(Gtk.ScrolledWindow):
-    def __init__(self, actions, lists_height=0):
+    def __init__(self, actions, settings):
+        """With what was shown last."""
         super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.store, self.actions = None, actions  # the history is given once it is open
-        self.repositories, self.period, self.today = [], "30", None
-        self.metric, self.unit = "views", None
+        self.repositories, self.period, self.today = [], settings["period"], None
+        self.metric, self.unit = settings["last"].get("figure"), settings["last"].get("unit")
+        if self.metric not in figures.METRICS:
+            self.metric = "views"
+        self.on_change = lambda: None  # what to do once another chart was chosen
         self.folder = self.pulling = None  # the clone that is shown, and the one that is being updated
         self.filling = False
         content = box(vertical=True, spacing=8, margin=10, margin_top=4)
         for widget in (self._make_heading(), self._make_tiles()):
             content.pack_start(widget, False, False, 0)
         chart, lists = self._make_chart(), self._make_lists()
-        self.split = Split(chart, lists, lists, self._usual_height, lists_height, vertical=True)
+        height = settings["layout"].get("lists", 0)
+        self.split = Split(chart, lists, lists, self._usual_height, height, vertical=True)
         content.pack_start(self.split, True, True, 0)
         self.add(content)
 
@@ -114,6 +119,7 @@ class Panel(Gtk.ScrolledWindow):
             tile = self.tiles[key] = Tile(group, metric)
             group = group or tile
             tile.connect("toggled", self._tile_chosen, key)
+        self.tiles[self.metric].set_active(True)
         self.row = Tiles(list(self.tiles.values()))
         return self.row
 
@@ -253,11 +259,13 @@ class Panel(Gtk.ScrolledWindow):
             self.metric, self.unit = key, None
             self.tiles[key].set_active(True)
             self._show_metric()
+            self.on_change()
 
     def _unit_chosen(self, combo):
         if not self.filling:
             self.unit = combo.get_active_id()
             self._show_metric()
+            self.on_change()
 
     def _show_metric(self):
         drawing = figures.drawing(self.repositories, self.metric, self.period, self.today, self.unit)

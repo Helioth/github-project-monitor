@@ -3,11 +3,14 @@
 # Nothing here touches your own settings, your history, your desktop or GitHub.
 #   ./run_tests.sh [word…]       only the classes whose name holds one of these words
 #   JOBS=2 ./run_tests.sh        how many at once, instead of three processors out of four
+#   WM=openbox ./run_tests.sh EachWindow     the places of the windows, with a real window manager
 cd "$(dirname "$(readlink -f "$0")")/tests" || exit 1
 memory=/dev/shm # where the files of the tests cost less than on the disk
 [[ -w $memory ]] || memory="${TMPDIR:-/tmp}"
 logs="$(mktemp -d -p "$memory")"
-export TMPDIR="$logs" PYTHONPYCACHEPREFIX="$logs/bytecode" PYTHONWARNINGS=error::DeprecationWarning NO_AT_BRIDGE=1
+export TMPDIR="$logs" PYTHONPYCACHEPREFIX="$logs/bytecode" NO_AT_BRIDGE=1
+# What is deprecated is an error, except two functions that nothing replaces in some versions of GTK and PyGObject
+export PYTHONWARNINGS="error::DeprecationWarning,ignore:Gtk.Container.set_focus_chain,ignore:Gio.DBusConnection.register_object"
 export MESA_SHADER_CACHE_DISABLE=true # written by the invisible screen while the folder is removed at the end
 trap 'rm -rf "$logs"' EXIT
 # Each test has a home of its own (helpers.py). This one is for a test that would forget it: without it, the
@@ -29,6 +32,7 @@ one() { # file.Class
     # Each one looks for a free screen from another number on: at the same moment, two of them could take the same one
     [[ $1 == probe_* ]] && display=(xvfb-run -n $((200 + RANDOM % 9000)) -a -s "-screen 0 1366x900x24"
         dbus-run-session --config-file=bus.conf -- env BUS_OF_THE_TESTS=yes G_DEBUG=fatal-criticals)
+    [[ $1 == probe_* && -n $WM ]] && display+=(bash -c 'env -u G_DEBUG $WM >/dev/null 2>&1 & sleep 1; "$@"' with)
     "${display[@]}" python3 -m unittest "$1" >"$logs/$1" 2>&1
     if grep -q '^Ran 0 tests' "$logs/$1"; then # a class that only helps the others
         return

@@ -35,12 +35,14 @@ DEFAULTS = {
     "terminal": "",
     "editor_command": "",
     "terminal_command": "",
-    "layout": {},  # size of the window and of its parts, in pixels; what is absent has its usual size
+    "layout": {},  # size and place of the windows and of their parts, in pixels; what is absent is as usual
+    "last": {},  # “repository”, “figure” and “unit” that were shown last, “tab” of the preferences, and folders
 }
 INSIDE = {
     "accounts": bool, "clones": str, "folders": str, "columns": str, "notify_kinds": bool, "refused": str,
-    "layout": int,
+    "layout": int, "last": str,
 }  # fmt: skip
+LARGEST = 100_000  # pixels: beyond, a number was not written by this program
 
 
 def program_in(command, name):
@@ -124,6 +126,7 @@ def load():
             settings[key] = [item for item in value if type(item) is INSIDE[key]]
         else:
             settings[key] = value
+    settings["layout"] = {name: size for name, size in settings["layout"].items() if abs(size) < LARGEST}
     return settings
 
 

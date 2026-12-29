@@ -6,11 +6,14 @@ GitHub shows the visitors of a repository for the last 14 days, then forgets the
 
 ![The window with invented repositories: what needs attention, a list, all the figures, a chart of the views, the recent activity](docs/window-light.png)
 
+*Invented repositories and figures.*
+
 - **What waits for you**, on top: review requests, issues assigned to you, failed tests of the default branch, issues and comments from other people without an answer.
 - **How it evolves**: views, visitors, downloads, stars, clones, forks and more, by day, week, month or year, compared with the period before, with your releases on the chart.
 - **Where visitors come from** in the last 14 days, and which pages they read.
 - **Your local clones**: their state, a pull in one click, and “Open in” VS Code, VSCodium, Cursor, Windsurf, Zed, a terminal, or with your own command. Without a clone, VS Code makes one, or the repository opens in vscode.dev, in the browser.
 - One notification after the daily collection, only if something new needs you. No program stays in the background.
+- **As you left it**: at the next start, each window has its size and its place, and shows what you were looking at.
 - Light or dark, like your desktop.
 
 ![The same window in the dark theme: a year of stars of one repository, and its local clone](docs/window-dark.png)
@@ -27,9 +30,17 @@ cd github-project-monitor
 
 `install.sh` asks before it installs what is missing (Python 3.9 or later, GTK 3, GitHub CLI), then adds the program to the menu of your account. It also works from the ZIP archive of GitHub, but only a clone receives the updates, which are in the menu under **About**.
 
-- Distributions where it was tested: Debian 12, Ubuntu 22.04, Fedora, AlmaLinux 9, openSUSE Tumbleweed, Arch Linux and Alpine Linux. It also knows their relatives. Elsewhere, it tells what to install.
 - Only one copy of the program is the installed one. In another copy, `install.sh` names it and asks before it takes its place.
 - To remove it: `./install.sh --uninstall`. The history and the settings are kept.
+
+## Compatibility
+
+| System | State |
+| --- | --- |
+| Linux Mint 22.3 with Cinnamon | tested on a real computer |
+| Debian 12 and 13, Ubuntu 22.04, Fedora, AlmaLinux 9, openSUSE Tumbleweed, Arch Linux, Alpine Linux | tested in containers: the installation, and the real window on a virtual screen |
+| Their relatives, and other distributions | expected to work. `install.sh` knows the packages of the first ones, and tells the others what to install |
+| Windows, macOS | not supported |
 
 ## First start
 
@@ -60,7 +71,7 @@ Everything stays on your computer. The program talks to GitHub only, reads and n
 | What | Where |
 | --- | --- |
 | History | `~/.local/share/github-project-monitor/history.sqlite3`, copied every day in `backups/` beside it |
-| Settings | `~/.config/github-project-monitor/settings.json` |
+| Settings, and what the windows showed last | `~/.config/github-project-monitor/settings.json` |
 
 ## Command line
 

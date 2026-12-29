@@ -17,10 +17,11 @@ SHOWN = 4
 class AttentionList(Gtk.Box):
     """``open_item(item)`` opens a page; ``set_done(items, done)`` hides them until something new happens, or not."""
 
-    def __init__(self, open_item, set_done):
+    def __init__(self, open_item, set_done, complete=False, unfolded=False):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_start=10, margin_end=10)
         self.open_item, self.set_done = open_item, set_done
-        self.items, self.complete, self.unfolded = [], False, False
+        self.items, self.complete, self.unfolded = [], complete, unfolded
+        self.on_change = lambda: None  # what to do once more or less of them is shown
         self.last = []  # those that were set aside last
         self.title = label(hexpand=True)
         self.undo = button("Undo", clicked=self._undo, flat=True, no_show_all=True)
@@ -56,10 +57,12 @@ class AttentionList(Gtk.Box):
     def _toggle(self):
         self.complete = not self.complete
         self._fill()
+        self.on_change()
 
     def _unfold(self):
         self.unfolded = not self.unfolded
         self._fill()
+        self.on_change()
 
     def _fill(self):
         count, groups = len(self.items), lines(self.items)

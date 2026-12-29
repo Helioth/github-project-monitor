@@ -9,6 +9,7 @@ from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
 from .gtk import Gdk, GLib, Gtk, Pango
 from .listing import LONGEST
 from .opening import open_history
+from .places import Place, can_be_placed, keep
 from .widgets import DropDown, Progress, box, button, changed, clear, in_background, label, say, scrolled
 
 KINDS = {
@@ -104,8 +105,7 @@ class Preferences(Gtk.Dialog):
     def __init__(self, main, page=""):
         super().__init__(title="Preferences", transient_for=main, destroy_with_parent=True)
         self.main, self.settings, self.store = main, main.settings, main.store
-        area = Gdk.Display.get_default().get_monitor(0).get_workarea()
-        self.set_default_size(min(860, area.width * 9 // 10), min(700, area.height * 9 // 10))
+        self.place = Place(self, "preferences", self.settings["layout"], main.keep_settings, (860, 700))
         self.set_border_width(8)
         self.working = False  # an export or an import must not be interrupted
         self.connect("response", lambda *_: self.working or self.destroy())
@@ -127,7 +127,8 @@ class Preferences(Gtk.Dialog):
             self.book.append_page(content if whole else scrolled(content), Gtk.Label(label=title))
         self._fill()
         self.show_all()
-        self.show_page(page)
+        self.book.connect("switch-page", lambda _, child, number: self._keep(tab=self.book.get_tab_label_text(child)))
+        self.show_page(page or self.settings["last"].get("tab"))
         self.leave.grab_focus()
 
     def _fill(self):
@@ -153,6 +154,11 @@ class Preferences(Gtk.Dialog):
         for number, child in enumerate(self.book.get_children()):
             if self.book.get_tab_label_text(child) == title:
                 self.book.set_current_page(number)
+
+    def _keep(self, **shown):
+        """For the next time."""
+        keep(self.settings["last"], **shown)
+        self.main.keep_settings()
 
     # ------------------------------------------------------------------------ pieces
 
@@ -274,10 +280,21 @@ class Preferences(Gtk.Dialog):
         self.folders.show_all()
 
     def _choose_folder(self, title, action):
-        """The folder that the user chooses, or None."""
-        chooser = Gtk.FileChooserNative.new(title, self, Gtk.FileChooserAction.SELECT_FOLDER, action, "Cancel")
-        chooser.set_current_folder(str(Path.home()))
-        return chooser.get_filename() if chooser.run() == Gtk.ResponseType.ACCEPT else None
+        return self._choose_path("clones", title, Gtk.FileChooserAction.SELECT_FOLDER, action)
+
+    def _choose_path(self, what, title, kind, action, name=""):
+        """What the user chooses, or None. It begins where such a thing was chosen the last time."""
+        chooser = Gtk.FileChooserNative.new(title, self, kind, action, "Cancel")
+        before = self.settings["last"].get(what, "")
+        chooser.set_current_folder(before if Path(before).is_absolute() and Path(before).is_dir() else str(Path.home()))
+        if name:
+            chooser.set_current_name(name)
+            chooser.set_do_overwrite_confirmation(True)
+        if chooser.run() != Gtk.ResponseType.ACCEPT:
+            return None
+        chosen = chooser.get_filename()
+        self._keep(**{what: str(Path(chosen).parent)})
+        return chosen
 
     def _add_folder(self):
         folder = self._choose_folder("Add a folder", "Add")
@@ -532,9 +549,11 @@ class Preferences(Gtk.Dialog):
         page.pack_start(grid, False, False, 0)
         self._title(page, "Size of each part")
         text = (
-            "Drag the lines between the list, the chart and the recent activity to see more of what matters to you. The"
-            " window remembers them, and its own size too."
+            "Drag the lines between the list, the chart and the recent activity to see more of what matters to you. At"
+            " the next start, you find them again, with the size and the place of each window, and what was shown last."
         )
+        if not can_be_placed():
+            text += " This desktop uses Wayland: it chooses the place of the windows by itself."
         page.pack_start(label(text, dim=True, wrap=True), False, False, 0)
         page.pack_start(box(button("Back to the usual sizes", clicked=self.main.forget_sizes)), False, False, 0)
 
@@ -636,12 +655,10 @@ class Preferences(Gtk.Dialog):
         self.forget.set_sensitive(self.forgotten.get_active() >= 0)
 
     def _export(self):
-        chooser = Gtk.FileChooserNative.new("Export the history", self, Gtk.FileChooserAction.SAVE, "Export", "Cancel")
-        chooser.set_current_name(f"github-history-{self.main.today}.zip")
-        chooser.set_do_overwrite_confirmation(True)
-        if chooser.run() != Gtk.ResponseType.ACCEPT:
+        name = f"github-history-{self.main.today}.zip"
+        path = self._choose_path("exports", "Export the history", Gtk.FileChooserAction.SAVE, "Export", name)
+        if not path:
             return
-        path = chooser.get_filename()
 
         def written(problem):
             if problem:
@@ -675,9 +692,9 @@ class Preferences(Gtk.Dialog):
         self.leave.set_sensitive(not text)
 
     def _import(self):
-        chooser = Gtk.FileChooserNative.new("Import a history", self, Gtk.FileChooserAction.OPEN, "Open", "Cancel")
-        if chooser.run() == Gtk.ResponseType.ACCEPT:
-            self.import_file(chooser.get_filename())
+        path = self._choose_path("exports", "Import a history", Gtk.FileChooserAction.OPEN, "Open")
+        if path:
+            self.import_file(path)
 
     def import_file(self, path):
         """Says what the file would add, then adds it if you agree."""
