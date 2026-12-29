@@ -342,16 +342,14 @@ class Preferences(Gtk.Dialog):
                 say(self, "This folder cannot be used", problem)
             if problem or not folder:
                 self.found.content = None  # this line shows something else than what is used
-                GLib.idle_add(self._after_click)
+                self.show_clones_soon()
                 return
         self.settings["clones"][repository.name] = folder
         self.main.settings_changed("clones")
-        GLib.idle_add(self._after_click)
 
-    def _after_click(self):
-        """The lines are made again once GTK is done with the list where something was chosen."""
-        if self.main.preferences is self:
-            self.show_clones()
+    def show_clones_soon(self):
+        """After a choice: once GTK does not use the list where it was made any more, since the lines are made again."""
+        GLib.idle_add(lambda: self.show_clones() if self.main.preferences is self else None)
 
     # ------------------------------------------------------------------------ collection
 

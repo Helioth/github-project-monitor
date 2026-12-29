@@ -650,6 +650,8 @@ class Window(Gtk.ApplicationWindow):
         elif key in ("clones", "editor", "editor_command", "terminal", "terminal_command"):
             if self.repositories:
                 self.panel.show_clone()
+            if self.preferences and key == "clones":  # it may have been chosen beside “Open in…”
+                self.preferences.show_clones_soon()
         elif key == "daily":
             in_background(self, schedule.state, self._schedule_read)
         elif key == "columns":
