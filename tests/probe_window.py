@@ -497,13 +497,23 @@ class Help(Windows):
         self.picture(window.help, "help")
         window.show_help()  # F1: where it was
         self.assertEqual(window.help.index.get_selected_row().title, preferences_module.TABS[title][1])
-        place = window.help.scroll.get_vadjustment()
-        for key in (Gdk.KEY_Up, Gdk.KEY_Up, Gdk.KEY_Down):  # the arrows show each part, as a click does
-            before = place.get_value()
-            window.help.index.get_selected_row().grab_focus()
-            Gtk.bindings_activate(window.help.index, key, 0)
-            settle()
-            self.assertLess((place.get_value() - before) * (1 if key == Gdk.KEY_Up else -1), 0, "it did not move")
+        pages = window.help
+
+        def at_its_part():
+            top = pages.parts[pages.index.get_selected_row().title].translate_coordinates(pages.page, 0, 0)
+            return top and pages.scroll.get_vadjustment().get_value() == top[1] - 10
+
+        wait(at_its_part)
+        for key, step in (
+            (Gdk.KEY_Up, -1),
+            (Gdk.KEY_Up, -1),
+            (Gdk.KEY_Down, 1),
+        ):  # they show each part, as a click does
+            number = pages.index.get_selected_row().get_index()
+            pages.index.get_selected_row().grab_focus()
+            Gtk.bindings_activate(pages.index, key, 0)
+            self.assertEqual(pages.index.get_selected_row().get_index(), number + step)
+            wait(at_its_part)
         Gtk.accel_groups_activate(window.help, Gdk.KEY_Escape, 0)
         self.assertIsNone(window.help)
 
