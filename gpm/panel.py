@@ -326,8 +326,12 @@ class Panel(Gtk.ScrolledWindow):
             " ORDER BY at DESC LIMIT ?",
             EVENTS + 1,
         )
-        read = any(repository.row["permission"] in (*CAN_PUSH, None) for repository in repositories)
-        if not changed(self.activity, [bool(single), read, [(tuple(row), words.ago(row["at"])) for row in rows]]):
+        nothing = "Nothing yet from other people"
+        if not any(repository.row["permission"] in (*CAN_PUSH, None) for repository in repositories):
+            nothing = "It is read in the repositories that you maintain only"
+        elif not all(repository.heard for repository in repositories):
+            nothing = "Not known yet"
+        if not changed(self.activity, [bool(single), nothing, [(tuple(row), words.ago(row["at"])) for row in rows]]):
             return
         clear(self.activity)
         for number, row in enumerate(rows[:EVENTS]):
@@ -340,9 +344,7 @@ class Panel(Gtk.ScrolledWindow):
             line.get_accessible().set_name(text)
             self.activity.attach(line, 0, number, 1, 1)
             self.activity.attach(label(words.ago(row["at"]), dim=True), 1, number, 1, 1)
-        text = "The older ones are on GitHub" if len(rows) > EVENTS else ""
-        if not rows:
-            text = "Nothing yet from other people" if read else "It is read in the repositories that you maintain only"
+        text = "The older ones are on GitHub" if len(rows) > EVENTS else "" if rows else nothing
         if text:
             self.activity.attach(label(text, dim=True), 0, len(rows[:EVENTS]), 2, 1)
         self.activity.show_all()

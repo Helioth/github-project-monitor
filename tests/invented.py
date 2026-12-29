@@ -106,6 +106,7 @@ def _repository(store, chance, now, read_at, name, github_id, length, gap):
         waiting[url] = {"url": url, "repository": number, "name": name, "at": commented, "actor": other,
                         "title": f"commented on “{title}”"}  # fmt: skip
     store.save_activity(number, "issue", events, waiting, read_at)
+    store.save_activity(number, "pull", [], {}, read_at)
     if github_id % 4 == 0:
         failed = {"url": f"https://github.com/{name}/commit/c0ffee/checks", "repository": number, "name": name,
                   "title": "main", "actor": None, "at": stamp(now - timedelta(hours=3))}  # fmt: skip

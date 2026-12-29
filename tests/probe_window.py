@@ -123,7 +123,12 @@ class FirstStart(Windows):
         below = window.messages.translate_coordinates(window.progress, 0, 0)[1] - window.progress.get_allocated_height()
         self.assertGreater(below, 3, "the bar and the message have the same colour: they would be one")
         self.picture(window, "first-3-collection")
-        wait(lambda: window.repositories and window.repositories[0].series["views"] and not window.following)
+        wait(lambda: window.repositories)
+        said = window.attention.title.get_text(), window.panel.activity.get_child_at(0, 0).get_text()
+        self.assertEqual(said, ("What needs your attention is not known yet", "Not known yet"))
+        wait(lambda: window.repositories[0].series["views"] and not window.following)
+        said = window.attention.title.get_text(), window.panel.activity.get_child_at(0, 0).get_text()
+        self.assertEqual(said, ("Nothing needs your attention", "Nothing yet from other people"))
         self.assertEqual([r.name for r in window.repositories], ["octo/tool"])
         self.assertIn("42", window.panel.tiles["views"].value.get_text())
         self.assertIn("7", window.panel.tiles["stars"].value.get_text())
@@ -952,7 +957,7 @@ class Lists(Windows):
         self.history(1, 60)
         store = open_history()
         store.connection.execute("UPDATE repositories SET permission = 'READ', no_traffic = 'its maintainers only'")
-        for table in ("traffic", "events", "attention", "sources"):
+        for table in ("traffic", "events", "attention", "sources", "cursors"):
             store.connection.execute(f"DELETE FROM {table}")
         store.connection.commit()
         store.close()
@@ -960,6 +965,7 @@ class Lists(Windows):
         self.assertNotIn("yet", window.panel.tiles["views"].note.get_text())
         text = window.panel.activity.get_child_at(0, 0).get_text()
         self.assertEqual(text, "It is read in the repositories that you maintain only")
+        self.assertEqual(window.attention.title.get_text(), "Nothing needs your attention", "and never will")
         pages = [text for text, _action in window.actions.pages(window.repositories[0])]
         self.assertEqual(pages, ["Open on GitHub", "Issues", "Pull requests", "Releases", "Contributors"])  # Q4
         self.picture(window, "main-not-mine")

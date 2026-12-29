@@ -75,6 +75,7 @@ class Repository:
     releases: list = field(default_factory=list)  # (day, name)
     different: tuple = None  # (visitors, cloners) of the last 14 days
     too_many: set = field(default_factory=set)  # metrics whose past is too long to be read
+    heard: bool = True  # its issues and pull requests were read once, unless others maintain it: they never are then
 
     @property
     def short(self):
@@ -122,6 +123,8 @@ def read(store, row):
     ]
     last = store.rows("SELECT visitors, cloners FROM windows WHERE repository = ? ORDER BY day DESC LIMIT 1", row["id"])
     repository.different = tuple(last[0]) if last else None
+    if row["permission"] in (*CAN_PUSH, None):  # None: this is not known yet
+        repository.heard = all(store.cursor(row["id"], source) for source in ("issue", "pull"))
     return repository
 
 

@@ -21,6 +21,7 @@ class AttentionList(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_start=10, margin_end=10)
         self.open_item, self.set_done = open_item, set_done
         self.items, self.complete, self.unfolded = [], complete, unfolded
+        self.known = False  # whether everything was read once
         self.on_change = lambda: None  # what to do once more or less of them is shown
         self.last = []  # those that were set aside last
         self.title = label(hexpand=True)
@@ -36,9 +37,9 @@ class AttentionList(Gtk.Box):
         """In a window of this height: no more than half of it, then a bar."""
         self.scroll.set_max_content_height(height // 2)
 
-    def show_items(self, items):
-        self.items = items
-        if changed(self.grid, [(tuple(item), words.ago(item["at"])) for item in items]):
+    def show_items(self, items, known):
+        self.items, self.known = items, known
+        if changed(self.grid, [known, *((tuple(item), words.ago(item["at"])) for item in items)]):
             self._fill()
         shown = {item["url"] for item in items}
         self.last = [item for item in self.last if item["url"] not in shown]  # something new happened to the others
@@ -66,7 +67,8 @@ class AttentionList(Gtk.Box):
 
     def _fill(self):
         count, groups = len(self.items), lines(self.items)
-        self.title.set_markup(f"<b>Needs your attention</b>  ({count})" if count else "Nothing needs your attention")
+        nothing = "Nothing needs your attention" if self.known else "What needs your attention is not known yet"
+        self.title.set_markup(f"<b>Needs your attention</b>  ({count})" if count else nothing)
         self.title.set_sensitive(bool(count))
         self.toggle.set_visible(len(groups) > SHOWN)
         self.toggle.set_label("Show fewer" if self.complete else "Show all")
