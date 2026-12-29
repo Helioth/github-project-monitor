@@ -1,10 +1,8 @@
 # Changelog
 
-The numbers begin with 0 until the first release, which will be 1.0.0.
+## 1.0.0 (2026-12-29)
 
-## 0.9.1 (2026-12-29)
-
-The program was written again from the beginning.
+First release.
 
 - **What needs your attention**, on top of the window: reviews, assignments, failed tests, messages without an answer. A notification after the daily collection, only if something is new.
 - **The past that GitHub still knows** is recovered: stars, forks, issues and pull requests since the creation of each repository. From then on, a collection every day keeps the views, the visitors and the clones, which GitHub forgets after 14 days.

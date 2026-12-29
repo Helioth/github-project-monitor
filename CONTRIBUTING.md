@@ -51,7 +51,7 @@ Rules that matter:
 
 ## Releases
 
-The version is in `gpm/__init__.py`. A release is that number, its entry in `CHANGELOG.md`, a commit on `main`, a tag `vX.Y.Z` and, on GitHub, a release with the text of this entry. The numbers begin with 0 until the first release, 1.0.0. The programs already installed follow `main`: it must always work.
+The version is in `gpm/__init__.py`. A release is that number, its entry in `CHANGELOG.md`, a commit on `main`, a tag `vX.Y.Z` and, on GitHub, a release with the text of this entry. The programs already installed follow `main`: it must always work.
 
 The help of the program is `docs/how-it-works.md`. Each tab of the preferences opens one of its parts, by its title.
 
