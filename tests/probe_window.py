@@ -551,12 +551,16 @@ class Sizes(Windows):
         shown = window.list
         for column in shown.numbers.get_columns():
             column.get_cells()[-1].set_property("font", "Sans 17")
+        for title in every(shown.numbers.get_column(0).get_button(), Gtk.Label):
+            title.set_markup(f"<span size='xx-large'>{title.get_text()}</span>")
         window.reload()
         settle()
-        last = Gtk.TreePath([len(shown.sorted) - 1])
-        one, other = (view.get_background_area(last, view.get_column(0)) for view in (shown.names, shown.numbers))
-        self.assertEqual((one.y, one.height), (other.y, other.height))
-        self.assertGreater(one.y, 200)
+        last, places = Gtk.TreePath([len(shown.sorted) - 1]), []
+        for view in (shown.names, shown.numbers):
+            area = view.get_background_area(last, view.get_column(0))
+            places.append((area.height, view.convert_bin_window_to_widget_coords(0, area.y)[1]))
+        self.assertEqual(places[0], places[1])
+        self.assertGreater(places[0][1], 200)
 
     def check_halves(self, window):
         shown = window.list
