@@ -833,22 +833,46 @@ class Lists(Windows):
         self.history(2, 30)
         window = self.open()
         self.assertFalse(window.list.nothing.get_visible())
+        window.search.grab_focus()
         window.search.set_text("<zeppelin>")
         wait(window.list.nothing.get_visible)
         self.assertEqual(window.list.nothing.get_text(), "No repository has “<zeppelin>” in its name.")
         self.picture(window, "main-search-nothing")
+        window.search.emit("activate")
+        self.assertEqual(window.get_focus(), window.search, "nothing was chosen: the name can be corrected at once")
         window.search.set_text("tide")
         wait(lambda: not window.list.nothing.get_visible())
+
+    def test_the_keys_of_the_search(self):
+        """Enter chooses what was found, and Escape shows all of them again, wherever the keyboard is."""
+        self.history(2, 30)
+        window = self.open()
+
+        def seen():
+            return window.search.get_text(), len(window.list.sorted), window.get_focus()
+
+        def escape():
+            return Gtk.accel_groups_activate(window, Gdk.KEY_Escape, 0)
+
+        everything = "", 3, window.list.names
+        self.assertFalse(escape(), "it is left to the others")
         window.search.grab_focus()
-        self.assertTrue(Gtk.bindings_activate(window.search, Gdk.KEY_Escape, 0))
-        wait(lambda: len(window.list.sorted) == 3)
         window.search.set_text("tide")
-        window.search.emit("activate")  # Enter, at once after the last letter
-        self.assertEqual((window.panel.name.get_text(), window.get_focus()), ("tide-clock", window.list.names))
+        self.assertTrue(escape())
+        wait(lambda: seen() == everything)
+        self.assertEqual(window.panel.name.get_text(), "All repositories")
+        for before in (window.search.grab_focus, lambda: None):  # back in the search, or still in the list
+            window.search.grab_focus()
+            window.search.set_text("tide")
+            window.search.emit("activate")  # at once after the last letter
+            self.assertEqual((window.panel.name.get_text(), seen()), ("tide-clock", ("tide", 1, window.list.names)))
+            before()
+            self.assertTrue(escape())
+            wait(lambda: seen() == everything)
+            self.assertEqual(window.panel.name.get_text(), "tide-clock", "it stays chosen")
         window.search.grab_focus()
-        Gtk.bindings_activate(window.search, Gdk.KEY_Escape, 0)
-        self.assertEqual((window.panel.name.get_text(), len(window.list.sorted)), ("tide-clock", 3))
-        self.assertEqual((window.search.get_text(), window.get_focus()), ("", window.list.names))
+        self.assertTrue(escape())
+        self.assertEqual(seen(), everything, "without any search: back to the list")
 
     def test_order(self):
         """The largest figures first. It is remembered, and stays that of its figure when other columns are chosen."""

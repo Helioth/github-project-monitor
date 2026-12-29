@@ -225,7 +225,6 @@ class Window(Gtk.ApplicationWindow):
     def _make_toolbar(self):
         self.search = Gtk.SearchEntry(placeholder_text="Search repositories", width_chars=8, max_width_chars=22)
         self.search.connect("search-changed", lambda entry: self.list.search(entry.get_text()))
-        self.search.connect("stop-search", self._stop_search)  # the Escape key
         self.search.connect("activate", self._choose_found)  # the Enter key
         periods = box(spacing=0)
         periods.get_style_context().add_class("linked")
@@ -260,6 +259,7 @@ class Window(Gtk.ApplicationWindow):
             keys.connect(
                 *Gtk.accelerator_parse(key), Gtk.AccelFlags.VISIBLE, lambda *_, action=action: action() or True
             )
+        keys.connect(Gdk.KEY_Escape, 0, Gtk.AccelFlags.VISIBLE, lambda *_: self._stop_search())
 
     # ------------------------------------------------------------------------ content
 
@@ -336,12 +336,16 @@ class Window(Gtk.ApplicationWindow):
 
     def _choose_found(self, entry):
         self.list.search(entry.get_text())  # the last letters may have been typed just now
-        self.list.choose_first()
-        self.list.names.grab_focus()
+        if self.list.choose_first():
+            self.list.names.grab_focus()
 
-    def _stop_search(self, entry):
-        entry.set_text("")
+    def _stop_search(self):
+        """Wherever the keyboard is. Returns whether there was a search."""
+        if not (self.search.get_text() or self.search.is_focus()):
+            return False
+        self.search.set_text("")
         self.list.names.grab_focus()
+        return True
 
     def _show_selected(self):
         available = [r for r in self.repositories if not r.row["gone"]]

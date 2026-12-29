@@ -312,9 +312,10 @@ class RepositoryList(Gtk.Overlay):
         self._show_whether_found()
 
     def choose_first(self):
-        """The first one that was found."""
+        """The first one that was found. Returns whether there is one."""
         if self.query and len(self.sorted):
             self.names.set_cursor(Gtk.TreePath([0]), None, False)
+        return bool(len(self.sorted))
 
     def _show_whether_found(self):
         self.nothing.set_text(f"No repository has “{self.query}” in its name.")
