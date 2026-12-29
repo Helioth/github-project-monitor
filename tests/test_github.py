@@ -256,6 +256,7 @@ class Waiting(Asking):
     def test_between_two_tries(self):
         """A failure of a moment is tried again a few seconds later: not if GitHub asks to stop meanwhile."""
         client = github.Client("invented", pauses=(30,))
+        self.addCleanup(client.close)
         self.fake.failures = {"views": (502, "Bad gateway")}
         with ThreadPoolExecutor(1) as pool:
             asked = pool.submit(client.get, "/repos/octo/tool/traffic/views")

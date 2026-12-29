@@ -5,11 +5,14 @@
 #   JOBS=2 ./run_tests.sh        how many at once, instead of three processors out of four
 #   WM=openbox ./run_tests.sh EachWindow     the places of the windows, with a real window manager
 cd "$(dirname "$(readlink -f "$0")")/tests" || exit 1
-memory=/dev/shm # where the files of the tests cost less than on the disk
-[[ -w $memory ]] || memory="${TMPDIR:-/tmp}"
-logs="$(mktemp -d -p "$memory")"
+# In memory, where files cost less than on the disk, if programs can be started there: the tests invent some
+for place in /dev/shm "${TMPDIR:-/tmp}"; do
+    logs="$(mktemp -d -p "$place")" && printf '#!/bin/sh\n' >"$logs/try" && chmod +x "$logs/try" && "$logs/try" && break
+    rm -rf "$logs"
+done 2>/dev/null
+[[ -d $logs ]] || { echo "No program can be started in ${TMPDIR:-/tmp}: give another folder in TMPDIR"; exit 1; }
 export TMPDIR="$logs" PYTHONPYCACHEPREFIX="$logs/bytecode" NO_AT_BRIDGE=1
-export PYTHONWARNINGS=default # asks helpers.py for more: what is deprecated is then an error
+export PYTHONWARNINGS=default::DeprecationWarning # asks helpers.py for more: in the program, it is then an error
 export MESA_SHADER_CACHE_DISABLE=true # written by the invisible screen while the folder is removed at the end
 trap 'rm -rf "$logs"' EXIT
 # Each test has a home of its own (helpers.py). This one is for a test that would forget it: without it, the

@@ -50,6 +50,8 @@ for index in "${!images[@]}"; do
     while [[ -e /tmp/.X11-unix/X$number ]]; do ((number++)); done
     Xvfb ":$number" -screen 0 1366x900x24 -ac -nolisten tcp >/dev/null 2>&1 &
     screens+=($!)
+    # Docker would make the folder of the screens itself, for the administrator only, if it came first
+    while [[ ! -e /tmp/.X11-unix/X$number ]] && kill -0 $! 2>/dev/null; do sleep 0.1; done
     one "${images[index]}" "$index" "$number" &
     jobs+=($!)
     ((number++))
