@@ -5,6 +5,7 @@ PICTURES=folder keeps a picture of what each test shows.
 
 import contextlib
 import dataclasses
+import importlib
 import io
 import itertools
 import os
@@ -54,6 +55,7 @@ from gpm import (
     words,
 )
 from gpm import chart as module_chart
+from gpm import gtk as module_gtk
 from gpm import preferences as preferences_module
 from gpm import window as module
 from gpm.gtk import Gdk, Gio, GLib, Gtk
@@ -532,6 +534,15 @@ class Sizes(Windows):
             settings.props.gtk_overlay_scrolling = over
             with self.subTest(over=over):
                 self.check_halves(self.open(1100, 720))
+
+    def test_where_people_write_from_right_to_left(self):
+        Gtk.Widget.set_default_direction(Gtk.TextDirection.RTL)  # GTK does it when it starts in these languages
+        self.addCleanup(Gtk.Widget.set_default_direction, Gtk.TextDirection.LTR)
+        importlib.reload(module_gtk)
+        self.history(3, 60)
+        window = self.open()
+        self.assertEqual({Gtk.Widget.get_direction(one) for one in every(window, Gtk.Widget)}, {Gtk.TextDirection.LTR})
+        self.assertLess(window.list.translate_coordinates(window, 0, 0)[0], 5, "the list is on the left")
 
     def test_digits_of_another_font(self):
         """Some fonts have no digits, or no letters: those of another font may be higher."""
