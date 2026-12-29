@@ -9,7 +9,7 @@ from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
 from .gtk import Gdk, Gtk, Pango
 from .listing import LONGEST
 from .opening import open_history
-from .widgets import Progress, box, button, clear, in_background, label, say, scrolled
+from .widgets import DropDown, Progress, box, button, clear, in_background, label, say, scrolled
 
 KINDS = {
     "review": "Someone asks for your review",
@@ -300,7 +300,7 @@ class Preferences(Gtk.Dialog):
 
     def _clone_choice(self, repository, found):
         """The same control for every repository, whatever was found."""
-        choice = Gtk.ComboBoxText(hexpand=True)
+        choice = DropDown(hexpand=True)
         for renderer in choice.get_cells():
             renderer.props.ellipsize = Pango.EllipsizeMode.MIDDLE  # a long path does not take the place of the name
         for folder in found:
@@ -336,7 +336,7 @@ class Preferences(Gtk.Dialog):
 
     def _collection(self, page):
         self.daily = Gtk.Switch()
-        self.hour, self.minute = Gtk.ComboBoxText(), Gtk.ComboBoxText()
+        self.hour, self.minute = DropDown(), DropDown()
         for hour in range(24):
             self.hour.append(f"{hour:02}", f"{hour:02}")
         self.time = box(self.hour, label(":"), self.minute, spacing=4)
@@ -448,7 +448,7 @@ class Preferences(Gtk.Dialog):
 
     def _notifications(self, page):
         switch = Gtk.Switch(active=self.settings["notify"])
-        self._line(page, "Notify me after the daily collection", switch, "One at most each day, if something is new.")
+        self._line(page, "Notify me after the daily collection", switch, "One in all, and only if something is new.")
         kinds = box(vertical=True, spacing=8, margin_start=12)
         for kind, text in KINDS.items():
             active = self.settings["notify_kinds"].get(kind, True)
@@ -513,7 +513,7 @@ class Preferences(Gtk.Dialog):
 
     @staticmethod
     def _combo(choices, active, changed):
-        combo = Gtk.ComboBoxText()
+        combo = DropDown()
         for key, text in choices.items():
             combo.append(key, text)
         combo.set_active_id(active)
@@ -571,10 +571,13 @@ class Preferences(Gtk.Dialog):
             "Adds an export, or the database of another computer. Nothing is counted twice.",
         )
         self._title(page, "Forget a repository")
-        self.forgotten = Gtk.ComboBoxText(hexpand=True)
+        self.forgotten = DropDown(hexpand=True)
         self.forget = button("Forget…", clicked=self._forget)
         page.pack_start(box(self.forgotten, self.forget), False, False, 0)
-        text = "Erases its history. If it belongs to a followed account, it is only no longer followed from then on."
+        text = (
+            "Erases its history and stops following it. If you tick it again under Repositories, what GitHub still"
+            " knows of it is read again."
+        )
         page.pack_start(label(text, dim=True, wrap=True), False, False, 0)
         self._show_data()
 

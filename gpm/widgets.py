@@ -154,6 +154,13 @@ def scrolled(child, **properties):
     return widget
 
 
+class DropDown(Gtk.ComboBoxText):
+    """A list of choices. The wheel scrolls the page where it is, and never chooses: nobody has clicked."""
+
+    def do_scroll_event(self, _event):
+        return False
+
+
 class Split(Gtk.Paned):
     """Two parts and a line to drag between them. When the window changes, the ``kept`` one keeps its size.
 

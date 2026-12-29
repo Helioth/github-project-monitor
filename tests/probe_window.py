@@ -19,7 +19,17 @@ from unittest import mock
 import cairo
 from fake_github import NO_RIGHT, release
 from helpers import BUS, ROOT
-from windows import APPLICATION, Windows, dialogs, every, find_button, settle, setUpModule, wait  # noqa: F401
+from windows import (  # noqa: F401
+    APPLICATION,
+    Windows,
+    dialogs,
+    every,
+    find_button,
+    settle,
+    setUpModule,
+    wait,
+    wheel,
+)
 
 from gpm import (
     NAME,
@@ -1117,6 +1127,27 @@ class PreferencesTabs(WithPreferences):
         preferences.columns["forks"].set_active(True)
         self.assertEqual(config.load()["columns"], ["views", "stars", "forks"])
         self.assertEqual(window.list.columns, ["views", "stars", "forks"])
+
+    def test_the_wheel_never_chooses(self):  # Q1
+        """It scrolls the page, also when the pointer is over a list of choices."""
+        self.history(12, 3)
+        window, preferences = self.open_preferences()
+        asked = []
+        self.replace(preferences, "_choose_folder", lambda *_: asked.append(True))
+        wait(preferences.daily.get_sensitive)
+        preferences.daily.set_active(True)
+        wait(preferences.time.get_sensitive)
+        for page in (window.panel, *preferences.book.get_children()):
+            if page is not window.panel:
+                preferences.book.set_current_page(preferences.book.page_num(page))
+                settle(0.05)
+            for choices_ in (one for one in every(page, Gtk.ComboBoxText) if one.get_mapped() and one.get_model()):
+                before = choices_.get_active_id()
+                wheel(choices_)
+                self.assertEqual(choices_.get_active_id(), before)
+        self.assertEqual((asked, config.load()["clones"], schedule.state().time), ([], {}, schedule.DEFAULT_TIME))
+        clones_page = preferences.found.get_ancestor(Gtk.ScrolledWindow)
+        self.assertGreater(clones_page.get_vadjustment().get_value(), 0)
 
     def test_the_list_of_repositories_uses_all_the_room(self):
         self.history(10, 3)

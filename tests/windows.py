@@ -68,6 +68,20 @@ def every(widget, kind):
     return found + [one for child in children for one in every(child, kind)]
 
 
+def wheel(choices):
+    """A notch of the wheel over a list of choices, whose button is the one that the pointer meets."""
+    parts = [choices]
+    while not isinstance(parts[-1], Gtk.ToggleButton):
+        part = parts.pop()
+        if isinstance(part, Gtk.Container):
+            part.forall(parts.append)
+    event = Gdk.Event.new(Gdk.EventType.SCROLL)
+    event.window, event.direction = parts[-1].get_event_window(), Gdk.ScrollDirection.DOWN
+    event.set_device(Gdk.Display.get_default().get_default_seat().get_pointer())
+    Gtk.main_do_event(event)
+    settle(0.05)
+
+
 def find_button(widget, text):
     return next(
         b for b in every(widget, Gtk.Button) if b.get_visible() and text in (b.get_label(), b.get_tooltip_text())
