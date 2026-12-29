@@ -8,6 +8,8 @@ NAME, FIGURE = 150, 80  # smallest widths of the columns, pixels
 EVERYTHING = 0  # the number of the first row, “All repositories”
 LONGEST = 40  # characters of a name that is shown whole, if there is room
 BY_NAME = "name"  # an order that is not the one of a figure
+ANY = "Ag…<b>Ag</b> 0+–"  # what the names and the figures are made of: letters and digits may come from two fonts
+AROUND = 5  # pixels above a text, and below
 
 
 def _which(one, other):
@@ -115,7 +117,7 @@ class RepositoryList(Gtk.Overlay):
         self.names.get_accessible().set_name("Repositories")
         self.numbers.get_accessible().set_name("Figures of the repositories")
         self.names.connect("style-updated", lambda _: self._measure())  # other letters
-        name = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=5, xpad=6)
+        name = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=AROUND, xpad=6)
         self._add_column(self.names, "Repository", 0, [(name, True, self._write_name)], expand=True)
         self.names.get_column(0).set_min_width(NAME)
         self.right = scrolled(self.numbers, hscrollbar_policy=Gtk.PolicyType.AUTOMATIC, propagate_natural_width=True)
@@ -157,7 +159,13 @@ class RepositoryList(Gtk.Overlay):
         GLib.idle_add(self.numbers.columns_autosize)  # GTK leaves columns cut when their content has just changed
 
     def _measure(self):
-        """The longest name."""
+        """The longest name, and the height of the rows: it is the same in both halves, whatever the fonts."""
+        layout = self.names.create_pango_layout("")
+        layout.set_markup(ANY)
+        height = layout.get_pixel_size()[1] + 2 * AROUND
+        for column in *self.names.get_columns(), *self.numbers.get_columns():
+            for cell in column.get_cells():
+                cell.set_fixed_size(-1, height)
         needed = [NAME]
         for (row,) in self.model:
             layout = self.names.create_pango_layout(row.title[:LONGEST])
@@ -180,7 +188,7 @@ class RepositoryList(Gtk.Overlay):
         for column in self.numbers.get_columns():
             self.numbers.remove_column(column)
         for position, key in enumerate(columns, 1):
-            text = Gtk.CellRendererText(xalign=1, ypad=5, xpad=6)
+            text = Gtk.CellRendererText(xalign=1, ypad=AROUND, xpad=6)
             cells = [(text, True, self._write_figure(key))]
             if position == 1:
                 cells.insert(0, (Curve(), False, self._draw_curve))

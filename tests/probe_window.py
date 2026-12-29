@@ -533,6 +533,20 @@ class Sizes(Windows):
             with self.subTest(over=over):
                 self.check_halves(self.open(1100, 720))
 
+    def test_digits_of_another_font(self):
+        """Some fonts have no digits, or no letters: those of another font may be higher."""
+        self.history(12, 60)
+        window = self.open()
+        shown = window.list
+        for column in shown.numbers.get_columns():
+            column.get_cells()[-1].set_property("font", "Sans 17")
+        window.reload()
+        settle()
+        last = Gtk.TreePath([len(shown.sorted) - 1])
+        one, other = (view.get_background_area(last, view.get_column(0)) for view in (shown.names, shown.numbers))
+        self.assertEqual((one.y, one.height), (other.y, other.height))
+        self.assertGreater(one.y, 200)
+
     def check_halves(self, window):
         shown = window.list
         names, numbers, across = shown.names, shown.numbers, shown.right.get_hadjustment()
