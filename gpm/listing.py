@@ -239,7 +239,13 @@ class RepositoryList(Gtk.Overlay):
         popup.attach_to_widget(self.view)
         popup.connect("show", lambda _: self._menu_changed(True))
         popup.connect("hide", lambda _: self._menu_changed(False))
-        popup.popup_at_pointer(event)
+        if event:
+            popup.popup_at_pointer(event)
+        else:  # with the keyboard: under its row, wherever the pointer is
+            model, position = self.view.get_selection().get_selected()
+            area = self.view.get_cell_area(model.get_path(position), self.view.get_column(0))
+            below = Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST
+            popup.popup_at_rect(self.view.get_bin_window(), area, *below, None)
         return True
 
     def _menu_changed(self, shown):

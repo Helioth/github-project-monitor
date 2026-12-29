@@ -720,6 +720,11 @@ class Lists(Windows):
         [menu] = Gtk.Menu.get_for_attach_widget(view)
         menu.popdown()
         self.assertTrue(window.list._tooltip(view, x, y, False, tooltip))
+        menu = mock.Mock()
+        self.replace(window.list, "menu_of", lambda _repository: menu)
+        self.assertTrue(view.emit("popup-menu"))  # with the keyboard: under its row, wherever the pointer is
+        where, row = menu.popup_at_rect.call_args[0][:2]
+        self.assertEqual((where, row.y, row.height), (view.get_bin_window(), area.y, area.height))
 
     def test_local_clone(self):
         self.history(1, 30)
