@@ -1029,7 +1029,7 @@ class Lists(Windows):
         self.assertEqual(window.get_title(), f"{NAME} {VERSION}")
 
     def test_what_was_set_aside_by_mistake(self):
-        """Undo brings the last line back, with all that it holds; or a new event does."""
+        """Undo brings back the last line, with all that it holds, then the one before; or a new event does."""
         self.history(9, 30)
         window = self.open()
         attention, database = window.attention, window.store.connection
@@ -1049,20 +1049,26 @@ class Lists(Windows):
         for click in (window.reload, attention.undo.clicked, window.reload):
             click()
         self.assertEqual(state(), (everything, False))
-        for click in (lambda: done(0), lambda: done(0), attention.undo.clicked):
+        for click, left in (
+            (lambda: done(0), {first}), (lambda: done(0), {first, second}),
+            (attention.undo.clicked, {first}), (attention.undo.clicked, set()),
+            (lambda: done(0), {first}), (lambda: done(0), {first, second}),
+        ):  # fmt: skip
             click()
-        self.assertEqual(state(), (everything - {first}, False), "only the last one comes back")
-        done(0)
+            self.assertEqual(state(), (everything - left, bool(left)))
         with window.store.writing():
             database.execute("UPDATE attention SET at = '2099-01-01T00:00:00Z' WHERE url = ?", [second])
         window.reload()
-        self.assertEqual(state(), (everything - {first}, False), "it came back by itself")
+        self.assertEqual(state(), (everything - {first}, True), "it came back by itself")
         database.execute("PRAGMA busy_timeout = 10")
         with contextlib.closing(sqlite3.connect(config.history_file())) as other:
             other.execute("BEGIN IMMEDIATE")
-            GLib.idle_add(done, 0)
-            self.assertIn("could not be set aside", self.said())
-        self.assertEqual(state(), (everything - {first}, False))
+            for click, told in ((lambda: done(0), "set aside"), (attention.undo.clicked, "brought back")):
+                GLib.idle_add(lambda click=click: click() and None)
+                self.assertIn(f"could not be {told}", self.said())
+                self.assertEqual(state(), (everything - {first}, True))
+        attention.undo.clicked()
+        self.assertEqual(state(), (everything, False), "the one before")
 
     def test_a_search_does_not_forget_the_chosen_repository(self):
         """It may hide it for a while, and the figures may be read again meanwhile."""
@@ -1218,7 +1224,10 @@ class Lists(Windows):
         while attention.items:
             last = use(find_button(attention.grid, "Done"))
         self.assertIs(last, names)
-        self.assertIs(use(attention.undo), names)
+        self.assertIs(use(attention.undo), attention.undo, "there is more")
+        while attention.undo.get_visible():
+            last = use(attention.undo)
+        self.assertIs(last, names)
         window._stop_following(window.repositories[0])
         self.assertIs(use(find_button(window.messages, "OK")), names)
         for then in (window.refresh, window.search):  # it is enabled at the end of the collection
@@ -1312,6 +1321,13 @@ class Lists(Windows):
         for left in (11, 10):
             window.get_focus().clicked()
             self.assertEqual((len(window.attention.items), held()), (left, [4, left - 1]), "the last one")
+        about = window.attention.about
+        latest = {**items[0], "url": "https://github.com/octo/paper-lantern/pull/99", "at": stamp(utc_now())}
+        with contextlib.closing(open_history()) as store, store.writing():
+            store.replace_attention("review", [latest, *items])
+        window.reload()
+        self.assertEqual(window.attention.about, [latest["url"], *about])
+        self.assertEqual(held(), [4, 10], "on the same item: the next click would hide another one")
 
     def test_a_long_activity(self):
         self.history(1, 10)
@@ -1843,6 +1859,22 @@ class Damaged(Windows):
         window.find_clones()  # it was running when the history was replaced
         wait(lambda: not window.searches)
         window.preferences.destroy()
+
+    def test_escape_once_the_history_is_lost(self):
+        """While something is searched for: there is no list any more to show again."""
+        self.history(3, 30)
+        window = self.open()
+        window.search.set_text("paper")
+        wait(lambda: window.list.query)
+        for file in config.data_folder().glob("history.sqlite3*"):
+            file.unlink()
+        store = open_history()
+        store.connection.execute("PRAGMA user_version = 999")
+        store.close()
+        window.reload()
+        self.assertEqual(window.stack.get_visible_child_name(), "problem")
+        Gtk.accel_groups_activate(window, Gdk.KEY_Escape, 0)  # an error would be seen at the end of this test
+        self.assertEqual(window.search.get_text(), "paper")
 
     def test_history_from_a_later_version(self):
         self.history(1, 3)

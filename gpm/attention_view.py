@@ -23,7 +23,8 @@ class AttentionList(Gtk.Box):
         self.items, self.complete, self.unfolded = [], complete, unfolded
         self.known = False  # whether everything was read once
         self.on_change = lambda: None  # what to do once more or less of them is shown
-        self.last = []  # those that were set aside last
+        self.about = []  # what each line is about: an address, or what several items have in common
+        self.aside = []  # what was set aside, one list for each time
         self.title = label(hexpand=True)
         self.undo = button("Undo", clicked=self._undo, flat=True, no_show_all=True)
         self.undo.set_tooltip_text("Brings back what was set aside last")
@@ -43,18 +44,20 @@ class AttentionList(Gtk.Box):
             self._fill()
         tell_ages(self.grid)
         shown = {item["url"] for item in items}
-        self.last = [item for item in self.last if item["url"] not in shown]  # something new happened to the others
-        self.undo.set_visible(bool(self.last))
+        left = ([item for item in items if item["url"] not in shown] for items in self.aside)
+        self.aside = [items for items in left if items]  # something new happened to the others
+        self.undo.set_visible(bool(self.aside))
 
     def _done(self, items):
         if self.set_done(items, True):
-            self.last = items
+            self.aside.append(items)
             self.undo.show()
 
     def _undo(self):
-        if self.set_done(self.last, False):
-            self.last = []
-            self.undo.hide()
+        last = self.aside.pop()
+        if not self.set_done(last, False):
+            self.aside.append(last)
+        self.undo.set_visible(bool(self.aside))
 
     def _toggle(self):
         self.complete = not self.complete
@@ -67,6 +70,7 @@ class AttentionList(Gtk.Box):
         self.on_change()
 
     def _fill(self):
+        keyboard = self._find_keyboard()
         count, groups = len(self.items), lines(self.items)
         nothing = "Nothing needs your attention" if self.known else "What needs your attention is not known yet"
         self.title.set_markup(f"<b>Needs your attention</b>  ({count})" if count else nothing)
@@ -74,27 +78,39 @@ class AttentionList(Gtk.Box):
         self.toggle.set_visible(len(groups) > SHOWN)
         self.toggle.set_label("Show fewer" if self.complete else "Show all")
         self.scroll.set_visible(bool(count))
-        held = self.grid.get_focus_child()  # the button that has the keyboard
-        place = [self.grid.child_get_property(held, side) for side in ("left-attach", "top-attach")] if held else None
         clear(self.grid)
-        rows = []
+        shown = []  # the items of each line, and whether it is inside another one
         for group in groups if self.complete else groups[:SHOWN]:
-            rows.append(self._line(group))
+            shown.append((group, False))
             if len(group) > 1 and self.unfolded:
-                rows += [self._line([item], inside=True) for item in group]
-        needed = Gtk.PolicyType.AUTOMATIC if len(rows) > SHOWN else Gtk.PolicyType.NEVER  # a bar needs some height
+                shown += [([item], True) for item in group]
+        self.about = [group[0]["url" if len(group) == 1 else "kind"] for group, _ in shown]
+        needed = Gtk.PolicyType.AUTOMATIC if len(shown) > SHOWN else Gtk.PolicyType.NEVER  # a bar needs some height
         self.scroll.set_policy(Gtk.PolicyType.NEVER, needed)
-        for row, widgets in enumerate(rows):
-            for column, widget in enumerate(widgets):
+        for row, line in enumerate(shown):
+            for column, widget in enumerate(self._line(*line)):
                 self.grid.attach(widget, column, row, 1, 1)
         self.grid.show_all()
-        if place and rows:  # it goes to the line that is there now
-            bar = self.scroll.get_vadjustment()
-            position = bar.get_value()
-            self.grid.get_child_at(place[0], min(place[1], len(rows) - 1)).grab_focus()
-            bar.set_value(position)  # GTK has scrolled to this button, which has no place yet
+        if keyboard and shown:
+            self._give_keyboard(*keyboard)
 
-    def _line(self, group, inside=False):
+    def _find_keyboard(self):
+        """The column and the row of the button that has it, and what this row is about. Or None."""
+        held = self.grid.get_focus_child()
+        if not held:
+            return None
+        column, row = (self.grid.child_get_property(held, side) for side in ("left-attach", "top-attach"))
+        return column, row, self.about[row]
+
+    def _give_keyboard(self, column, row, about):
+        """It stays on its item, or goes to the one that has taken its place."""
+        row = self.about.index(about) if about in self.about else min(row, len(self.about) - 1)
+        bar = self.scroll.get_vadjustment()
+        position = bar.get_value()
+        self.grid.get_child_at(column, row).grab_focus()
+        bar.set_value(position)  # GTK has scrolled to this button, which has no place yet
+
+    def _line(self, group, inside):
         """The widgets of an item, or of several that unfold."""
         first, text, several = group[0], line_text(group), len(group) > 1
         help_text = "Shows them one by one" if several else f"{text}\nOpens it on GitHub"

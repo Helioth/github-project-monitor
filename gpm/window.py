@@ -367,7 +367,7 @@ class Window(Gtk.ApplicationWindow):
 
     def _stop_search(self):
         """Wherever the keyboard is. Returns whether there was a search."""
-        if not (self.search.get_text() or self.search.is_focus()):
+        if not self.tools.get_visible() or not (self.search.get_text() or self.search.is_focus()):
             return False
         self.search.set_text("")
         self._give_keyboard()

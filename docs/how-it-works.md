@@ -15,7 +15,7 @@ The same text is in the program, under Menu › Help (F1).
 
 | Key | What it does |
 | --- | --- |
-| F1 | opens this help; Page Down, or Space, and Page Up read on in it |
+| F1 | opens this help; Page Down, or Space, and Page Up turn its pages |
 | F5 | collects now |
 | Ctrl+F | goes to the search; Enter chooses the first repository that was found, Escape shows all of them again |
 | Ctrl+, | opens the preferences |
@@ -147,7 +147,7 @@ Days are those of GitHub, in UTC. Weeks start on Monday.
 | The tests of the default branch failed | they pass |
 | An issue, a pull request or a comment from outside waits for an answer | you or another maintainer answered, or it is closed, transferred or deleted |
 
-What comes from people is first. When the tests failed in several repositories, they are one line, which unfolds. **Done** hides an item until something new happens to it; **Undo** brings back the last one. Messages of robots and of the maintainers are ignored. The first time, only the last 90 days are read. The messages are read in the repositories that you maintain, not in those of other people.
+What comes from people is first. When the tests failed in several repositories, they are one line, which unfolds. **Done** hides an item until something new happens to it; **Undo** brings the last one back, then the one before. Messages of robots and of the maintainers are ignored. The first time, only the last 90 days are read. The messages are read in the repositories that you maintain, not in those of other people.
 
 ## Your data
 
