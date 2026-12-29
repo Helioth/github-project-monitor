@@ -137,11 +137,12 @@ class Pace:
     def begin(self, start):
         self.asked.append(start)
 
-    def end(self, start):
-        """The answer has come, or never will."""
+    def end(self, start, answered):
+        """GitHub answers even when it is too slow. Without an answer, the network failed, and GitHub did not work."""
         now = time.monotonic()
         self.asked.remove(start)
-        self.spent.append((now, min(max(now - start, self.LEAST), self.LONGEST)))
+        if answered:
+            self.spent.append((now, min(max(now - start, self.LEAST), self.LONGEST)))
 
     def add(self, spent):
         """What was spent by others: this clock is the same for every program, until the computer starts again."""
@@ -227,13 +228,14 @@ class Client:
 
     def _ask_once(self, address, body):
         paces = self.paces if body else self.paces[:1]
-        start = self._begin(paces)
+        start, answer = self._begin(paces), None
         try:
-            status, headers, content = self._exchange(address, json.dumps(body).encode() if body else None)
+            answer = self._exchange(address, json.dumps(body).encode() if body else None)
         finally:
             with self.turn:
                 for pace in paces:
-                    pace.end(start)
+                    pace.end(start, bool(answer))
+        status, headers, content = answer
         if not 200 <= status < 300:
             raise problem(status, headers, _message(content))
         self._listen(headers)

@@ -161,8 +161,9 @@ class Pace(Asking):
                 heapq.heappush(running, (self.now + waiting.popleft(), self.now))
             self.now = max(self.now, min([moment for moment, _ in running[:1]] + [self.now + pause] * bool(pause)))
             while running and running[0][0] <= self.now:
-                answered.append(heapq.heappop(running))
-                pace.end(answered[-1][1])
+                there, asked = heapq.heappop(running)
+                answered.append((there, asked))
+                pace.end(asked, there - asked < github.TIMEOUT)
         return answered
 
     @staticmethod
@@ -202,6 +203,11 @@ class Pace(Asking):
         start = self.now = self.now + 1000
         self.work(github.Pace(80), [30, 30, 30] + [0.4] * 100, threads=4)
         self.assertLess(self.now - start, 34, "three answers that never come count for ten seconds each, and no more")
+        start, pace = self.now + 1000, github.Pace(80)
+        self.now = start
+        pace.add([(start, 0.3)])
+        self.work(pace, [30] * 16 + [0.4] * 150)
+        self.assertLess(self.now - start, 40, "the network was lost for 30 seconds: this is not a limit of GitHub")
 
     def test_what_others_have_just_asked(self):
         """Another collection, a moment ago. The clock begins again with the computer: what it says may be later."""
@@ -218,6 +224,8 @@ class Pace(Asking):
         self.replace(self.client, "_exchange", self.slow)
         self.client.get("/repos/octo/tool/traffic/views")
         self.client.graphql(queries.LOGIN)
+        self.wait = 30
+        self.client.get("/repos/octo/tool/traffic/views")
         self.failing = True
         with self.assertRaises(github.Unreachable):
             self.client.get("/repos/octo/tool/traffic/views")
@@ -225,11 +233,11 @@ class Pace(Asking):
         self.assertEqual(spent, [[2, 2, 10], [2]], "GraphQL has a limit of its own; GitHub gives up after 10 seconds")
         self.assertEqual([pace.asked for pace in self.client.paces], [[], []])
 
-    failing = False
+    failing, wait = False, 2
 
     def slow(self, _address, _data):
-        self.now += 30 if self.failing else 2
-        if self.failing:
+        self.now += self.wait
+        if self.failing:  # the network, and not GitHub
             raise github.Unreachable("")
         return 200, {}, b'{"data": {"viewer": {}}}'
 
