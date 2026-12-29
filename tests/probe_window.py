@@ -1119,6 +1119,13 @@ class State(Windows):
         self.assertEqual(said, ["Not complete yet.", "The last attempt stopped: GitHub asks to go slower."])
         window.list.select(2)
         self.assertEqual(window.panel.activity.get_child_at(0, 0).get_text(), "Not known yet")
+        for url in [item["url"] for item in window.attention.items]:
+            window.store.connection.execute("DELETE FROM attention WHERE url = ?", (url,))
+        window.reload()
+        self.assertEqual(window.attention.title.get_text(), "What needs your attention is not known yet")
+        window.store.mark_gone(2, "2026-06-15")  # nothing will ever be read of it
+        window.reload()
+        self.assertEqual(window.attention.title.get_text(), "Nothing needs your attention")
 
     def test_collection_keeps_the_selection_and_the_order(self):
         os.environ["GH_TOKEN"] = "invented"

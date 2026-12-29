@@ -383,9 +383,9 @@ class Window(Gtk.ApplicationWindow):
     # ------------------------------------------------------------------------ attention
 
     def _show_attention(self):
-        followed = {repository.id for repository in self.repositories if not repository.row["gone"]}
-        items = notify.visible(self.store.attention(), followed)
-        self.attention.show_items(items, all(repository.heard for repository in self.repositories))
+        present = [repository for repository in self.repositories if not repository.row["gone"]]
+        items = notify.visible(self.store.attention(), {repository.id for repository in present})
+        self.attention.show_items(items, all(repository.heard for repository in present))
         news = notify.news(items)
         if news:
             with contextlib.suppress(sqlite3.OperationalError):
