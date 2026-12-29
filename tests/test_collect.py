@@ -7,6 +7,7 @@ import io
 import os
 import random
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -1384,6 +1385,22 @@ class Concurrency(Collections):
         self.assertEqual(self.rows("SELECT count(*), sum(views) FROM traffic"), [(14, 3)])
         self.fake.held = lambda name: False
         self.assertEqual(self.collect().collected, 3)
+
+    def test_stopped_in_a_terminal(self):
+        """With Ctrl+C: what was read is kept, and nothing more is asked."""
+        for number in range(3):
+            self.fake.add(f"octo/r{number}")
+        self.fake.held = lambda name: "/r0/" not in name and "popular/paths" in name
+        process = self.start()
+        while len((running.progress() or {}).get("written", [])) < 1 or len(self.fake.busy) < 2:
+            time.sleep(0.01)
+        process.send_signal(signal.SIGINT)
+        time.sleep(0.2)
+        asked, self.fake.held = len(self.fake.requests), lambda name: False
+        output, errors = process.communicate(timeout=30)
+        self.assertEqual((process.returncode, output, errors.splitlines()[1:]), (130, "", ["Stopped."]))
+        self.assertEqual(len(self.fake.requests), asked)
+        self.assertEqual(self.rows("SELECT name FROM counts JOIN repositories ON id = repository"), [("octo/r0",)])
 
     def test_writing_does_not_wait_for_the_network(self):
         self.fake.add("octo/tool")

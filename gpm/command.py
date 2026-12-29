@@ -51,6 +51,9 @@ def main(arguments=None):
     except (exchange.Unusable, schedule.Impossible, TooRecent, sqlite3.Error, OSError) as error:
         print(words.reason(error), file=sys.stderr)
         return 1
+    except KeyboardInterrupt:  # Ctrl+C in a terminal
+        print("Stopped.", file=sys.stderr)
+        return 130  # what the shells say too
 
 
 def _with_history(action):

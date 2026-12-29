@@ -21,7 +21,7 @@ mkdir -m 700 "$logs/home" "$logs/home/run" "$logs/home/state"
 export HOME="$logs/home" XDG_DATA_HOME="$logs/home/data" XDG_CONFIG_HOME="$logs/home/config"
 export XDG_STATE_HOME="$logs/home/state" XDG_CACHE_HOME="$logs/home/cache" XDG_RUNTIME_DIR="$logs/home/run"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$logs/home/no-bus" PATH="$PWD/fakes:$PATH"
-unset GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR
+unset GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR SESSION_MANAGER # a window manager would join the session of the desktop
 
 classes() { # as file.Class, those that take the longest first
     for file in test_install.py probe_*.py test_[!i]*.py; do
