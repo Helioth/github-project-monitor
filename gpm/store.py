@@ -567,7 +567,7 @@ class Store:
         return self.rows("SELECT name, what, reason FROM failures WHERE run = (SELECT max(id) FROM runs)")
 
     def last_success(self):
-        """When something was last collected."""
+        """When a repository was last read to its end."""
         return self.value("SELECT finished FROM runs WHERE collected > 0 ORDER BY id DESC LIMIT 1")
 
     def login(self):

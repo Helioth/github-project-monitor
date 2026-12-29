@@ -557,7 +557,7 @@ class Window(Gtk.ApplicationWindow):
         if self.following:
             return
         last = self.store.last_success()
-        text = f"Updated {words.ago(last)}" if last else "Nothing collected yet"
+        text = f"Updated {words.ago(last)}" if last else figures.never_complete(self.repositories)
         self.updated.set_text(text)
         when = f": {words.moment(last)}" if last else ""
         self.updated.set_tooltip_text(f"{text}{when}\n{figures.health(self.repositories, self.today)}")

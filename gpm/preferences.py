@@ -429,7 +429,8 @@ class Preferences(Gtk.Dialog):
         if not self.store:
             return "The history cannot be opened: nothing can be collected."
         last, run = self.store.last_success(), self.store.last_run()
-        lines = [f"Last collection: {words.moment(last)}." if last else "Nothing was collected yet."]
+        never = f"{figures.never_complete(self.main.repositories)}."
+        lines = [f"Last collection: {words.moment(last)}." if last else never]
         if run and run["problem"]:
             lines.append(f"The last attempt stopped: {run['problem']}")
         lines.append(figures.health(self.main.repositories, self.main.today))

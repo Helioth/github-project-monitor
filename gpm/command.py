@@ -120,7 +120,7 @@ def _status():
             span = " to ".join(sorted({row["first"], row["last"]}))
             days, views, clones = (words.plural(row[f"{one}s"], one) for one in ("day", "view", "clone"))
             print(f"{row['name']}: {days} ({span}), {views}, {clones}")
-        print(f"Last collection: {f'{success} (UTC)' if success else 'never'}")
+        print(f"Last collection: {f'{success} (UTC)' if success else 'none is complete yet'}")
         for note in store.rows("SELECT text FROM notes"):  # the window will say it too
             print(note["text"])
         if run and run["problem"]:

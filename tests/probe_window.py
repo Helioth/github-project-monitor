@@ -1095,6 +1095,22 @@ class Lists(Windows):
 
 
 class State(Windows):
+    def test_the_first_collection_was_stopped(self):
+        """Before it had read one repository to its end: some figures are there, and it is not complete."""
+        self.history(3, 30)
+        with contextlib.closing(open_history()) as store:
+            for what in ("runs", "cursors WHERE repository = 2", "events WHERE repository = 2"):
+                store.connection.execute(f"DELETE FROM {what}")
+            now = stamp(utc_now())
+            store.save_run(now, now, "octo", 3, 0, "GitHub asks to go slower.", [])
+        window = self.open()
+        self.assertEqual(window.updated.get_text(), "Not complete yet")
+        window.show_preferences("Collection")
+        said = window.preferences.state.get_text().splitlines()[:2]
+        self.assertEqual(said, ["Not complete yet.", "The last attempt stopped: GitHub asks to go slower."])
+        window.list.select(2)
+        self.assertEqual(window.panel.activity.get_child_at(0, 0).get_text(), "Not known yet")
+
     def test_collection_keeps_the_selection_and_the_order(self):
         os.environ["GH_TOKEN"] = "invented"
         for name in ("octo/b", "octo/a", "octo/c"):

@@ -453,6 +453,11 @@ def spark(repositories, key, period, today, points=16):
 # ---------------------------------------------------------------------------- health of the collection
 
 
+def never_complete(repositories):
+    """What is said while no collection has read a repository to its end."""
+    return "Not complete yet" if any(r.series["stars"] for r in repositories) else "Nothing collected yet"
+
+
 def health(repositories, today):
     """Since when the traffic is collected, and which days are lost, in one or two sentences."""
     known = [r for r in repositories if r.series["views"] and not r.row["gone"]]
