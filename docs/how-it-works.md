@@ -132,7 +132,7 @@ And how to read them:
 
 A bar is pale when it is not complete: the week or the month is not over, it began before the period, a day is unknown or may still change, or a repository is missing. A number is pale when some days of the period, or some repositories, are missing in it.
 
-The sites and the pages that send visitors are those of the last 14 days, with the numbers of GitHub. If they could not be read for a while, their date is shown.
+The sites that send visitors and the pages that they read are those of the last 14 days, with the numbers of GitHub. If they could not be read for a while, their date is shown.
 
 Move the pointer over a figure or over the chart to see the exact numbers and what must be known to read them. On the chart, the arrow keys do the same.
 
