@@ -298,6 +298,9 @@ class Figures(Windows):
         window.list.select(2)
         settle()
         self.assertEqual(window.get_size(), (900, 600))
+        for heading in window.panel.headings.values():  # Q10: it takes two lines rather than being cut
+            self.assertIn("last\N{NO-BREAK SPACE}14\N{NO-BREAK SPACE}days", heading.get_text())
+            self.assertFalse(heading.get_layout().is_ellipsized())
         self.picture(window, "main-long-names")
 
     def test_large_letters_cut_no_number(self):  # S3
@@ -696,7 +699,8 @@ class Lists(Windows):
         window.list.select(number)
         settle()
         self.assertEqual(panel.pages.get_child_at(0, 0).get_text(), "Nothing in the last 14 days")
-        self.assertEqual(panel.dates["referrer"].get_text(), f"14 days before {words.day(today - timedelta(days=60))}")
+        read = words.day(today - timedelta(days=60))
+        self.assertEqual(panel.headings["referrer"].get_text(), f"Referring sites  14 days before {read}")
         self.picture(window, "main-old-origins")
 
     def test_repository_of_someone_else(self):

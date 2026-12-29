@@ -25,6 +25,7 @@ from .widgets import (
 EVENTS = 100  # lines of activity
 LOWEST = 90  # pixels, for the lists below the chart
 VERBS = {"issue": "opened", "pull": "proposed", "comment": "commented on", "review": "reviewed"}
+SOURCES = {"referrer": "Referring sites", "page": "Popular pages"}
 
 
 class Tile(Gtk.RadioButton):
@@ -132,25 +133,24 @@ class Panel(Gtk.ScrolledWindow):
     def _make_lists(self):
         """The activity on the left, and on the right where the visitors come from: both use the whole height."""
         self.referrers, self.pages, self.activity = (Gtk.Grid(column_spacing=10, row_spacing=3) for _ in range(3))
-        self.dates, sources = {}, box(vertical=True, spacing=4)
-        for title, kind, grid in (
-            ("Referring sites", "referrer", self.referrers), ("Popular pages", "page", self.pages),
-        ):  # fmt: skip
-            self.dates[kind] = label(dim=True)
-            sources.add(box(label(f"<b>{title}</b>", markup=True), self.dates[kind], spacing=10, margin_top=4))
+        self.headings, sources = {}, box(vertical=True, spacing=4)
+        for kind, grid in (("referrer", self.referrers), ("page", self.pages)):
+            self.headings[kind] = label(wrap=True, margin_top=4)
+            sources.add(self.headings[kind])
             sources.add(grid)
         self.sources, self.traffic = sources, scrolled(sources)
-        activity = box(label("<b>Recent activity</b>", markup=True, margin_top=4), vertical=True, spacing=4)
+        self.recent = label("<b>Recent activity</b>", markup=True, margin_top=4)
+        activity = box(self.recent, vertical=True, spacing=4)
         activity.pack_start(scrolled(self.activity), True, True, 0)
         lists = Gtk.Grid(column_homogeneous=True, column_spacing=16, height_request=LOWEST)
-        for part, place, columns in ((activity, 0, 5), (self.traffic, 5, 3)):
+        for part, place, columns in ((activity, 0, 5), (self.traffic, 5, 4)):
             part.set_vexpand(True)
             lists.attach(part, place, 0, columns, 1)
         return lists
 
     def _usual_height(self, length):
         """Of the lists: what they hold, up to four tenths of what they share with the chart."""
-        title = self.dates["page"].get_preferred_height()[1] + 8
+        title = self.recent.get_preferred_height()[1] + 8
         needed = self.activity.get_preferred_height()[1] + title
         if self.traffic.get_visible():
             needed = max(needed, self.sources.get_preferred_height()[1])
@@ -292,8 +292,9 @@ class Panel(Gtk.ScrolledWindow):
             period = (
                 "last 14 days" if recent else f"14 days before {words.day(date.fromisoformat(read))}" if read else ""
             )
-            self.dates[kind].set_text(period)
-            self.dates[kind].set_tooltip_text(f"Read on {words.day(date.fromisoformat(read))}" if read else None)
+            whole = period.replace(" ", "\N{NO-BREAK SPACE}") if recent else period  # it may go to the next line
+            self.headings[kind].set_markup(f"<b>{SOURCES[kind]}</b>  <span alpha='55%'>{whole}</span>")
+            self.headings[kind].set_tooltip_text(f"Read on {words.day(date.fromisoformat(read))}" if read else None)
             for number, row in enumerate(rows):
                 name = row["name"]
                 if kind == "page":
