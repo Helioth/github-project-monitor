@@ -291,6 +291,7 @@ class Preferences(Gtk.Dialog):
         for row, repository in enumerate(self.main.repositories):
             title, found = titles[repository.name], self.main.actions.found(repository)
             name = label(title, width_chars=min(len(title), LONGEST), max_width_chars=LONGEST)
+            name.set_tooltip_text(repository.name)
             self.found.attach(name, 0, row, 1, 1)
             self.found.attach(self._clone_choice(repository, found), 1, row, 1, 1)
             self.found.attach(label(f"{len(found)} found" if len(found) > 1 else "", dim=True), 2, row, 1, 1)
@@ -303,18 +304,21 @@ class Preferences(Gtk.Dialog):
         choice = DropDown(hexpand=True)
         for renderer in choice.get_cells():
             renderer.props.ellipsize = Pango.EllipsizeMode.MIDDLE  # a long path does not take the place of the name
+        missing = self.main.actions.missing(repository)
+        if missing:
+            choice.append(missing, f"Not there: {words.path(missing)}")
         for folder in found:
             choice.append(folder, words.path(folder))
-        if not found:
+        if not found and not missing:
             choice.append(NO_CLONE, "Not found")
         choice.append("line", "")
         choice.set_row_separator_func(lambda model, position: model[position][1] == "line")
-        choice.append(ANOTHER, "Choose another folder…" if found else "Choose its folder…")
-        if found:
+        choice.append(ANOTHER, "Choose another folder…" if found or missing else "Choose its folder…")
+        if found or missing:
             choice.append(NO_CLONE, "None: do not use any")
-        used = self.main.actions.folders(repository)
-        choice.set_active_id(used[0] if used else NO_CLONE)
-        choice.set_tooltip_text(used[0] if used else None)
+        used = next(iter(self.main.actions.folders(repository)), missing)
+        choice.set_active_id(used)  # or NO_CLONE
+        choice.set_tooltip_text(used or None)
         choice.get_accessible().set_name(f"Clone of {repository.name}")
         choice.connect("changed", lambda _: self._clone_chosen(repository, choice.get_active_id()))
         return choice

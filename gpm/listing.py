@@ -59,6 +59,7 @@ class RepositoryList(Gtk.Overlay):
         self.columns, self.query, self.updating = None, "", False
         self.name_width = NAME  # what the names need
         self.chosen = None  # the number of the last row that was selected
+        self.menu_shown = False
         self.model = Gtk.ListStore(object)
         self.filtered = self.model.filter_new()
         self.filtered.set_visible_func(lambda model, position, _: self._matches(model[position][0]))
@@ -236,12 +237,19 @@ class RepositoryList(Gtk.Overlay):
             return False
         popup = self.menu_of(row.repositories[0])
         popup.attach_to_widget(self.view)
+        popup.connect("show", lambda _: self._menu_changed(True))
+        popup.connect("hide", lambda _: self._menu_changed(False))
         popup.popup_at_pointer(event)
         return True
 
+    def _menu_changed(self, shown):
+        """The tooltip of the row would stay over the menu, and hide its first lines."""
+        self.menu_shown = shown
+        self.view.trigger_tooltip_query()
+
     def _tooltip(self, view, x, y, keyboard, tooltip):
         found, *_, position = view.get_tooltip_context(x, y, keyboard)
-        if not found:
+        if not found or self.menu_shown:
             return False
         row = self.sorted[position][0]
         names = [words.plural(len(row.repositories), "repository", "repositories")]

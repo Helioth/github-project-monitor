@@ -280,7 +280,7 @@ class Window(Gtk.ApplicationWindow):
         known = [read.get(repository.id, repository) for repository in self.repositories]
         self.repositories = known if read else figures.load(self.store, self.settings)
         names = {}
-        for row in self.store.rows("SELECT * FROM names"):
+        for row in self.store.rows("SELECT * FROM names WHERE name NOT IN (SELECT name FROM repositories)"):
             names.setdefault(row["repository"], []).append(row["name"])
         self.actions.former_names = names
         self._show_list()

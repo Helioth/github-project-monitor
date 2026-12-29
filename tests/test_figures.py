@@ -256,12 +256,14 @@ class Words(unittest.TestCase):
     def test_numbers(self):
         numbers = {None: "–", 0: "0", 6.14: "6.1", 99.96: "100", 1234: "1,234", 0.04: "0"}
         self.assertEqual({value: words.number(value) for value in numbers}, numbers)
-        short = {9999: "9,999", 15385: "15.4k", 123456: "123k", 12_345_678: "12.3M"}
+        short = {9999: "9,999", 10_000: "10k", 15385: "15.4k", 123456: "123k", 999_499: "999k", 999_500: "1M"}
+        short |= {1_006_400: "1.01M", 12_345_678: "12.3M", 2_000_000_000: "2B"}
         self.assertEqual({value: words.short(value) for value in short}, short)
         self.assertEqual([words.signed(n) for n in (3, -3, 0, None)], ["+3", "−3", "", ""])
 
     def test_evolution(self):
         cases = {(118, 100): "+18%", (50, 100): "−50%", (100, 100): "stable", (7, 2): "+5", (2, 2): ""}
+        cases |= {(1099, 100): "+999%", (1100, 100): "×11", (2435, 100): "×24.4", (1_006_400, 5): "+1.01M"}
         self.assertEqual({case: words.evolution(*case) for case in cases}, cases)
 
     def test_dates(self):

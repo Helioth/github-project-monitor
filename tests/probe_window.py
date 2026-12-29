@@ -312,10 +312,10 @@ class Figures(Windows):
             window = self.open(width, 600)
             self.assertEqual(window.get_size(), (width, 600))
             tiles = list(window.panel.tiles.values())
-            for tile in tiles:
-                needed = tile.value.get_layout().get_pixel_size()[0]
-                self.assertLessEqual(needed, tile.value.get_allocated_width(), tile.value.get_text())
-                self.assertFalse(any(part.get_layout().is_ellipsized() for part in (tile.title, tile.value)))
+            for part in (part for tile in tiles for part in (tile.title, tile.value, tile.note)):  # Q6: its change too
+                needed = part.get_layout().get_pixel_size()[0]
+                self.assertLessEqual(needed, part.get_allocated_width(), part.get_text())
+                self.assertFalse(part.get_layout().is_ellipsized(), part.get_text())
             rows = {tile.translate_coordinates(window.panel, 0, 0)[1] for tile in tiles}
             room = window.panel.row.get_allocated_width() >= window.panel.row.row_width(equal=False)
             self.assertEqual(len(rows), 1 if room else 2, "they go below one another only if they have to")
@@ -339,7 +339,7 @@ class Figures(Windows):
             widths = [tile.get_allocated_width() for tile in tiles]
             self.assertEqual(len({tile.translate_coordinates(panel, 0, 0)[1] for tile in tiles}), rows, width)
             self.assertEqual(max(widths) - min(widths) <= 1, alike, widths)
-            for text in (text for tile in tiles for text in (tile.title, tile.value)):
+            for text in (text for tile in tiles for text in (tile.title, tile.value, tile.note)):
                 self.assertFalse(text.get_layout().is_ellipsized(), text.get_text())
             self.picture(window, f"main-figures-{width}")
         panel.tiles["issues"].clicked()
@@ -497,6 +497,13 @@ class Help(Windows):
         self.picture(window.help, "help")
         window.show_help()  # F1: where it was
         self.assertEqual(window.help.index.get_selected_row().title, preferences_module.TABS[title][1])
+        place = window.help.scroll.get_vadjustment()
+        for key in (Gdk.KEY_Up, Gdk.KEY_Up, Gdk.KEY_Down):  # the arrows show each part, as a click does
+            before = place.get_value()
+            window.help.index.get_selected_row().grab_focus()
+            Gtk.bindings_activate(window.help.index, key, 0)
+            settle()
+            self.assertLess((place.get_value() - before) * (1 if key == Gdk.KEY_Up else -1), 0, "it did not move")
         Gtk.accel_groups_activate(window.help, Gdk.KEY_Escape, 0)
         self.assertIsNone(window.help)
 
@@ -677,6 +684,8 @@ class Lists(Windows):
         self.assertNotIn("yet", window.panel.tiles["views"].note.get_text())
         text = window.panel.activity.get_child_at(0, 0).get_text()
         self.assertEqual(text, "It is read in the repositories that you maintain only")
+        pages = [text for text, _action in window.actions.pages(window.repositories[0])]
+        self.assertEqual(pages, ["Open on GitHub", "Issues", "Pull requests", "Releases", "Contributors"])  # Q4
         self.picture(window, "main-not-mine")
 
     def test_right_click_and_hide(self):
@@ -685,10 +694,32 @@ class Lists(Windows):
         repository = window.repositories[1]
         menu = window.list.menu_of(repository)
         entries = menu.get_children()
+        self.assertIn("Traffic", [entry.get_label() for entry in entries])
         entries[1].activate()
         self.assertEqual(self.opened, [f"https://github.com/{repository.name}/issues"])
         entries[-1].activate()
         self.assertEqual(len(window.repositories), 2)
+
+    def test_no_tooltip_over_a_menu(self):  # Q5
+        self.history(3, 30)
+        window = self.open()
+        view = window.list.view
+        area = view.get_cell_area(Gtk.TreePath([2]), view.get_column(0))
+        event = Gdk.Event.new(Gdk.EventType.BUTTON_PRESS)
+        event.window, event.button = view.get_bin_window(), Gdk.BUTTON_SECONDARY
+        event.x, event.y = area.x + 9, area.y + 9
+        event.set_device(Gdk.Display.get_default().get_default_seat().get_pointer())
+        x, y = view.convert_bin_window_to_widget_coords(area.x + 9, area.y + 9)
+        tooltip = mock.Mock()
+        self.replace(view, "set_tooltip_row", lambda *_: None)
+        self.assertTrue(window.list._tooltip(view, x, y, False, tooltip))
+        self.assertIn("An invented project", tooltip.set_text.call_args[0][0])
+        view.event(event)
+        self.assertEqual(window.list.current(), window.list.sorted[2][0].number)
+        self.assertFalse(window.list._tooltip(view, x, y, False, tooltip))
+        [menu] = Gtk.Menu.get_for_attach_widget(view)
+        menu.popdown()
+        self.assertTrue(window.list._tooltip(view, x, y, False, tooltip))
 
     def test_local_clone(self):
         self.history(1, 30)
@@ -1371,9 +1402,45 @@ class PreferencesClones(WithPreferences):
         window.actions.former_names[tide.id] = [paper.name]  # what was chosen before it was renamed is kept
         self.assertEqual(window.actions.folders(tide), [])
         window.actions.former_names.clear()
-        shutil.rmtree(forge)
-        preferences.show_clones()
-        self.assertEqual((window.actions.folders(small), shown(small)[0]), ([], "Not found"))
+
+    def test_a_chosen_clone_that_is_not_there(self):  # Q2
+        """Another one is not used in its place without a word: it may be an old copy."""
+        self.history(2, 10)
+        used, copy = self.clone("disk/lantern", "paper-lantern"), self.clone("lantern", "paper-lantern")
+        self.settings["clones"] = {"octo/paper-lantern": used}
+        window, preferences = self.open_preferences()
+        paper = next(r for r in window.repositories if r.short == "paper-lantern")
+        row = window.repositories.index(paper)
+        wait(lambda: window.actions.folders(paper) == [used, copy])
+        window.list.select(paper.id)
+        for away in (True, False):
+            os.rename(*(used, f"{used}-away")[:: 1 if away else -1])
+            preferences.search_again.clicked()
+            wait(preferences.search_again.get_sensitive)
+            self.assertEqual(window.actions.folders(paper), [] if away else [used, copy])
+            choice = preferences.found.get_child_at(1, row)
+            said = "Not there: ~/disk/lantern" if away else "~/disk/lantern"
+            self.assertEqual(choice.get_active_text(), said)
+            self.assertEqual("~/disk/lantern is not there" in window.panel.clone_text.get_text(), away)
+        preferences.found.get_child_at(1, row).set_active_id(copy)
+        self.assertEqual(window.actions.folders(paper), [copy, used])
+
+    def test_a_name_that_is_used_again(self):
+        """The clones with this name, and what was chosen for it, are those of the new repository."""
+        self.history(1, 10)
+        old, new = self.clone("old", "big-lantern"), self.clone("new", "paper-lantern")
+        with contextlib.closing(open_history()) as store, store.writing():
+            known = store.repository(1)
+            facts = {key: known[key] for key in ("github_id", "node_id", "created", "permission")}
+            store.save_repository({**facts, "name": "octo/big-lantern"})
+        window, _preferences = self.open_preferences()
+        wait(lambda: window.actions.clones)
+        self.assertEqual(window.actions.folders(window.repositories[0]), [old, new])  # GitHub still leads to it
+        with contextlib.closing(open_history()) as store, store.writing():
+            store.save_repository({**facts, "github_id": 77, "node_id": "R_77", "name": "octo/paper-lantern"})
+        window.reload()
+        self.assertEqual({r.short: window.actions.folders(r) for r in window.repositories}, {
+            "big-lantern": [old], "paper-lantern": [new]})  # fmt: skip
 
     def test_folders_to_search(self):
         """One that is added does not take the place of the home folder, and the last one cannot be removed."""

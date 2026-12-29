@@ -22,7 +22,8 @@ class HelpWindow(Gtk.Window):
         self.parts = {}  # {title: its widget}, those that have a line on the left
         self.titles = {}  # {document: its first title}
         self.index = Gtk.ListBox()
-        self.index.connect("row-activated", lambda _, row: self.show_section(row.title))
+        for signal in ("row-selected", "row-activated"):  # with the arrow keys; by a click on the one that is selected
+            self.index.connect(signal, lambda _, row: self._go_to(row))
         self.page = box(vertical=True, spacing=8, margin=18)
         for name in (GUIDE, *OTHERS):
             self._add_document(name)
@@ -37,15 +38,19 @@ class HelpWindow(Gtk.Window):
         self.show_section(next(iter(self.parts), ""))
 
     def show_section(self, title):
-        if title not in self.parts:
-            return
-        self.index.select_row(self.index.get_row_at_index(list(self.parts).index(title)))
-        GLib.idle_add(self._go_to, self.parts[title], priority=GLib.PRIORITY_LOW)  # once everything has its place
+        if title in self.parts:
+            row = self.index.get_row_at_index(list(self.parts).index(title))
+            self.index.select_row(None)  # it may be the one that is selected, while something else is read
+            self.index.select_row(row)
 
-    def _go_to(self, widget):
-        place = widget.translate_coordinates(self.page, 0, 0)
-        if place:
-            self.scroll.get_vadjustment().set_value(place[1] - 10)
+    def _go_to(self, row):
+        def scroll():
+            place = self.parts[row.title].translate_coordinates(self.page, 0, 0)
+            if place:
+                self.scroll.get_vadjustment().set_value(place[1] - 10)
+
+        if row:
+            GLib.idle_add(scroll, priority=GLib.PRIORITY_LOW)  # once everything has its place
 
     # ------------------------------------------------------------------------ the documents
 

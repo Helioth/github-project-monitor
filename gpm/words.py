@@ -19,11 +19,11 @@ def number(value):
 
 
 def short(value):
-    """12.3k rather than 12,345, for the narrow columns of the list."""
-    for size, letter in ((1_000_000, "M"), (1000, "k")):
-        if value is not None and value >= 10 * size:
-            return f"{value / size:.1f}{letter}" if value < 100 * size else f"{value / size:.0f}{letter}"
-    return number(value)
+    """12.3k rather than 12,345, for the narrow places: from 10,000 on, three digits are enough."""
+    if value is None or value < 10_000:
+        return number(value)
+    size, letter = next(one for one in ((1e9, "B"), (1e6, "M"), (1e3, "k")) if value >= 0.9995 * one[0])
+    return f"{value / size:.3g}{letter}"
 
 
 def signed(value, write=number):
@@ -32,11 +32,14 @@ def signed(value, write=number):
 
 
 def evolution(now, before, share=1):
-    """+18%, or the difference when the sums are too small for a percentage; ``share`` makes averages of them."""
+    """+18%, ×24 when it is much more, or the difference when the sum before is too small for a percentage.
+
+    ``share`` makes averages of the sums. It is short, since it is written under a figure.
+    """
     if before < 10:
-        return signed((now - before) / share)
+        return signed((now - before) / share, short)
     percent = round(100 * (now - before) / before)
-    return f"{signed(percent)}%" if percent else "stable"
+    return f"×{short(now / before)}" if percent >= 1000 else f"{signed(percent)}%" if percent else "stable"
 
 
 def plural(count, singular, several=""):

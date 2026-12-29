@@ -4,13 +4,15 @@ from pathlib import Path
 
 from . import clones, launch, words
 from .environment import find_program
+from .queries import CAN_PUSH
 from .widgets import open_page, trying
 
+TRAFFIC = "graphs/traffic"  # GitHub shows this page to those who maintain the repository only
 PAGES = (
     ("Issues", "issues"),
     ("Pull requests", "pulls"),
     ("Releases", "releases"),
-    ("Traffic", "graphs/traffic"),
+    ("Traffic", TRAFFIC),
     ("Contributors", "graphs/contributors"),
 )
 
@@ -21,7 +23,7 @@ class Actions:
     def __init__(self, window, settings):
         self.window, self.settings = window, settings
         self.clones = {}  # {owner/name in lower case: its folders}
-        self.former_names = {}  # {number of a repository: its former names}
+        self.former_names = {}  # {number of a repository: its former names, unless another one has them now}
 
     def names(self, repository):
         """Its name and the former ones: the address of a clone may have any of them."""
@@ -40,10 +42,20 @@ class Actions:
             found.append(chosen)
         return list(dict.fromkeys(found))
 
-    def folders(self, repository):
-        """Those that are used, the chosen one first. None at all if it was chosen so."""
+    def missing(self, repository):
+        """The folder that was chosen, while it is not there: its disk is not mounted, or it was moved."""
         chosen = self.chosen(repository)
-        return [] if chosen == "" else sorted(self.found(repository), key=lambda folder: folder != chosen)
+        return chosen if chosen and not clones.is_there(chosen) else ""
+
+    def folders(self, repository):
+        """Those that are used, the chosen one first.
+
+        There is none if it was chosen so, or while the chosen one is missing: another one may be an old copy.
+        """
+        chosen = self.chosen(repository)
+        if chosen == "" or self.missing(repository):
+            return []
+        return sorted(self.found(repository), key=lambda folder: folder != chosen)
 
     def open_with(self, repository):
         """The ways to work on a repository, the usual one first, as (text, action)."""
@@ -86,10 +98,12 @@ class Actions:
 
     def pages(self, repository):
         """The pages of a repository on GitHub, as (text, action)."""
+        hidden = [] if repository.row["permission"] in (*CAN_PUSH, None) else [TRAFFIC]
         pages = ("Open on GitHub", ""), *PAGES
         return [
             (text, lambda page=page: open_page(self.window, launch.github_page(repository.name, page)))
             for text, page in pages
+            if page not in hidden
         ]
 
     def _try(self, action, *arguments):

@@ -28,7 +28,7 @@ VERBS = {"issue": "opened", "pull": "proposed", "comment": "commented on", "revi
 
 
 class Tile(Gtk.RadioButton):
-    """A figure of the period; clicking it shows its chart. Its title and its number are never cut."""
+    """A figure of the period; clicking it shows its chart. None of its three lines is ever cut."""
 
     def __init__(self, group, metric):
         super().__init__(group=group, draw_indicator=False)
@@ -36,7 +36,7 @@ class Tile(Gtk.RadioButton):
         self.unit = "<span size='small' weight='normal'>/day</span>" if metric.kind == figures.AVERAGE else ""
         whole = {"ellipsize": Pango.EllipsizeMode.NONE, "xalign": 0.5}
         self.title = label(f"<small>{metric.short or metric.name}</small>", markup=True, dim=True, **whole)
-        self.value, self.note = label(**whole), label(dim=True, max_width_chars=1, xalign=0.5)
+        self.value, self.note = label(**whole), label(dim=True, **whole)
         self.add(box(self.title, self.value, self.note, vertical=True, spacing=0))
         self.get_accessible().set_name(metric.name)
         self.get_style_context().add_class("tile")
@@ -46,7 +46,8 @@ class Tile(Gtk.RadioButton):
         unit = self.unit if figure.number is not None else ""
         strength = " alpha='55%'" if figure.partial else ""
         self.value.set_markup(f"<span size='large' weight='bold'{strength}>{words.short(figure.number)}{unit}</span>")
-        self.note.set_markup(f"<small>{escape(figure.change)}</small>")
+        change = words.signed(figure.gained, words.short) if figure.gained else figure.change
+        self.note.set_markup(f"<small>{escape(change)}</small>")
         summary = " · ".join(filter(None, [figure.value, figure.change, figure.note]))
         self.set_tooltip_text(f"{self.metric.name}: {summary}\n{figure.help}")
 
@@ -190,9 +191,9 @@ class Panel(Gtk.ScrolledWindow):
         if not self.single:
             return
         (text, action), *others = self.actions.open_with(self.single)
-        folders = self.actions.folders(self.single)
+        folders, missing = self.actions.folders(self.single), self.actions.missing(self.single)
         self.folder = folders[0] if folders else None
-        if changed(self.clone, [self.single.name, folders, text, [name for name, _ in others]]):
+        if changed(self.clone, [self.single.name, folders, missing, text, [name for name, _ in others]]):
             self.open_button.set_label(text)
             if getattr(self, "opening", None):
                 self.open_button.disconnect(self.opening)
@@ -200,7 +201,8 @@ class Panel(Gtk.ScrolledWindow):
             self.open_menu.set_popup(menu(*others))
             self.open_menu.set_visible(bool(others))
             self.pull.hide()
-            self._show_clone_text("reading its state…" if folders else "")
+            gone = f"{words.path(missing)} is not there. See Preferences › Local clones." if missing else ""
+            self._show_clone_text("reading its state…" if folders else gone)
         self.spinner.set_visible(bool(folders) and self.folder == self.pulling)
         if folders and self.folder == self.pulling:
             self._show_clone_text("bringing the new commits…")
@@ -214,7 +216,7 @@ class Panel(Gtk.ScrolledWindow):
 
     def _show_clone_text(self, text):
         self.clone_text.set_text(f"Clone: {text}" if text else "No local clone")
-        self.clone_text.set_tooltip_text(f"{self.folder}\n{text}" if text else None)
+        self.clone_text.set_tooltip_text("\n".join(filter(None, [self.folder, text])) or None)
 
     def _state_read(self, folder, state):
         if folder == self.folder and folder != self.pulling:

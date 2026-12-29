@@ -47,6 +47,7 @@ Preferences › Local clones has one line for each repository that you follow, a
 | a folder | this clone is used | leave it so |
 | a folder, and “3 found” | several folders are clones of this repository: a backup or a second copy, for example. The first choice is one that is not hidden and is the least deep | choose another one in the list. The others are never changed |
 | “Not found” | no clone of it is in the folders that were searched | leave it so if you have none, choose its folder, or add a folder to search, on another disk for example |
+| “Not there”, and a folder | you have chosen this folder, and it is not there now: its disk is not mounted, or it was moved. No other clone is used in its place, since it may be an old copy | wait until it is back, or choose another one |
 | “None: do not use any” | you have chosen to ignore its clones | choose a folder again |
 
 A folder that you choose yourself must be a clone of this very repository: if it is not, the window says what it is.
@@ -97,9 +98,10 @@ At the first collection, and after days without collection, the program reads th
 | Term | Meaning |
 | --- | --- |
 | Period | the last 7, 30, 90 or 365 days, today included, or everything known |
-| +18% | sum of the last complete days compared with as many days before. Shown only if nine days out of ten are known in both, for each of the repositories that are added; the days before a repository was created count as zero. For small numbers, the difference is shown instead |
+| +18% | sum of the last complete days compared with as many days before. Shown only if nine days out of ten are known in both, for each of the repositories that are added; the days before a repository was created count as zero. For small numbers, the difference is shown instead, and from ten times more, the number of times: ×24 |
 | “12 of 30 days” | only this part of the period is known |
-| +12 beside a total | what was gained in the period |
+| +12 beside or under a total | what was gained in the period |
+| 12.3k, 1.2M | 12,300 and 1,200,000: where there is little room, numbers from 10,000 on have three digits |
 | Visitors/day | average of the known days. The same person who comes back the next day counts again |
 | All repositories | sum of the followed repositories. Visitors may be counted once in each |
 | “1 of 2 repositories before 13 Jun” | the other one is known since that day only. A total uses its first known value for the days before, so that its arrival does not look like a growth; nothing is added to the views and the clones. These days are pale, or a dashed line |
