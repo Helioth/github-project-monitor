@@ -10,6 +10,7 @@ New:
 
 - What needs your attention, on top of the window: reviews, assignments, failed tests, messages without an answer. A notification after the daily collection, only if something is new.
 - The past that GitHub still knows is recovered: stars, forks, issues and pull requests since the creation of each repository.
+- The repositories are read at the same time, sixteen at most: a collection takes a few seconds in all, and not for each of them. The program counts what GitHub allows in a minute, and waits when it must.
 - A progress bar while the figures are read, and those of each repository as soon as they are there.
 - Totals by day, week, month and year, comparison with the period before, all repositories together, releases on the chart, origins of the visitors, popular pages.
 - All the figures side by side. The lines between the list, the chart and the recent activity can be dragged, and the window remembers these sizes and its own.

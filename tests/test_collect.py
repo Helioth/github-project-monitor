@@ -35,6 +35,7 @@ class Collections(TestCase):
         os.environ["GPM_GITHUB_API"] = self.fake.address
         self.replace(github, "API", self.fake.address)
         self.replace(github.Client.__init__, "__defaults__", ((0, 0),))  # no pause between the attempts
+        self.replace(github.Pace, "LEAST", 0)  # as if more requests were allowed in a minute
         self.settings = config.load()
 
     def collect(self, clean=True):
@@ -1109,19 +1110,22 @@ class Several(Collections):
         return found
 
     def at_once(self):
-        """How many repositories are read at the same time, for their traffic."""
-        found, refusal = [], self.fake.refusal
+        """How many repositories are read at the same time. Their first requests wait for one another."""
+        found, first = [], []
 
-        def counted(name):
-            found.append(sum("/traffic/" in name for name in self.fake.busy))
-            return refusal(name)
+        def held(name):
+            if "/traffic/views" not in name:
+                return False
+            first.append(time.monotonic())
+            found.append(sum(name.endswith("/traffic/views") for name in self.fake.busy))
+            return time.monotonic() < first[0] + 0.25
 
-        with mock.patch.object(self.fake, "refusal", counted):
+        with mock.patch.object(self.fake, "held", held):
             result = self.collect(clean=False)
         return max(found), result
 
     def test_the_same_history_as_one_after_the_other(self):
-        self.many(24)
+        self.many(18)
         self.fake.repositories["octo/r03"]["permission"] = "READ"
         self.fake.repositories["octo/r05"]["forbidden"] = ["issues", "defaultBranchRef"]
         self.fake.failures = {"/r07/traffic": NO_RIGHT, "/r09/releases": (502, "Bad gateway")}
@@ -1134,17 +1138,16 @@ class Several(Collections):
             now, tables = self.fake.now, []
             for _ in range(2):  # the first day, then the next one
                 result = self.collect(clean=False)
-                self.assertEqual((result.problem, result.followed, result.collected), ("", 24, 24))
+                self.assertEqual((result.problem, result.followed, result.collected), ("", 18, 18))
                 tables.append(self.tables())
                 self.fake.advance(days=1)
             self.fake.now = now
             found.append((tables, result.failures))
-        self.assertGreater(sum(map(len, found[0][0][1].values())), 800)
+        self.assertGreater(sum(map(len, found[0][0][1].values())), 600)
         self.assertEqual(found[0], found[1])
         self.assertEqual(found[1], found[2])
 
     def test_one_thread_for_each_repository(self):
-        self.fake.delay = 0.03
         self.fake.add("octo/r0")
         self.assertEqual(self.at_once()[0], 1)
         for number in range(1, 5):
@@ -1158,7 +1161,6 @@ class Several(Collections):
     def test_one_at_a_time_after_github_asked_to_go_slower(self):
         for number in range(5):
             self.fake.add(f"octo/r{number}")
-        self.fake.delay = 0.02
         self.fake.failures = {"/traffic/": (403, "You have exceeded a secondary rate limit")}
         most, result = self.at_once()
         self.assertTrue(result.problem.startswith(github.TOO_FAST), result.problem)
@@ -1172,6 +1174,29 @@ class Several(Collections):
             store.connection.execute("UPDATE runs SET started = '2020-01-01T00:00:00Z'")
         store.close()
         self.assertEqual(self.at_once()[0], 5, "not for ever")
+
+    def test_several_collections_in_the_same_minute(self):
+        """Somebody asks for updates again and again: GitHub counts them together, and so does each one."""
+        self.many(6)
+        self.collect()
+        self.replace(github.Pace, "MINUTE", 1)
+        self.replace(github.Pace, "LEAST", 1)  # so 80 requests are allowed in a second, of which 50 for GraphQL
+        asked, answer = [], self.fake.refusal
+        self.replace(self.fake, "refusal", lambda name: asked.append((time.monotonic(), name)) or answer(name))
+        for _ in range(5):
+            self.collect()
+        questions = [moment for moment, name in asked if "/" not in name]
+        for moments, most in (([moment for moment, _ in asked], 80), (questions, 50)):
+            self.assertLessEqual(max(sum(end - 0.9 < one <= end for one in moments) for end in moments), most)
+        self.assertGreater(len(asked), 200)
+        self.assertLess(asked[-1][0] - asked[0][0], 1.2 * len(asked) / 80 + 1, "and nothing waits longer")
+
+    def test_a_damaged_file_prevents_nothing(self):
+        self.fake.add("octo/tool")
+        for text in ("{", '{"spent": 5}', '{"spent": [[["yesterday", null]], 5]}', '{"spent": [[[1]]]}', "[]"):
+            config.write(running.spent_file(), text)
+            self.collect()
+            self.assertEqual(len(config.read_json(running.spent_file())["spent"]), 2)
 
     def test_nothing_is_asked_for_nothing(self):
         """The disk is full in the middle: those that are being read stop too."""

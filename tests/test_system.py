@@ -5,6 +5,7 @@ import os
 import shlex
 import subprocess
 import sys
+import threading
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -100,6 +101,29 @@ class Daily(TestCase):
         self.assertEqual(schedule.state(), schedule.State("", ""))
         with self.assertRaises(schedule.Impossible):
             schedule.enable()
+
+    def test_begun_again_while_it_is_being_stopped(self):
+        """In the preferences, then with the message of the window: what is read in between would be half of it."""
+        schedule.enable("11:00")
+        run, stop = schedule._run, threading.Thread(target=schedule.disable)
+
+        def slowly(*command, **given):
+            if "cat" in command and not stop.ident:  # systemd has just said that there is a timer
+                stop.start()
+                stop.join(0.2)
+            return run(*command, **given)
+
+        self.replace(schedule, "_run", slowly)
+        self.assertEqual(schedule.renew(time="10:00").time, "11:00")
+        stop.join()
+        self.assertEqual(schedule.state().time, "", "one after the other")
+
+    def test_removed_by_another_program_meanwhile(self):
+        schedule.enable("11:00")
+        run = schedule._run
+        gone = lambda *command, **given: run("false") if "cat" in command else run(*command, **given)  # noqa: E731
+        self.replace(schedule, "_run", gone)
+        self.assertEqual(schedule.state(), schedule.State(schedule.SYSTEMD, ""))
 
     def test_times(self):
         for time in ("9:00", "24:00", "12:60", "noon"):

@@ -28,7 +28,7 @@ Python 3.9 or later, with its standard library, PyGObject and pycairo. Nothing e
 
 | Files in `gpm/` | Role |
 | --- | --- |
-| `github.py`, `queries.py`, `signin.py` | GitHub: requests, questions and answers, sign-in |
+| `github.py`, `queries.py`, `signin.py` | GitHub: requests and what it allows in a minute, questions and answers, sign-in |
 | `collect.py`, `past.py`, `running.py` | one collection, the past that GitHub still knows; never two collections at once, and how far it is |
 | `store.py`, `opening.py` | the history: tables, what they accept and merge rules; daily copies, damaged files |
 | `exchange.py`, `legacy.py`, `rewriting.py` | export and import, history of the old version |
@@ -44,7 +44,8 @@ Rules that matter:
 2. A good value is never replaced by a worse one, and merging twice changes nothing.
 3. A number shown says what it is. Unique visitors are never added.
 4. Whatever the state of the files, the window opens, says what is wrong in one sentence, and its menu can be used.
-5. A correction comes with a test that fails without it.
+5. Several threads read GitHub, but only the main one writes the history: one transaction for each repository.
+6. A correction comes with a test that fails without it.
 
 ## Releases
 

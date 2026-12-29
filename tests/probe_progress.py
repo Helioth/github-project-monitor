@@ -1,5 +1,6 @@
 """What the window shows while something is going on, whoever started it. Needs a display: see run_tests.sh."""
 
+import json
 import os
 import subprocess
 import sys
@@ -10,9 +11,9 @@ import gi
 import invented
 from fake_github import issue
 from helpers import ROOT
-from windows import Windows, dialogs, every, find_button, pixels, settle, setUpModule, wait  # noqa: F401
+from windows import Windows, dialogs, every, find_button, pixels, resize, settle, setUpModule, wait  # noqa: F401
 
-from gpm import clones, exchange, running, scale, update
+from gpm import clones, config, exchange, running, scale, update
 from gpm import window as module
 from gpm.choices import OtherRepository
 from gpm.gtk import GLib, Gtk
@@ -96,7 +97,7 @@ class Bar(Collecting):
         views = {row[0].title: row[0].figures["views"].number for row in window.list.sorted}
         self.assertEqual((views["anvil"], views["clock"]), (30, None))
         self.picture(window, "progress-first-900")
-        window.resize(1100, 720)
+        resize(window, 1100, 720)
         found += self.follow(window, "issues", "Reading the past, 2 of 3 repositories")
         for number in range(2, 5):  # the pages of its issues
             before = self.shown(window)
@@ -153,6 +154,19 @@ class Bar(Collecting):
         self.picture(window, "progress-forty")
         self.check(found + self.follow(window))
         self.assertEqual(window.store.last_failures(), [])
+
+    def test_a_pause(self):
+        """GitHub limits what it does in a minute: the bar stops, and the window says why and for how long."""
+        self.invented(3)
+        window, spent = self.open(), [[time.monotonic() - 56.5, 79.9]]
+        config.write(running.spent_file(), json.dumps({"spent": [spent, spent]}))
+        window.collect()
+        found = self.follow(window)
+        self.picture(window, "progress-pause")
+        texts = [text for _, text in found]
+        self.assertIn("Waiting 3 s: GitHub’s limit for a minute", texts)
+        self.assertEqual((texts[0], texts[-1].split(",")[0]), ("Looking at GitHub…", "Reading the past"))
+        self.assertEqual(window.updated.get_text(), "Updated just now")
 
 
 class Interrupted(Collecting):

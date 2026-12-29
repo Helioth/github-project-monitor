@@ -3,12 +3,14 @@
 It does not have the environment of the window. The folders that were moved with a variable are thus written in it.
 """
 
+import functools
 import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -20,6 +22,7 @@ UNIT = "github-project-monitor"  # the same name as in the old version, whose ti
 MARK = f"# {UNIT}"
 DEFAULT_TIME = "09:00"
 SYSTEMD, CRON, NOTHING = "systemd", "cron", ""
+CHANGE = threading.RLock()
 
 
 class Impossible(Exception):
@@ -68,6 +71,17 @@ class State:
         hour, minute = map(int, self.time.split(":"))
         today = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
         return today if today > now else today + timedelta(days=1)
+
+
+def _alone(action):
+    """A change has several steps: what another thread would read in the middle of it would be wrong."""
+
+    @functools.wraps(action)
+    def alone(*values, **named):
+        with CHANGE:
+            return action(*values, **named)
+
+    return alone
 
 
 def _run(*command, text=None):
@@ -124,6 +138,7 @@ def _cron_is_running():
     return False
 
 
+@_alone
 def state():
     base = manager()
     if base is not None:
@@ -131,6 +146,8 @@ def state():
             return State(SYSTEMD, "", base=base)
         # With what the user may have added to them
         timer, service = (_run("systemctl", "--user", "cat", f"{UNIT}.{part}").stdout for part in ("timer", "service"))
+        if not timer:  # another program has just removed it
+            return State(SYSTEMD, "", base=base)
         times = re.findall(r"^OnCalendar=.*?(\d\d:\d\d)", timer, re.M)  # what the user has added comes last
         command = re.search(r"^ExecStart=(.*)$", service, re.M)
         command = command[1].replace("%%", "%").replace("$$", "$") if command else ""
@@ -187,6 +204,7 @@ def usual_time(settings):
     return settings["daily_time"] if is_time(settings["daily_time"]) else DEFAULT_TIME
 
 
+@_alone
 def enable(time=DEFAULT_TIME, keep=False):
     """Collects every day at this local time, in the folders of this program.
 
@@ -208,6 +226,7 @@ def enable(time=DEFAULT_TIME, keep=False):
         )
 
 
+@_alone
 def disable():
     units = _units()
     if (units / f"{UNIT}.timer").exists():
@@ -219,6 +238,7 @@ def disable():
         _write_crontab([])
 
 
+@_alone
 def renew(replace=False, time="", keep=False):
     """Writes the daily collection again if it is that of this copy, or of one that is not there any more.
 
@@ -232,6 +252,7 @@ def renew(replace=False, time="", keep=False):
     return found
 
 
+@_alone
 def remove():
     """Stops the daily collection, unless it is that of another copy. Returns the State that was found."""
     found = state()

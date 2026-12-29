@@ -61,6 +61,19 @@ def settle(seconds=0.15):
     wait(lambda: time.monotonic() > end)
 
 
+def resize(window, width, height):
+    """And waits until it has this size, or the smallest one that it can have, and has noted it: a busy computer is slow."""
+    window.resize(width, height)
+
+    def done():
+        least, size = window.get_preferred_size()[0], tuple(window.get_size())
+        noted = window.is_maximized() or window.size == size
+        return window.get_mapped() and noted and size == (max(width, least.width), max(height, least.height))
+
+    wait(done)
+    settle()
+
+
 def every(widget, kind):
     """All the widgets of a kind inside another one."""
     found = [widget] if isinstance(widget, kind) else []
@@ -160,9 +173,10 @@ class Windows(TestCase):
         window = APPLICATION.window
         self.addCleanup(lambda: window.destroy() if window.get_window() else None)
         if width:
-            window.resize(width, height)
-        wait(window.get_mapped)
-        settle()
+            resize(window, width, height)
+        else:
+            wait(window.get_mapped)
+            settle()
         return window
 
     def picture(self, widget, name):

@@ -86,7 +86,7 @@ def _collect(store, settings, progress):
 
     if not sign_in:
         return record(Result(problem=NO_SIGN_IN if signin.keyring_can_be_read() else NO_KEYRING))
-    with contextlib.closing(Client(sign_in.token)) as client:
+    with _asking(sign_in) as client:
         collection = Collection(store, client, settings, sign_in, progress)
         try:
             collection.run()
@@ -98,11 +98,23 @@ def _collect(store, settings, progress):
     return record(collection.result, collection.login)
 
 
+@contextlib.contextmanager
+def _asking(sign_in):
+    """The client of GitHub, which knows what was asked a moment ago."""
+    client = Client(sign_in.token)
+    running.recall_spent(client.paces)
+    try:
+        yield client
+    finally:
+        client.close()
+        running.keep_spent(client.paces)
+
+
 class Collection:
     def __init__(self, store, client, settings, sign_in, progress=None):
         self.store, self.client, self.settings, self.sign_in = store, client, settings, sign_in
         self.progress = progress or running.Progress()
-        client.answered = self.progress.answered
+        client.answered, client.paused = self.progress.answered, self.progress.paused
         self.result = Result()
         self.login, self.unlisted = None, ""  # why your organisations could not be listed
         self.today = []  # (our number, answer of GitHub) of the repositories that were read
@@ -149,11 +161,11 @@ class Collection:
             asked = {pool.submit(read, *job[:3]): job for job in jobs}
             try:
                 for one in as_completed(asked):
-                    (name, what, _, write), found = asked[one], one.result()
+                    (name, what, _, write), found = asked.pop(one), one.result()
                     if found is not None:
                         self._attempt(name, what, partial(write, found))
             except BaseException:  # of this computer: nothing more is asked for nothing
-                self.client.stopped = Stop("The program failed.")
+                self.client.stop(Stop("The program failed."))
                 raise
         if self.client.stopped:
             raise self.client.stopped
@@ -353,7 +365,7 @@ class Collection:
         """Last, since it may take many requests. Some of those that are allowed are left to the other programs."""
         now, allowed = self.client.now, self.client.left.get("graphql", math.inf) - past.RESERVE
         jobs, answers, left = [], 0, Counter()
-        for number, node in self.today:
+        for number, node in sorted(self.today, key=lambda one: one[0]):  # not in the order of the answers
             for part in past.work(self.store, number, node, now):
                 name, what, needed = node["nameWithOwner"], f"past of the {past.KINDS[part.kind]}", part.requests(now)
                 if part.too_long:
@@ -558,12 +570,13 @@ def look_at_account(settings):
     sign_in = signin.find()
     if not sign_in:
         return Account(problem="You are not signed in to GitHub.")
-    store, client = open_history(), Client(sign_in.token)
+    store = open_history()
     try:
-        collection = Collection(store, client, settings, sign_in)
-        organisations = collection.find_repositories()
-        if client.scopes is None or client.scopes & {"repo", "public_repo"}:  # else it is known, and said below
-            collection.try_traffic()
+        with _asking(sign_in) as client:
+            collection = Collection(store, client, settings, sign_in)
+            organisations = collection.find_repositories()
+            if client.scopes is None or client.scopes & {"repo", "public_repo"}:  # else it is known, and said below
+                collection.try_traffic()
         missing = _missing(client.scopes, sign_in)
         if collection.unlisted and not missing:
             missing = f"Your organisations cannot be listed with this sign-in. {collection.unlisted}"
@@ -576,7 +589,6 @@ def look_at_account(settings):
     except Problem as reason:
         return Account(origin=sign_in.origin, problem=str(reason))
     finally:
-        client.close()
         store.close()
 
 
@@ -601,7 +613,7 @@ def add_by_name(name):
     sign_in = signin.find()
     if not sign_in:
         raise Problem(NO_SIGN_IN)
-    with contextlib.closing(Client(sign_in.token)) as client:
+    with _asking(sign_in) as client:
         node = find_by_name(client, found[1])
     store = open_history()
     try:

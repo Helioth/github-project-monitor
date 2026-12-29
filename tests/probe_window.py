@@ -25,6 +25,7 @@ from windows import (  # noqa: F401
     dialogs,
     every,
     find_button,
+    resize,
     settle,
     setUpModule,
     wait,
@@ -78,8 +79,7 @@ class FirstStart(Windows):
         bar = page.choice.get_vadjustment()
         self.assertEqual(len(page.choice.model), 12)
         for height in (880, 720):
-            window.resize(1100, height)
-            settle()
+            resize(window, 1100, height)
             below = page.start.translate_coordinates(page.daily_note, 0, 0)[1] - page.daily_note.get_allocated_height()
             self.assertGreater(below, 0, "the last step is above the button")
             free = below > 60  # pixels: more than the margins
@@ -343,8 +343,7 @@ class Figures(Windows):
         around = window.get_size()[0] - panel.row.get_allocated_width()
         whole, least = panel.row.row_width(), panel.row.row_width(equal=False)
         for width, rows, alike in ((whole, 1, True), (whole - 1, 1, False), (least, 1, False), (least - 1, 2, True)):
-            window.resize(around + width, 720)
-            settle()
+            resize(window, around + width, 720)
             self.assertEqual(panel.row.get_allocated_width(), width)
             widths = [tile.get_allocated_width() for tile in tiles]
             self.assertEqual(len({tile.translate_coordinates(panel, 0, 0)[1] for tile in tiles}), rows, width)
@@ -404,8 +403,7 @@ class Sizes(Windows):
         settle()
         self.assertEqual(self.sizes(window)[2], lists + 40)
         self.drag(window.paned, 45)
-        window.resize(1100, 890)  # the chart and the figures take what is added
-        settle()
+        resize(window, 1100, 890)  # the chart and the figures take what is added
         self.assertEqual(self.sizes(window)[::2], (names + 45, lists + 40))
         window.destroy()
 
@@ -475,8 +473,7 @@ class Sizes(Windows):
         window = self.open(0)
         self.assertEqual((window.get_size(), asked), ((1000, 650), []))
         self.replace(window, "is_maximized", lambda: True)
-        window.resize(1300, 850)
-        settle()
+        resize(window, 1300, 850)
         window.destroy()
         self.settings = config.load()
         window = self.open(0)
@@ -831,8 +828,7 @@ class Lists(Windows):
         window.attention.toggle.clicked()
         bar = window.attention.scroll.get_vadjustment()
         for height, whole in ((720, False), (1100, True), (500, False), (1100, True)):
-            window.resize(1100, height)
-            settle(0.3)
+            resize(window, 1100, height)
             self.assertEqual(bar.get_upper() <= bar.get_page_size(), whole)
             self.assertLessEqual(window.attention.scroll.get_allocated_height(), height // 2)
             self.picture(window, f"main-attention-{height}")
@@ -871,6 +867,10 @@ class Lists(Windows):
         read = words.day(today - timedelta(days=60))
         self.assertEqual(panel.headings["referrer"].get_text(), f"Referring sites  14 days before {read}")
         self.picture(window, "main-old-origins")
+        resize(window, 760, 720)
+        nothing = panel.pages.get_child_at(0, 0)
+        self.assertFalse(nothing.get_layout().is_ellipsized(), "it goes to the next line")
+        self.assertGreater(nothing.get_layout().get_line_count(), 1)
 
     def test_repository_of_someone_else(self):
         self.history(1, 60)

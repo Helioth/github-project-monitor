@@ -107,30 +107,44 @@ def elsewhere():
 class Pace:
     """What GitHub works for one account in a minute, which is about the time that its answers take.
 
-    Nothing waits as long as less than ``most`` seconds were spent in the last minute.
+    Nothing waits as long as this is less than ``most`` seconds, with the requests that have no answer yet.
     """
 
-    MINUTE, LEAST = 60, 0.1  # seconds. The second one is for the shortest answers: only 900 are allowed in a minute
+    MINUTE, SOON = 60, 0.5  # seconds
+    LEAST, LONGEST = 0.1, 10  # what an answer counts for: 900 are allowed in a minute, and GitHub gives up after 10 s
 
     def __init__(self, most):
-        self.most, self.spent, self.lock = most, deque(), threading.Lock()
+        self.most, self.lock = most, threading.Lock()
+        self.spent = deque()  # (when an answer came, the seconds that it took) in the last minute
+        self.asked = 0  # requests that have no answer yet: each one is expected to take as long as the others did
 
-    def wait(self):
-        """Before a request."""
-        while True:
-            with self.lock:
-                before = time.monotonic() - self.MINUTE
-                while self.spent and self.spent[0][0] <= before:
-                    self.spent.popleft()
-                if sum(seconds for _, seconds in self.spent) < self.most:
-                    return
-                pause = self.spent[0][0] - before
-            time.sleep(pause)
+    def pause(self):
+        """Before a request: the seconds to wait. If there are none, it is counted from now on."""
+        with self.lock:
+            now = time.monotonic()
+            while self.spent and self.spent[0][0] <= now - self.MINUTE:
+                self.spent.popleft()
+            seconds = sum(taken for _, taken in self.spent)
+            usual = seconds / max(1, len(self.spent))
+            if seconds + usual > self.most:
+                return self.spent[0][0] + self.MINUTE - now
+            if seconds + usual * (self.asked + 1) > self.most:
+                return self.SOON  # the next answers will tell
+            self.asked += 1
+            return 0
 
     def spend(self, seconds):
         """After its answer."""
         with self.lock:
-            self.spent.append((time.monotonic(), max(seconds, self.LEAST)))
+            self.asked -= 1
+            self.spent.append((time.monotonic(), min(max(seconds, self.LEAST), self.LONGEST)))
+
+    def add(self, spent):
+        """What was spent by others: this clock is the same for every program, until the computer starts again."""
+        with self.lock:
+            now = time.monotonic()
+            known = {(moment, seconds) for moment, seconds in spent if now - self.MINUTE < moment <= now}
+            self.spent = deque(sorted(known.union(self.spent)))
 
 
 class Client:
@@ -142,13 +156,13 @@ class Client:
 
     def __init__(self, token, pauses=RETRIES):
         self.pauses = pauses
-        # GitHub allows 90 seconds, of which 60 for GraphQL. What is being asked when they are spent comes in addition
-        self.paces = Pace(78), Pace(48)
+        self.paces = Pace(80), Pace(50)  # for all the requests, and for GraphQL. GitHub allows 90 and 60
         self.now = datetime.now(timezone.utc)  # then the clock of GitHub, after each answer
         self.scopes = None  # rights of the token, when GitHub tells them
         self.left = {}  # requests that are still allowed, for “core” (REST) and “graphql”
-        self.stopped = None  # the reason why nothing else is asked
+        self.stopped, self.over = None, threading.Event()  # the reason why nothing else is asked, and that there is one
         self.answered = lambda: None  # called after each answer
+        self.paused = lambda seconds: None  # called while GitHub allows nothing more for so long
         self.idle = []  # connections that are open, and that no thread uses
         self._headers = {
             "Accept": "application/vnd.github+json",
@@ -156,6 +170,11 @@ class Client:
             "User-Agent": f"GitHub-Project-Monitor/{VERSION}",
             "X-GitHub-Api-Version": API_VERSION,
         }
+
+    def stop(self, reason):
+        """For every thread, even if it is waiting. The first reason counts."""
+        self.stopped = self.stopped or reason
+        self.over.set()
 
     def close(self):
         while self.idle:
@@ -172,8 +191,8 @@ class Client:
             return http.client.HTTPSConnection(to.hostname, to.port, timeout=TIMEOUT)
         through, headers = urllib.parse.urlsplit(proxy if "://" in proxy else f"http://{proxy}"), {}
         if through.username:
-            words = f"{urllib.parse.unquote(through.username)}:{urllib.parse.unquote(through.password or '')}"
-            headers["Proxy-Authorization"] = f"Basic {base64.b64encode(words.encode()).decode()}"
+            who = f"{urllib.parse.unquote(through.username)}:{urllib.parse.unquote(through.password or '')}"
+            headers["Proxy-Authorization"] = f"Basic {base64.b64encode(who.encode()).decode()}"
         connection = http.client.HTTPSConnection(through.hostname, through.port, timeout=TIMEOUT)
         connection.set_tunnel(to.hostname, to.port, headers)
         return connection
@@ -181,21 +200,27 @@ class Client:
     def _ask(self, address, body=None):
         """The answer, as (data, headers). Asks again after a temporary failure."""
         for pause in (*self.pauses, None):
-            if self.stopped:  # the answer to another request
-                raise self.stopped
             try:
                 return self._ask_once(address, body)
             except Problem as reason:
                 if pause is None or not isinstance(reason, (Failed, Unreachable)):
                     if isinstance(reason, Stop):
-                        self.stopped = reason
+                        self.stop(reason)
                     raise
-                time.sleep(pause)
+                self.over.wait(pause)
+
+    def _wait(self, paces):
+        """Until GitHub allows one more request. Raises the reason if nothing else is asked meanwhile."""
+        for pace in paces:
+            while not self.stopped and (seconds := pace.pause()):
+                self.paused(seconds)
+                self.over.wait(min(seconds, pace.SOON))
+        if self.stopped:
+            raise self.stopped
 
     def _ask_once(self, address, body):
         paces = self.paces if body else self.paces[:1]
-        for pace in paces:
-            pace.wait()
+        self._wait(paces)
         start = time.monotonic()
         try:
             status, headers, content = self._exchange(address, json.dumps(body).encode() if body else None)
@@ -263,7 +288,7 @@ class Client:
         answer = answer or {}
         errors = answer.get("errors") or []
         if any(error.get("type") == "RATE_LIMITED" for error in errors):
-            self.stopped = RateLimited(_limit_text(headers))
+            self.stop(RateLimited(_limit_text(headers)))
             raise self.stopped
         if not answer.get("data"):
             raise graphql_problem(errors)

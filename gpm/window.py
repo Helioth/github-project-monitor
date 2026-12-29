@@ -1,6 +1,7 @@
 """The main window."""
 
 import contextlib
+import math
 import sqlite3
 import sys
 import time
@@ -42,6 +43,7 @@ INTERRUPTED = "It was interrupted."
 SLOW = 8  # seconds without an answer before saying that GitHub is waited for
 FIRST = "The first collection also reads the past of your repositories. It takes longer this time only."
 USUAL, SMALLEST = (1100, 720), (400, 300)  # pixels
+LIMIT = "GitHub limits what it does for an account in a minute. The rest is read as soon as it allows it."
 NO_DAILY = "The figures are collected only while this window is open. GitHub forgets them after 14 days."
 
 
@@ -483,17 +485,21 @@ class Window(Gtk.ApplicationWindow):
     def _tell_progress(self, told):
         """The figures of a repository are shown as soon as they are written."""
         text, share, total = "Looking at GitHub…", told.get("share"), told.get("total")
+        pause, more = told.get("until", 0) - time.time(), ""
         if total:
             several = words.plural(total, "repository", "repositories")
             text = f"Reading the {told['what']}, {told['done']} of {several}"
-        if told != self.told:
+        if told != self.told or pause > 0:
             self.run, self.moved = told.get("started"), time.monotonic()
         elif time.monotonic() - self.moved > SLOW:
             text = "Waiting for GitHub…"
+        if pause > 0:
+            more = f"\n{text}. {LIMIT}"
+            text = f"Waiting {math.ceil(pause)} s: GitHub’s limit for a minute"
         former, self.told = self.told, told
         self.progress.show_share(text, share)
         self.updated.set_text(text)
-        self.updated.set_tooltip_text(text)
+        self.updated.set_tooltip_text(text + more)
         if self.preferences:
             self.preferences.show_collection(text, share)
         if total and not former.get("total"):

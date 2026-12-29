@@ -20,6 +20,10 @@ def progress_file():
     return config.state_folder() / "progress.json"
 
 
+def spent_file():
+    return config.state_folder() / "spent.json"
+
+
 @contextlib.contextmanager
 def exclusive(path):
     """Waits for its turn. The lock disappears with the process, even if it is killed."""
@@ -76,6 +80,19 @@ def progress():
     return found if found and is_running() else None
 
 
+def recall_spent(paces):
+    """GitHub counts what it did in the last minute for a former collection, or for another program of this one."""
+    with contextlib.suppress(TypeError, ValueError):  # a file that somebody changed
+        for pace, spent in zip(paces, config.read_json(spent_file()).get("spent", [])):
+            pace.add(spent)
+
+
+def keep_spent(paces):
+    recall_spent(paces)  # what others have written meanwhile
+    with contextlib.suppress(OSError):
+        config.write(spent_file(), json.dumps({"spent": [list(pace.spent) for pace in paces]}))
+
+
 class Progress:
     """How far a collection is. Its share, from 0 to 1, grows at each answer of GitHub and never goes back.
 
@@ -84,7 +101,7 @@ class Progress:
     """
 
     def __init__(self, started=None):
-        self.told = {"started": started, "share": None, "what": "", "done": 0, "total": 0, "written": []}
+        self.told = {"started": started, "share": None, "what": "", "done": 0, "total": 0, "written": [], "until": 0}
         self.free, self.left = 1, 0  # the share that no step has yet, for what is left to do
         self.lock, self.mine = threading.Lock(), threading.local()
 
@@ -118,6 +135,13 @@ class Progress:
         with self.lock:
             self._tell(share=self.told["share"] + self.mine.size * (gone - self.mine.gone))
             self.mine.gone = gone
+
+    def paused(self, seconds):
+        """GitHub allows nothing more for so long. This is told when it lasts: the bar does not move meanwhile."""
+        until = time.time() + seconds
+        with self.lock:
+            if seconds > 2 and abs(until - self.told["until"]) > 1:
+                self._tell(until=until)
 
     def written(self, repository, done=1):
         """The figures of a repository can be shown."""

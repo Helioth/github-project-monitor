@@ -68,7 +68,16 @@ What you can rely on:
 - An interruption, even a power cut, leaves the repositories already read complete, and the others as they were.
 - If GitHub asks to slow down, the collection stops and tells when it can go on. If this computer is the reason, a full disk for example, the window says it too.
 
-A collection takes three to five seconds for each repository, and a few requests: far from the limit of GitHub, 5,000 requests an hour. The first one takes longer, since it reads the past. A bar under the search shows how far it is, whoever started it, and the figures of a repository are shown as soon as they are read. The bar grows at each answer; it only moves to and fro while the list of your repositories is not known yet. A repository that you add meanwhile is read by another collection, which follows the first one by itself.
+### How long it takes
+
+About five seconds, and less than ten with thirty repositories: they are read at the same time, one thread for each of them, sixteen at most. The first collection takes longer, since it also reads the past. A bar under the search shows how far it is, whoever started it, and the figures of a repository are shown as soon as they are read. The bar grows at each answer; it only moves to and fro while the list of your repositories is not known yet. A repository that you add meanwhile is read by another collection, which follows the first one by itself.
+
+GitHub limits what it does for an account. In a minute, its answers must not take more than 90 seconds in all; in an hour, it accepts 5,000 requests. A collection uses about three seconds and six requests for each repository. The program stays below these limits by itself:
+
+- It measures how long each answer takes. Once they have taken 80 seconds in the last minute, it waits, and the window says for how long. This happens with more than about thirty repositories, or if you press ⟳ again and again.
+- If GitHub asks to go slower all the same, because of another of your programs for example, nothing more is asked. What was read is kept, and for the next thirty days the repositories are read one after the other.
+
+Reading them at the same time changes nothing in the history: a single thread writes in it, one repository after the other, all that was read of it or nothing.
 
 ### If the computer was off
 

@@ -207,7 +207,9 @@ class Drawings(unittest.TestCase):
         self.assertEqual(self.draw("views", repository(no_traffic=reason)).empty, reason)
         refused = repository(2, no_traffic="Give the token the right.", yours=True)
         self.assertEqual(self.draw("views", repository(no_traffic=reason), refused).empty, "Give the token the right.")
-        self.assertIn("next collection", self.draw("stars", repository(no_traffic=reason)).empty)
+        text = self.draw("stars", repository(no_traffic=reason)).empty
+        self.assertTrue(text.startswith("Nothing is known yet"), text)
+        self.assertNotIn("next", text, "it is also read while a collection is running")
 
     def test_curve(self):
         curve = figures.spark([repository(views=daily(10, 1))], "views", "30", TODAY, points=3)
