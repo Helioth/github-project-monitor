@@ -67,11 +67,12 @@ def _take(file, patience):
 
 
 def is_running():
-    try:
-        with open(lock_file()) as file:
-            return not _take(file, 0)
-    except FileNotFoundError:
-        return False
+    """Who looks also removes what a killed collection has told: it could be taken for what the next one tells."""
+    with contextlib.suppress(OSError), open(lock_file(), "a") as file:  # to write: a network drive asks for it
+        if not _take(file, 0):
+            return True
+        _forget_progress()
+    return False
 
 
 def progress():

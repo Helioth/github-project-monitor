@@ -1,6 +1,8 @@
 """Collections from an invented GitHub. The numbers F1, F2… are those of the defects of the old version."""
 
 import contextlib
+import errno
+import fcntl
 import io
 import os
 import random
@@ -1313,11 +1315,14 @@ class Progress(Collections):
 
     def test_what_a_killed_collection_told_is_not_shown_again(self):
         self.fake.add("octo/tool")
-        config.write(running.progress_file(), '{"share": 0.9, "total": 1}')
-        self.assertIsNone(running.progress())
-        with running.collection():
-            self.assertIsNone(running.progress())
-        self.assertFalse(running.progress_file().exists())
+        for look in (True, False):
+            config.write(running.progress_file(), '{"share": 0.9, "total": 1}')
+            if look:
+                self.assertIsNone(running.progress())
+                self.assertFalse(running.progress_file().exists(), "the next one may begin while somebody reads it")
+            with running.collection():
+                self.assertIsNone(running.progress())
+            self.assertFalse(running.progress_file().exists())
 
 
 class Concurrency(Collections):
@@ -1344,6 +1349,23 @@ class Concurrency(Collections):
         self.assertEqual((first.returncode, output.strip()), (0, "Collected 3 of 3 repositories."))
         self.assertIn("as asked by GPM_GITHUB_API", errors)  # it is said where the token goes
         self.assertIsNone(running.progress())
+
+    def test_a_home_on_a_network_drive(self):
+        """NFS gives such a lock only to who may write in the file."""
+        lock = fcntl.flock
+
+        def strict(file, operation):
+            if fcntl.fcntl(file, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY:
+                raise OSError(errno.EBADF, os.strerror(errno.EBADF))
+            lock(file, operation)
+
+        self.replace(fcntl, "flock", strict)
+        self.fake.add("octo/tool")
+        self.assertEqual(self.collect().collected, 1)
+        with running.collection():
+            running.Progress(self.fake.ago()).tell()
+            self.assertEqual(running.progress()["total"], 0)
+        self.assertFalse(running.is_running())
 
     def test_killed_in_the_middle(self):
         """A repository is written at once or not at all."""

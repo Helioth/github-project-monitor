@@ -1474,6 +1474,32 @@ class PreferencesTabs(WithPreferences):
         self.assertEqual(config.load()["columns"], ["views", "stars", "forks"])
         self.assertEqual(window.list.columns, ["views", "stars", "forks"])
 
+    def test_large_letters_on_a_small_screen(self):
+        """All the tabs are in sight if the screen is wide enough for them, and every window can be made small."""
+        self.history(7, 60)
+        desktop = Gtk.Settings.get_default()
+        self.addCleanup(desktop.set_property, "gtk-xft-dpi", desktop.props.gtk_xft_dpi)
+        for size, whole in ((1, True), (1.25, True), (3, False)):
+            desktop.props.gtk_xft_dpi = int(96 * 1024 * size)
+            window, preferences = self.open_preferences()
+            book = preferences.book
+            settle()
+            self.assertEqual(all(book.get_tab_label(page).get_mapped() for page in book.get_children()), whole, size)
+            widths = {book.get_tab_label_text(page): page.get_preferred_width()[0] for page in book.get_children()}
+            self.assertLess(widths["Notifications"], widths["Appearance"], "a long sentence can take several lines")
+            preferences.show_page("Data")
+            settle(0.05)
+            self.assertTrue(book.get_tab_label(book.get_children()[-1]).get_mapped(), "the others make room for it")
+            self.picture(preferences, f"preferences-letters-{size}")
+            window.show_help()
+            window.show_about()
+            settle(0.05)
+            for one in (window, window.help, *dialogs()) if whole else ():
+                least = one.get_preferred_size()[0]
+                told = one.get_title(), size, least.width, least.height
+                self.assertTrue(least.width < 1000 and least.height < 700, told)
+            window.destroy()
+
     def test_the_wheel_never_chooses(self):  # Q1
         """It scrolls the page, also when the pointer is over a list of choices."""
         self.history(12, 3)

@@ -96,6 +96,7 @@ GIVEN_BACK = (
     " and pull requests, and the last 14 days of its visitors."
 )
 MINUTES = [f"{minute:02}" for minute in range(0, 60, 5)]  # those that are proposed
+USUAL = 860, 700  # pixels
 ANOTHER, NO_CLONE = "another", ""  # choices beside the clones that were found
 
 
@@ -105,7 +106,6 @@ class Preferences(Gtk.Dialog):
     def __init__(self, main, page=""):
         super().__init__(title="Preferences", transient_for=main, destroy_with_parent=True)
         self.main, self.settings, self.store = main, main.settings, main.store
-        self.place = Place(self, "preferences", self.settings["layout"], main.keep_settings, (860, 700))
         self.set_border_width(8)
         self.working = False  # an export or an import must not be interrupted
         self.connect("response", lambda *_: self.working or self.destroy())
@@ -126,7 +126,11 @@ class Preferences(Gtk.Dialog):
             whole = title == "Repositories"  # its list has its own bar
             self.book.append_page(content if whole else scrolled(content), Gtk.Label(label=title))
         self._fill()
-        self.show_all()
+        self.get_content_area().show_all()
+        size = max(USUAL[0], self.get_preferred_width()[0]), USUAL[1]  # all the tabs are seen, whatever the letters
+        self.place = Place(self, "preferences", self.settings["layout"], main.keep_settings, size)
+        self.book.set_scrollable(True)  # if the screen is too small for this
+        self.show()
         self.book.connect("switch-page", lambda _, child, number: self._keep(tab=self.book.get_tab_label_text(child)))
         self.show_page(page or self.settings["last"].get("tab"))
         self.leave.grab_focus()
@@ -182,6 +186,7 @@ class Preferences(Gtk.Dialog):
 
     def _check(self, page, text, active, changed):
         check = Gtk.CheckButton(label=text, active=active)
+        check.get_child().set_properties(wrap=True, xalign=0)
         check.connect("toggled", lambda widget: changed(widget.get_active()))
         page.pack_start(check, False, False, 0)
         return check
