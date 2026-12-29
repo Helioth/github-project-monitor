@@ -35,9 +35,13 @@ class NextStart(Windows):
         return next(dialog for dialog in dialogs() if isinstance(dialog, about.AboutDialog))
 
     def all_windows(self, window):
+        """Each one with the keyboard on the main window or on the first dialog, as a click in the menu would do.
+
+        Some desktops move a dialog that opens over another one that has the keyboard: so “About” is before the help.
+        """
         window.show_preferences()
-        window.show_help()
         window.show_about()
+        window.show_help()
         settle()
         windows = {"": window, "preferences": window.preferences, "help": window.help, "about": self.about()}
         wait(lambda: all(one.place.first for one in windows.values()))  # where the desktop has put them

@@ -110,6 +110,8 @@ class Refusals(Collections):
     def until_the_first_one_is_read(self, name):
         """The two others wait for it, then GitHub refuses them."""
         last = "/repos/octo/r0/releases"
+        if name == last:  # once the others have asked
+            return sum(asked.endswith(("/r1/traffic/views", "/r2/traffic/views")) for asked in self.fake.requests) < 2
         if "/r0/" in name or "traffic" not in name:
             return False
         if last not in self.fake.requests or last in self.fake.busy:
