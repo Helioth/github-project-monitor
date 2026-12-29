@@ -50,7 +50,7 @@ class Window(Gtk.ApplicationWindow):
         super().__init__(application=application, title=TITLE)
         self.notes = list(filter(None, [config.set_aside_if_damaged()]))
         self.settings = config.load()
-        self.settings["columns"] = [key for key in self.settings["columns"] if key in figures.METRICS]
+        self.settings["columns"] = [key for key in figures.METRICS if key in self.settings["columns"]]
         if self.settings["period"] not in figures.PERIODS:
             self.settings["period"] = config.DEFAULTS["period"]
         application.show_theme(self.settings["theme"])
@@ -61,6 +61,7 @@ class Window(Gtk.ApplicationWindow):
         self.tried = None  # when this window last started a collection
         self.again = False  # whether another one must follow it
         self.failure = self.unrecorded = ""  # why it failed, if it could not write it in the history
+        self.stopped = None  # the repository that was followed until its menu was used
         self.repositories, self.selected, self.scheduled = [], None, None
         self._build()
         self._make_shortcuts()
@@ -134,7 +135,7 @@ class Window(Gtk.ApplicationWindow):
         self.messages.get_content_area().add(self.message)
         self.messages.connect("response", self._message_answered)
         self.attention = AttentionList(self._open_item, self._set_done)
-        self.list = RepositoryList(self._select, self._menu_of)
+        self.list = RepositoryList(self._select, self._menu_of, self.settings["sort"], self._sorted)
         layout = self.settings["layout"]
         self.panel = Panel(self.actions, layout.get("lists", 0))
         self.paned = Split(self.list, self.panel, self.list, self._usual_list_width, layout.get("list", 0))
@@ -226,6 +227,7 @@ class Window(Gtk.ApplicationWindow):
     def _make_toolbar(self):
         self.search = Gtk.SearchEntry(placeholder_text="Search repositories", width_chars=8, max_width_chars=22)
         self.search.connect("search-changed", lambda entry: self.list.search(entry.get_text()))
+        self.search.connect("stop-search", self._stop_search)  # the Escape key
         periods = box(spacing=0)
         periods.get_style_context().add_class("linked")
         self.periods, group = {}, None
@@ -295,16 +297,23 @@ class Window(Gtk.ApplicationWindow):
             self._open()
             return
         self.today = datetime.now(timezone.utc).date()
-        read = {row["id"]: figures.read(self.store, row) for row in self.store.repositories() if row["id"] == only}
-        known = [read.get(repository.id, repository) for repository in self.repositories]
-        self.repositories = known if read else figures.load(self.store, self.settings)
+        rows = {row["id"]: row for row in self.store.repositories()}
+        if only in rows:
+            read = figures.read(self.store, rows[only])
+            self.repositories = [read if known.id == only else known for known in self.repositories]
+        else:
+            self.repositories = figures.load(self.store, self.settings)
         names = {}
         for row in self.store.rows("SELECT * FROM names WHERE name NOT IN (SELECT name FROM repositories)"):
             names.setdefault(row["repository"], []).append(row["name"])
         self.actions.former_names = names
+        if self.stopped and (self.stopped.id not in rows or rows[self.stopped.id]["choice"] != 0):
+            self.stopped = None  # it is followed again, or forgotten
         self._show_list()
         self._show_attention()
         self._show_state()
+        if self.preferences and not only:
+            self.preferences.show_repositories()
 
     def _show_list(self):
         self.list.show_repositories(self.repositories, self.settings["columns"], self.settings["period"], self.today)
@@ -314,6 +323,14 @@ class Window(Gtk.ApplicationWindow):
     def _select(self, number):
         self.selected = number
         self._show_selected()
+
+    def _sorted(self, order):
+        self.settings["sort"] = order
+        self._save_settings()
+
+    def _stop_search(self, entry):
+        entry.set_text("")
+        self.list.view.grab_focus()
 
     def _show_selected(self):
         available = [r for r in self.repositories if not r.row["gone"]]
@@ -330,12 +347,22 @@ class Window(Gtk.ApplicationWindow):
             self._show_list()
 
     def _menu_of(self, repository):
-        hide = "Hide", lambda: self._hide(repository)
-        return menu(*self.actions.pages(repository), None, *self.actions.terminal(repository), hide)
+        stop = "Stop following", lambda: self._stop_following(repository)
+        return menu(*self.actions.pages(repository), None, *self.actions.terminal(repository), stop)
 
-    def _hide(self, repository):
+    def _stop_following(self, repository):
+        """A message says what this means, and can undo it."""
         self.store.choose(repository.id, False)
+        self.stopped = repository
         self.reload()
+
+    def _follow_again(self):
+        self.store.choose(self.stopped.id, True)
+        self.followed_changed()
+
+    def _stopped_told(self):
+        self.stopped = None
+        self._show_message()
 
     # ------------------------------------------------------------------------ attention
 
@@ -381,10 +408,21 @@ class Window(Gtk.ApplicationWindow):
         self.collector.communicate_async(None, None, self._collected)
         self._follow()
 
-    def collect_new(self):
-        """Something more is followed. A collection that is running has already listed what it reads."""
-        self.again = self.following
-        self.collect()
+    def followed_changed(self, unlisted=False):
+        """What is followed from now on is read at once, and not the next day only.
+
+        With ``unlisted``, an account was chosen: its repositories may not be known yet.
+        """
+        before = {repository.id for repository in self.repositories}
+        self.reload()
+        if not self.store:
+            return
+        last = self.store.last_success()
+        day = words.parse(last).date() if last else self.today
+        new = [repository for repository in self.repositories if repository.id not in before]
+        if unlisted or any(repository.read_on < day and not repository.row["gone"] for repository in new):
+            self.again = self.following  # a collection that is running has already listed what it reads
+            self.collect()
 
     def _collected(self, process, result):
         _, _, errors = process.communicate_finish(result)
@@ -523,6 +561,11 @@ class Window(Gtk.ApplicationWindow):
             return "\n".join(self.notes), Gtk.MessageType.INFO, [("OK", self._forget_notes)]
         if not self.store or not self.settings["ready"]:
             return None
+        if self.stopped:
+            text = f"{self.stopped.short} is no longer followed. Its history is kept, but its new figures are not read:"
+            text = f"{text} GitHub forgets the visitors after 14 days. Preferences › Repositories also brings it back."
+            actions = [("Follow it again", self._follow_again), ("OK", self._stopped_told)]
+            return text, Gtk.MessageType.INFO, actions
         if self.following and self.first and self.repositories:
             return FIRST, Gtk.MessageType.INFO, []
         run, left = self.store.last_run(), figures.days_left(self.store.last_success(), self.today)
@@ -597,7 +640,7 @@ class Window(Gtk.ApplicationWindow):
         folders = list(self.settings["folders"])
         in_background(self, lambda: clones.find(folders), found)
 
-    def settings_changed(self, key):
+    def settings_changed(self, key, unlisted=False):
         """Called after each change in the preferences: it is saved and applied at once."""
         self._save_settings()
         if key == "theme":
@@ -613,7 +656,7 @@ class Window(Gtk.ApplicationWindow):
             self._show_list()
             self.paned.forget()  # all of them are shown, also after the line was dragged
         elif key in ("repositories", "accounts", "private", "forks", "archived") and self.settings["ready"]:
-            self.reload()
+            self.followed_changed(unlisted)
 
     def show_preferences(self, page=""):
         if self.preferences:

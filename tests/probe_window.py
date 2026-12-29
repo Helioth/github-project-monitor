@@ -475,6 +475,19 @@ class Sizes(Windows):
         window = self.open(0)
         self.assertEqual((window.get_size(), asked), ((1000, 650), [window]))
 
+    def test_letters_made_larger(self):
+        """While the window is open: the names are whole at once, and not only at the next start."""
+        self.history(3, 60)
+        window = self.open(1300, 720)
+        settings, view = Gtk.Settings.get_default(), window.list.view
+        self.addCleanup(settings.reset_property, "gtk-font-name")
+        for letters in ("Sans 10", "Sans 16"):
+            settings.props.gtk_font_name = letters
+            settle()
+            bold = view.create_pango_layout("")
+            bold.set_markup("<b>All repositories</b>")
+            self.assertGreater(view.get_column(0).get_width(), bold.get_pixel_size()[0] + 12, letters)
+
     def test_all_the_columns(self):
         """As many as there are figures, then their bar; and the names are whole if there is room for them."""
         self.history(8, 60)
@@ -670,7 +683,7 @@ class Lists(Windows):
         window.list.view.get_selection().select_path(0)  # another one is chosen in what was found
         window.list.search("")
         self.assertEqual((window.list.current(), window.panel.name.get_text()), (other.id, other.short))
-        window._hide(other)
+        window._stop_following(other)
         self.assertEqual(window.list.current(), EVERYTHING, "it is not there any more")
 
     def test_search_without_result(self):
@@ -683,6 +696,83 @@ class Lists(Windows):
         self.picture(window, "main-search-nothing")
         window.search.set_text("tide")
         wait(lambda: not window.list.nothing.get_visible())
+        window.search.grab_focus()
+        self.assertTrue(Gtk.bindings_activate(window.search, Gdk.KEY_Escape, 0))
+        wait(lambda: len(window.list.sorted) == 3)
+        self.assertEqual((window.search.get_text(), window.get_focus()), ("", window.list.view))
+
+    def test_order(self):
+        """The largest figures first. It is remembered, and stays that of its figure when other columns are chosen."""
+        self.history(5, 90)
+        window = self.open()
+
+        def check(key, down):
+            rows = [row[0] for row in window.list.sorted]
+            self.assertEqual(rows.pop(0).number, EVERYTHING)
+            values = [row.figures[key].number if key in figures.METRICS else row.title for row in rows]
+            self.assertEqual(values, sorted(values, reverse=down), key)
+            self.assertNotEqual(values, sorted(values, reverse=not down), "nothing was checked")
+            arrows = [column.get_title() for column in window.list.view.get_columns() if column.get_sort_indicator()]
+            self.assertEqual(arrows, [figures.METRICS[key].name if key in figures.METRICS else "Repository"])
+
+        check("views", down=True)
+        name, _views, downloads, stars = window.list.view.get_columns()
+        for column, key, down in (
+            (stars, "stars", True), (stars, "stars", False), (stars, "stars", True), (name, "name", False),
+            (name, "name", True), (downloads, "downloads", True),
+        ):  # fmt: skip
+            column.clicked()
+            check(key, down)
+        self.assertEqual(config.load()["sort"], "-downloads")
+        window.show_preferences("Appearance")
+        window.preferences.columns["clones"].set_active(True)  # before the one that sorts
+        check("downloads", down=True)
+        window.destroy()
+        self.settings = config.load()
+        window = self.open()
+        check("downloads", down=True)
+        window.show_preferences("Appearance")
+        window.preferences.columns["downloads"].set_active(False)
+        check("views", down=True)
+        for key in ("views", "clones", "stars"):
+            window.preferences.columns[key].set_active(False)
+        self.assertEqual([row[0].title for row in window.list.sorted][:2], ["All repositories", "night-train"])
+
+    def test_everything_that_needs_attention(self):
+        """The list takes up to half of the window, then it has a bar."""
+        self.history(1, 10)
+        items = [
+            {"url": f"https://github.com/octo/paper-lantern/pull/{number}", "title": f"Change {number}",
+             "repository": 1, "name": "octo/paper-lantern", "actor": "alice", "at": stamp(utc_now())}
+            for number in range(14)
+        ]  # fmt: skip
+        with contextlib.closing(open_history()) as store, store.writing():
+            store.replace_attention("review", items)
+        for height, whole in ((1100, True), (720, False)):
+            window = self.open(1100, height)
+            window.attention.toggle.clicked()
+            settle()
+            bar = window.attention.scroll.get_vadjustment()
+            self.assertEqual(bar.get_upper() <= bar.get_page_size(), whole)
+            self.assertLessEqual(window.attention.scroll.get_allocated_height(), height // 2)
+            self.picture(window, f"main-attention-{height}")
+            window.destroy()
+
+    def test_a_long_activity(self):
+        self.history(1, 10)
+        url, now = "https://github.com/octo/paper-lantern/issues", utc_now()
+        events = [
+            {"url": f"{url}/{number}", "kind": "issue", "title": f"Question {number}", "actor": "alice", "text": "",
+             "at": stamp(now - timedelta(hours=number))}
+            for number in range(150)
+        ]  # fmt: skip
+        with contextlib.closing(open_history()) as store, store.writing():
+            store.save_activity(1, "issue", events, {}, stamp(now))
+        window = self.open()
+        last = max(
+            every(window.panel.activity, Gtk.Label), key=lambda text: text.translate_coordinates(window, 0, 0)[1]
+        )
+        self.assertEqual(last.get_text(), "The older ones are on GitHub")
 
     def test_dates_of_the_origins(self):
         """What GitHub said long ago is not shown as if it were of today."""
@@ -719,7 +809,7 @@ class Lists(Windows):
         self.assertEqual(pages, ["Open on GitHub", "Issues", "Pull requests", "Releases", "Contributors"])  # Q4
         self.picture(window, "main-not-mine")
 
-    def test_right_click_and_hide(self):
+    def test_right_click(self):
         self.history(3, 30)
         window = self.open()
         repository = window.repositories[1]
@@ -728,8 +818,44 @@ class Lists(Windows):
         self.assertIn("Traffic", [entry.get_label() for entry in entries])
         entries[1].activate()
         self.assertEqual(self.opened, [f"https://github.com/{repository.name}/issues"])
-        entries[-1].activate()
-        self.assertEqual(len(window.repositories), 2)
+
+    def test_a_repository_that_is_no_longer_followed(self):  # Q3
+        """What this means is said, and it can be undone."""
+        self.history(3, 30)
+        window = self.open()
+        repository = window.repositories[1]
+
+        def stop():
+            menu = window.list.menu_of(repository)
+            self.assertEqual(menu.get_children()[-1].get_label(), "Stop following")
+            menu.get_children()[-1].activate()
+            self.assertEqual((len(window.repositories), window.messages.get_visible()), (2, True))
+            self.assertIn(f"{repository.short} is no longer followed. Its history is kept", window.message.get_text())
+
+        stop()
+        self.picture(window, "main-no-longer-followed")
+        find_button(window.messages, "OK").clicked()
+        window.reload()
+        self.assertEqual((len(window.repositories), window.messages.get_visible()), (2, False))
+        window.show_preferences("Repositories")
+        choice = window.preferences.choice
+        for again in (
+            lambda: find_button(window.messages, "Follow it again").clicked(),
+            lambda: choice._toggled(next(row for row in choice.model if row[choice.NUMBER] == repository.id)),
+        ):
+            window.store.choose(repository.id, True)
+            window.reload()
+            stop()
+            ticked = {row[choice.NUMBER]: row[choice.FOLLOWED] for row in choice.model}
+            self.assertFalse(ticked[repository.id], "the open preferences do not know")
+            again()
+            self.assertEqual((len(window.repositories), window.messages.get_visible()), (3, False))
+        stop()
+        preferences = window.preferences
+        self.replace(preferences, "_agree", lambda *_: True)
+        preferences.forgotten.set_active_id(str(repository.id))
+        preferences.forget.clicked()
+        self.assertFalse(window.messages.get_visible(), "its history is not kept any more")
 
     def test_no_tooltip_over_a_menu(self):  # Q5
         self.history(3, 30)
@@ -1240,6 +1366,80 @@ class PreferencesTabs(WithPreferences):
         other.entry.set_text("guild/absent")
         other.button.clicked()
         self.assertIn("could not be added", self.said())
+
+    def test_the_tabs_follow_each_other(self):  # Q4
+        """And the collection: nothing has to be closed and opened again."""
+        for name in ("octo/paper-lantern", "octo/tide-clock", "acme/anvil"):
+            self.fake.add(name, views={self.fake.day(1): (30, 9)})
+        self.fake.organisations = {"acme": None}
+        window, preferences = self.open_preferences()
+        choice = preferences.choice
+        wait(lambda: preferences.accounts.get_children() and len(window.repositories) == 2 and not window.following)
+
+        def shown():
+            """In the three tabs: those with a tick, with a line for a clone, and that can be forgotten."""
+            names = (
+                [row[choice.NAME] for row in choice.model if row[choice.FOLLOWED]],
+                [preferences.found.get_child_at(0, row).get_text() for row in range(len(window.repositories))],
+                [row[0] for row in preferences.forgotten.get_model()],
+            )
+            return tuple({name.split("/")[-1] for name in tab} for tab in names)
+
+        before, everything = {"paper-lantern", "tide-clock"}, {"paper-lantern", "tide-clock", "anvil"}
+        self.assertEqual(shown(), (before, before, before))
+        preferences.forgotten.set_active(1)
+        chosen, lines = preferences.forgotten.get_active_text(), preferences.found.get_children()
+        window.reload()
+        self.assertEqual(preferences.found.get_children(), lines, "made again for nothing")
+        guild = next(c for c in every(preferences, Gtk.CheckButton) if "acme" in (c.get_label() or ""))
+        guild.set_active(True)
+        wait(lambda: len(window.repositories) == 3 and not window.following)
+        self.assertEqual(shown(), (everything, everything, everything))
+        self.assertEqual(preferences.forgotten.get_active_text(), chosen)
+        choice._toggled(next(row for row in choice.model if row[choice.NAME] == "acme/anvil"))
+        self.assertEqual(shown(), (before, before, everything))
+
+    def test_what_is_ticked_is_read_at_once(self):
+        """And not the next day only. What was already read today is not read again."""
+        for name in ("tool", "copy"):
+            self.fake.add(f"octo/{name}", views={self.fake.day(1): (30, 9)}, fork=name == "copy")
+        window, preferences = self.open_preferences()
+        wait(lambda: preferences.accounts.get_children() and window.repositories and not window.following)
+        choice = preferences.choice
+
+        def tick(followed, collections):
+            choice._toggled(next(row for row in choice.model if row[choice.NAME] == "copy"))
+            wait(lambda: not window.following)
+            self.assertEqual([r.short for r in window.repositories], ["copy", "tool"] if followed else ["tool"])
+            self.assertTrue(all(r.series["views"] for r in window.repositories))
+            self.assertEqual(window.store.value("SELECT count(*) FROM runs"), collections)
+
+        tick(True, 2)
+        tick(False, 2)
+        tick(True, 2)
+        tick(False, 2)
+        with window.store.writing():  # it was three days ago
+            for table, day in (("counts", "day"), ("recovered", "until")):
+                window.store.connection.execute(f"UPDATE {table} SET {day} = date({day}, '-3 days')")
+        tick(True, 3)
+        self.fake.add("octo/later", views={self.fake.day(1): (30, 9)})
+        preferences.sign_in.again.clicked()  # the account has a new one, which is found then
+        wait(lambda: len(window.repositories) == 3 and not window.following)
+        self.assertTrue(all(r.series["views"] for r in window.repositories))
+
+    def test_a_repository_that_is_forgotten(self):
+        """Yours is found again by each collection: it stays in the list without its tick. Another one leaves it."""
+        self.history(2, 20, organisation=True)
+        window, preferences = self.open_preferences()
+        self.replace(preferences, "_agree", lambda *_: True)
+        for name, left in (("octo-guild/tide-clock", []), ("octo/paper-lantern", [False])):
+            preferences.forgotten.set_active_id(str(window.store.find(name=name)))
+            self.assertEqual(preferences.forgotten.get_active_text(), name)
+            preferences.forget.clicked()
+            self.assertEqual([row["choice"] for row in window.store.repositories() if row["name"] == name], left)
+            found = [row[choices.RepositoryChoice.FOLLOWED] for row in preferences.choice.model
+                     if row[choices.RepositoryChoice.NAME] == name.split("/")[1]]  # fmt: skip
+            self.assertEqual(found, left)
 
     def test_import_of_a_damaged_file(self):  # G5
         self.history(1, 10)

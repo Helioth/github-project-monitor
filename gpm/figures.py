@@ -81,6 +81,11 @@ class Repository:
         return self.name.split("/")[-1]
 
     @property
+    def read_on(self):
+        """The last day on which GitHub told its totals."""
+        return max(self.series["stars"], default=OLDEST)
+
+    @property
     def refused(self):
         """Its traffic is refused to who maintains it. For the others, this is normal."""
         return bool(self.row["no_traffic"]) and self.row["permission"] in CAN_PUSH and not self.row["gone"]

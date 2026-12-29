@@ -141,11 +141,12 @@ def _check(root, running):
         return Outcome("No update available", f"You have the latest version ({installed}).")
 
     version = _version(_git(root, "show", f"{published}:gpm/__init__.py") or "")
+    found = f"Version {version} is" if version != installed else f"Corrections of version {version} are"
     notes = _notes(root, published)
     if unpublished != "0":
         return Outcome(
             "Update available, but it cannot be installed",
-            f"Version {version} is on GitHub, but this copy also holds changes that are not there. "
+            f"{found} on GitHub, but this copy also holds changes that are not there. "
             f"Merge them with Git, or clone the program again. {NOTHING_CHANGED}",
             notes,
         )
@@ -154,13 +155,13 @@ def _check(root, running):
     if changed:
         return Outcome(
             "Update available, but it cannot be installed",
-            f"Version {version} is on GitHub, but files of the program were modified on this computer "
+            f"{found} on GitHub, but files of the program were modified on this computer "
             f"({_names(changed)}). Undo these changes, then check again. {NOTHING_CHANGED}",
             notes,
         )
     return Outcome(
         "Update available",
-        f"You have version {installed}. Version {version} is on GitHub.",
+        f"You have version {installed}. {found} on GitHub.",
         notes,
         "install",
     )

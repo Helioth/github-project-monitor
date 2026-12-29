@@ -7,6 +7,7 @@ from .widgets import colours, label, rgb, scrolled
 NAME, FIGURE = 150, 80  # smallest widths of the columns, pixels
 EVERYTHING = 0  # the number of the first row, “All repositories”
 LONGEST = 40  # characters of a name that is shown whole, if there is room
+BY_NAME = "name"  # an order that is not the one of a figure
 
 
 class Curve(Gtk.CellRenderer):
@@ -52,10 +53,13 @@ class Row:
 
 
 class RepositoryList(Gtk.Overlay):
-    def __init__(self, selected, menu_of):
-        """``selected(number)`` follows the selection; ``menu_of(repository)`` gives the menu of a right click."""
+    def __init__(self, selected, menu_of, order="", sorted_by=lambda order: None):
+        """``selected(number)`` follows the selection; ``menu_of(repository)`` gives the menu of a right click.
+
+        ``order`` is what the settings say of it. ``sorted_by(order)`` is called when another one is chosen.
+        """
         super().__init__()
-        self.selected, self.menu_of = selected, menu_of
+        self.selected, self.menu_of, self.order, self.sorted_by = selected, menu_of, order, sorted_by
         self.columns, self.query, self.updating = None, "", False
         self.name_width = NAME  # what the names need
         self.chosen = None  # the number of the last row that was selected
@@ -71,6 +75,7 @@ class RepositoryList(Gtk.Overlay):
         self.view.connect("popup-menu", lambda *_: self._popup(self._current()))
         self.view.connect("query-tooltip", self._tooltip)
         self.view.set_has_tooltip(True)
+        self.view.connect("style-updated", lambda _: self._measure())  # other letters
         self.add(scrolled(self.view, shadow_type=Gtk.ShadowType.IN, hscrollbar_policy=Gtk.PolicyType.AUTOMATIC))
         self.set_size_request(NAME + FIGURE, -1)  # the columns that have no room are reached with the bar
         self.nothing = label(dim=True, wrap=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, no_show_all=True)
@@ -80,19 +85,14 @@ class RepositoryList(Gtk.Overlay):
 
     def show_repositories(self, repositories, columns, period, today):
         """Updates the rows in place: the selection, the order and the position are kept."""
-        if self.columns is None:
+        if columns != self.columns:
             self._make_columns(columns)
-            order = (1, Gtk.SortType.DESCENDING) if columns else (0, Gtk.SortType.ASCENDING)
-            self.sorted.set_sort_column_id(*order)
-        elif columns != self.columns:
-            self._make_columns(columns)
+            self._sort()
         available = [r for r in repositories if not r.row["gone"]]
         titles = words.titles([r.name for r in repositories])
         rows = {r.id: Row(r.id, [r], titles[r.name], columns, period, today) for r in repositories}
         if len(available) > 1:
             rows[EVERYTHING] = Row(EVERYTHING, available, "All repositories", columns, period, today)
-        needed = [self.create_pango_layout(row.title[:LONGEST]).get_pixel_size()[0] for row in rows.values()]
-        self.name_width = max(NAME, *needed) + 20 if needed else NAME  # and what is around a name
         self.updating = True
         position = self.model.get_iter_first()
         while position:
@@ -105,9 +105,20 @@ class RepositoryList(Gtk.Overlay):
         for number in sorted(rows):
             self.model.append([rows[number]])
         self.updating = False
+        self._measure()
         self._select_again()
         self._show_whether_found()
         GLib.idle_add(self.view.columns_autosize)  # GTK leaves columns cut when their content has just changed
+
+    def _measure(self):
+        """The longest name."""
+        needed = [NAME]
+        for (row,) in self.model:
+            layout = self.view.create_pango_layout(row.title[:LONGEST])
+            if row.number == EVERYTHING:
+                layout.set_markup(f"<b>{row.title}</b>")
+            needed.append(layout.get_pixel_size()[0])
+        self.name_width = max(needed) + 20  # and what is around a name
 
     def natural_width(self, columns=0):
         """With all its columns, and the names whole unless they are very long. At the first start, for so many."""
@@ -140,9 +151,30 @@ class RepositoryList(Gtk.Overlay):
         self.sorted.set_sort_func(position, self._compare, (position, key))
         self.view.append_column(column)
         column.set_sort_column_id(position)  # once it has its place: its title then keeps room for the arrow
+        # After GTK has done the same, but always with the smallest first
+        column.connect("clicked", lambda _: self._title_clicked(key or BY_NAME))
         if key:
             column.set_alignment(1)
-            column.set_sort_order(Gtk.SortType.DESCENDING)
+
+    def _shown_order(self):
+        """The column that sorts, and whether the largest is first. The one that was chosen may not be shown."""
+        key = self.order.lstrip("-")
+        if key in (BY_NAME, *self.columns):
+            return key, self.order.startswith("-")
+        return (self.columns[0], True) if self.columns else (BY_NAME, False)
+
+    def _sort(self):
+        key, down = self._shown_order()
+        position = [BY_NAME, *self.columns].index(key)
+        self.sorted.set_sort_column_id(position, Gtk.SortType.DESCENDING if down else Gtk.SortType.ASCENDING)
+
+    def _title_clicked(self, key):
+        """The largest figures first, the names from A to Z; then the opposite."""
+        before, down = self._shown_order()
+        down = not down if key == before else key != BY_NAME
+        self.order = f"-{key}" if down else key
+        self._sort()
+        self.sorted_by(self.order)
 
     def _compare(self, model, one, other, where):
         """The row of all the repositories stays first, in both orders; unknown numbers are the smallest."""

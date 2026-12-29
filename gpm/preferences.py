@@ -9,7 +9,7 @@ from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
 from .gtk import Gdk, Gtk, Pango
 from .listing import LONGEST
 from .opening import open_history
-from .widgets import DropDown, Progress, box, button, clear, in_background, label, say, scrolled
+from .widgets import DropDown, Progress, box, button, changed, clear, in_background, label, say, scrolled
 
 KINDS = {
     "review": "Someone asks for your review",
@@ -205,21 +205,26 @@ class Preferences(Gtk.Dialog):
         page.pack_start(label(text, dim=True, wrap=True), False, False, 0)
         page.pack_start(OtherRepository(self._other_added), False, False, 0)
 
+    def show_repositories(self):
+        """Called by the window each time that it has read the history: what one tab changes is seen in the others."""
+        self.choice.fill()
+        self.show_clones()
+        self._show_data()
+
     def _account_found(self, account):
         self.accounts.show_account(account)
         self.forget_token.set_visible("keyring" in account.origin)
         self.choice.fill(account.login)
+        if self.settings["ready"]:
+            self.main.followed_changed()  # last: it may close the preferences
 
     def _follow_account(self, _login, followed):
         self.choice.fill()
-        self.main.settings_changed("accounts")
-        if followed:  # its repositories may never have been listed
-            self.main.collect_new()
+        self.main.settings_changed("accounts", unlisted=followed)
 
     def _other_added(self):
         self.choice.fill()
         self.main.settings_changed("repositories")
-        self.main.collect_new()
 
     def _forget_token(self):
         try:
@@ -234,7 +239,7 @@ class Preferences(Gtk.Dialog):
     def _clones(self, page):
         self._title(page, "The clone of each followed repository")
         text = (
-            "They are found by themselves. If a repository has several, a backup for example, choose the right one: the"
+            "They are found automatically. If a repository has several, a backup for example, choose the right one: the"
             " others are left as they are. If one was not found, choose its folder, or leave it so if you have none."
         )
         page.pack_start(label(text, dim=True, wrap=True), False, False, 0)
@@ -286,10 +291,16 @@ class Preferences(Gtk.Dialog):
     def show_clones(self):
         """Called by the window each time that it has looked for the clones."""
         self.search_again.set_sensitive(True)
+        repositories, actions = self.main.repositories, self.main.actions
+        shown = [
+            (one.id, one.name, actions.found(one), actions.folders(one), actions.missing(one)) for one in repositories
+        ]
+        if not changed(self.found, shown):
+            return
         clear(self.found)
-        titles = words.titles([repository.name for repository in self.main.repositories])
-        for row, repository in enumerate(self.main.repositories):
-            title, found = titles[repository.name], self.main.actions.found(repository)
+        titles = words.titles([repository.name for repository in repositories])
+        for row, repository in enumerate(repositories):
+            title, found = titles[repository.name], actions.found(repository)
             name = label(title, width_chars=min(len(title), LONGEST), max_width_chars=LONGEST)
             name.set_tooltip_text(repository.name)
             self.found.attach(name, 0, row, 1, 1)
@@ -330,7 +341,8 @@ class Preferences(Gtk.Dialog):
             if problem:
                 say(self, "This folder cannot be used", problem)
             if problem or not folder:
-                self.show_clones()  # what was chosen before
+                self.found.content = None  # this line shows something else than what is used
+                self.show_clones()
                 return
         self.settings["clones"][repository.name] = folder
         self.main.settings_changed("clones")
@@ -579,8 +591,8 @@ class Preferences(Gtk.Dialog):
         self.forget = button("Forget…", clicked=self._forget)
         page.pack_start(box(self.forgotten, self.forget), False, False, 0)
         text = (
-            "Erases its history and stops following it. If you tick it again under Repositories, what GitHub still"
-            " knows of it is read again."
+            "Erases its history and stops following it. If you follow it again later, what GitHub still knows of it is"
+            " read again."
         )
         page.pack_start(label(text, dim=True, wrap=True), False, False, 0)
         self._show_data()
@@ -600,11 +612,16 @@ class Preferences(Gtk.Dialog):
             others = f" and {words.plural(len(damaged) - 1, 'other')}" if damaged[1:] else ""
             lines.append(f"Damaged, kept until you delete it: {words.path(damaged[-1])}{others}.")
         self.about_data.set_text("\n".join(lines))
-        self.forgotten.remove_all()
         known = "SELECT repository FROM counts UNION SELECT repository FROM traffic"
-        for row in self.store.rows(f"SELECT id, name FROM repositories WHERE id IN ({known}) ORDER BY name"):
+        rows = self.store.rows(f"SELECT id, name FROM repositories WHERE id IN ({known}) ORDER BY name")
+        if not changed(self.forgotten, [tuple(row) for row in rows]):
+            return
+        chosen = self.forgotten.get_active_id()
+        self.forgotten.remove_all()
+        for row in rows:
             self.forgotten.append(str(row["id"]), row["name"])
-        self.forgotten.set_active(0)
+        if not chosen or not self.forgotten.set_active_id(chosen):
+            self.forgotten.set_active(0)
         self.forget.set_sensitive(self.forgotten.get_active() >= 0)
 
     def _export(self):
@@ -694,7 +711,9 @@ class Preferences(Gtk.Dialog):
         with self.store.writing():
             facts = self.store.repository(number)
             self.store.forget(number)
-            if facts["github_id"]:  # it is still known, to be no longer followed
+            owner = facts["name"].split("/")[0].lower()
+            ours = {login.lower() for login in (self.store.login() or "", *self.settings["accounts"])}
+            if facts["github_id"] and owner in ours:  # each collection finds it again: it is known, but not followed
                 kept = "github_id", "node_id", "name", "private", "fork", "archived", "gone"
                 self.store.save_repository({**{key: facts[key] for key in kept}, "choice": 0})
 

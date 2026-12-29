@@ -5,8 +5,8 @@ The same text is in the program, under Menu › Help (F1).
 ## The window
 
 - **On top**, what needs your attention. The title of the window tells how many items there are, after the name and the version of the program. When there is nothing, it tells nothing.
-- **On the left**, the repositories that you follow, with their figures in the period that is chosen above: 7, 30 or 90 days, one year, or everything known. A click on the title of a column sorts them. A right click on a repository opens its menu. Preferences › Appearance chooses the columns, as many as you like.
-- **On the right**, all the figures of the repository that is selected, or of all of them together. A click on a figure draws its chart. Its number is pale when it is not complete: see [the figures](#the-figures).
+- **On the left**, the repositories that you follow, with their figures in the period that is chosen above: 7, 30 or 90 days, one year, or everything known. A click on the title of a column sorts them, the largest figures first; a second click, the smallest first. A right click on a repository opens its menu: its pages on GitHub, a terminal in its clone, and **Stop following**. Preferences › Appearance chooses the columns, as many as you like.
+- **On the right**, all the figures of the repository that is selected, or of all of them together. A click on a figure draws its chart. [The figures](#the-figures) says what each of them counts, and why some are pale.
 - **Under the chart**, the recent activity of other people and, for one repository, the sites that send visitors and the pages that they read.
 
 **To give more room to one part**, drag the line that separates it from the next one: between the list and the figures, or between the chart and the recent activity. The window remembers these sizes, and its own. Preferences › Appearance brings the usual ones back.
@@ -15,10 +15,11 @@ The same text is in the program, under Menu › Help (F1).
 | --- | --- |
 | F1 | opens this help |
 | F5 | collects now |
-| Ctrl+F | goes to the search |
+| Ctrl+F | goes to the search; Escape leaves it and shows all the repositories again |
 | Ctrl+, | opens the preferences |
 | Ctrl+Q | closes the window |
-| ← and →, on the chart | read one day after the other |
+| ← and →, on the chart | tell the numbers of one bar after the other, or of one day after the other |
+| Menu key, or Shift+F10, in the list | opens the menu of the repository |
 
 ## Account and repositories
 
@@ -27,7 +28,7 @@ The program reads GitHub with your own sign-in: a variable (`GH_TOKEN` or `GITHU
 You decide what is followed, in three ways:
 
 - **A whole account**, in Preferences › Account: yours, or one of your organisations. Its new repositories are then followed too, without being asked for. Private repositories, forks and archived ones are left out until you tick them there.
-- **One repository after the other**, in Preferences › Repositories. What you tick or untick there wins over the rule of the account. Without its tick, a repository leaves the window and is no longer read, but its history is kept: tick it again to find it back.
+- **One repository after the other**, in Preferences › Repositories. What you tick or untick there wins over the rule of the account. What you tick is read at once. Without its tick, a repository leaves the window and is no longer read, but its history is kept: tick it again to find it back. **Stop following**, in its menu, takes this tick away.
 - **A repository of someone else**, by its name or by the address of any of its pages. GitHub shows its traffic to its maintainers only, so its views and its clones stay unknown.
 
 ## Local clones
@@ -95,14 +96,26 @@ At the first collection, and after days without collection, the program reads th
 
 ## The figures
 
-| Term | Meaning |
+| Figure | What it counts |
 | --- | --- |
-| Period | the last 7, 30, 90 or 365 days, today included, or everything known |
+| Views | the pages of the repository that were opened on GitHub, not those of your web site |
+| Visitors/day | the different people in one day: the average of the known days. Someone who comes back the next day counts again. GitHub does not tell how many different people came in a month, so no number says it |
+| Clones, cloners/day | the copies made with Git, and the computers that made them. Most of them are machines: tests, mirrors, search engines |
+| Downloads | those of the files of the releases, deleted files included. GitHub does not count those of the source archives |
+| Stars, forks | the people who gave a star to the repository, and the copies of it on GitHub |
+| Watchers | the people who receive all the notifications of the repository |
+| Open issues, open pull requests | those that are not closed yet |
+
+And how to read them:
+
+| You see | It means |
+| --- | --- |
+| ▾ on the chart | a release was published on this day: move the pointer over it to read its name |
+| A period | the last 7, 30, 90 or 365 days, today included, or everything known |
 | +18% | sum of the last complete days compared with as many days before. Shown only if nine days out of ten are known in both, for each of the repositories that are added; the days before a repository was created count as zero. For small numbers, the difference is shown instead, and from ten times more, the number of times: ×24 |
 | “12 of 30 days” | only this part of the period is known |
 | +12 beside or under a total | what was gained in the period |
 | 12.3k, 1.2M | 12,300 and 1,200,000: where there is little room, numbers from 10,000 on have three digits |
-| Visitors/day | average of the known days. The same person who comes back the next day counts again |
 | All repositories | sum of the followed repositories. Visitors may be counted once in each |
 | “1 of 2 repositories before 13 Jun” | the other one is known since that day only. A total uses its first known value for the days before, so that its arrival does not look like a growth; nothing is added to the views and the clones. These days are pale, or a dashed line |
 

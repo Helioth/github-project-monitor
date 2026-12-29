@@ -3,7 +3,7 @@
 from . import config, environment, launch, signin, words
 from .collect import add_by_name, look_at_account
 from .github import elsewhere
-from .gtk import Gdk, Gtk, Pango
+from .gtk import Gdk, GLib, Gtk, Pango
 from .widgets import box, button, clear, in_background, label, say, trying
 
 COMMAND = "gh auth login"
@@ -181,15 +181,25 @@ class RepositoryChoice(Gtk.ScrolledWindow):
         self.fill()
 
     def fill(self, login=None):
+        """What has not changed is left as it is: the list may be in use."""
         self.login = login or self.login
-        self.model.clear()
-        repositories = self.store.repositories()
+        repositories, rows = self.store.repositories(), []
         titles = words.titles([row["name"] for row in repositories])
         for row in repositories:
             kinds = [name for name in ("private", "fork", "archived") if row[name]]
             kinds += ["not available"] if row["gone"] else []
             followed = bool(config.is_followed(row, self.settings, self.login))
-            self.model.append([row["id"], followed, titles[row["name"]], " · ".join(kinds)])
+            rows.append([row["id"], followed, titles[row["name"]], " · ".join(kinds)])
+        if [row[self.NUMBER] for row in self.model] == [row[self.NUMBER] for row in rows]:
+            for place, row in zip(self.model, rows):
+                if list(place) != row:
+                    self.model[place.path] = row
+            return
+        position = self.get_vadjustment().get_value()
+        self.model.clear()
+        for row in rows:
+            self.model.append(row)
+        GLib.idle_add(self.get_vadjustment().set_value, position, priority=GLib.PRIORITY_LOW)
 
     def count(self):
         return sum(row[self.FOLLOWED] for row in self.model)

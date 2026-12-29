@@ -25,7 +25,8 @@ DEFAULTS = {
     "notify": True,
     "notify_kinds": {"review": True, "assigned": True, "failed": True, "waiting": True},
     "theme": "system",
-    "columns": ["views", "stars", "downloads"],
+    "columns": ["views", "downloads", "stars"],
+    "sort": "",  # by this column, or by “name”; after “-”, the largest first. None is the first figure
     "period": "30",
     "remind_daily": True,  # that nothing is collected while the window is closed
     "refused": [],  # repositories whose traffic was given, then refused, and for which it was said

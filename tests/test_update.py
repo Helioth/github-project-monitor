@@ -63,6 +63,8 @@ class Updates(TestCase):
         self.github.push("Louder")
         outcome = self.check()
         self.assertEqual((outcome.action, outcome.notes), ("install", "• Louder"))
+        said = f"You have version {VERSION}. Corrections of version {VERSION} are on GitHub."
+        self.assertEqual(outcome.detail, said)
         self.assertEqual(self.install().action, "restart")
 
     def test_nothing_new_in_the_program_itself(self):
