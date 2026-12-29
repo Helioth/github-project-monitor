@@ -26,8 +26,9 @@ classes() { # as file.Class, those that take the longest first
 
 one() { # file.Class
     local display=()
-    [[ $1 == probe_* ]] && display=(xvfb-run -a -s "-screen 0 1366x900x24" dbus-run-session --config-file=bus.conf --
-        env BUS_OF_THE_TESTS=yes G_DEBUG=fatal-criticals)
+    # Each one looks for a free screen from another number on: at the same moment, two of them could take the same one
+    [[ $1 == probe_* ]] && display=(xvfb-run -n $((200 + RANDOM % 9000)) -a -s "-screen 0 1366x900x24"
+        dbus-run-session --config-file=bus.conf -- env BUS_OF_THE_TESTS=yes G_DEBUG=fatal-criticals)
     "${display[@]}" python3 -m unittest "$1" >"$logs/$1" 2>&1
     if grep -q '^Ran 0 tests' "$logs/$1"; then # a class that only helps the others
         return

@@ -11,7 +11,7 @@ cd github-project-monitor
 ./run_tests.sh
 ```
 
-The tests take less than a minute, 20 seconds with twelve processors. They need `git`, and for the window `xvfb-run` and `dbus-run-session` (packages `xvfb` and `dbus` on Debian and Ubuntu). They use an invented GitHub on your own computer, and folders of their own: neither your history, nor your desktop, nor your account is touched.
+The tests take less than a minute with twelve processors. They need `git`, and for the window `xvfb-run` and `dbus-run-session` (packages `xvfb` and `dbus` on Debian and Ubuntu). They use an invented GitHub on your own computer, and folders of their own: neither your history, nor your desktop, nor your account is touched.
 
 | Command | What it does |
 | --- | --- |

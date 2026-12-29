@@ -490,7 +490,7 @@ class Window(Gtk.ApplicationWindow):
 
     def _tell_progress(self, told):
         """The figures of a repository are shown as soon as they are written."""
-        text, share, total = "Looking at GitHub…", told.get("share"), told.get("total")
+        text, share, total = "Looking at GitHub…", told.get("share"), told.get("what") and told.get("total")
         pause, more = told.get("until", 0) - time.time(), ""
         if total:
             several = words.plural(total, "repository", "repositories")

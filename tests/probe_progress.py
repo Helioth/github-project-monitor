@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from unittest import mock
 
@@ -45,6 +46,16 @@ class Collecting(Windows):
     def shown(self, window):
         bar = window.progress.bar
         return bar.get_fraction() if bar.get_visible() and not window.progress.pulsing else None
+
+    def long_work(self, then=lambda: None):
+        """A work that lasts as long as the test needs, and what ends it."""
+        end = threading.Event()
+        self.addCleanup(end.set)
+        return lambda *_: (end.wait(20), then())[1], end.set
+
+    def hold(self):
+        """GitHub answers nothing any more until follow() is called."""
+        self.fake.held = lambda _name: True
 
     def follow(self, window, stop_at="", text=None):
         """What the bar and its sentence show until the end of a collection: [(share or None, text)].
@@ -91,6 +102,7 @@ class Bar(Collecting):
         window = self.open(900, 600)
         page = window.stack.get_visible_child()
         wait(page.start.get_sensitive)
+        self.hold()
         page.start.clicked()
         found = self.follow(window, "clock/traffic/views", "Reading the figures, 2 of 3 repositories")
         self.assertEqual(window.message.get_text(), module.FIRST)
@@ -133,6 +145,7 @@ class Bar(Collecting):
                 before = places()
                 line = window.panel.activity.get_child_at(0, 0)
                 line.grab_focus()
+                self.hold()
                 window.refresh.clicked()
                 self.assertEqual(self.shown(window), None)
                 self.assertTrue(window.progress.bar.get_visible() and not window.refresh.get_sensitive())
@@ -149,6 +162,7 @@ class Bar(Collecting):
     def test_forty_repositories(self):
         self.invented(40, days=60)
         window = self.open()
+        self.hold()
         window.collect()
         found = self.follow(window, f"{sorted(self.fake.repositories)[26]}/traffic/views", "39 of 40 repositories")
         self.picture(window, "progress-forty")
@@ -158,13 +172,13 @@ class Bar(Collecting):
     def test_a_pause(self):
         """GitHub limits what it does in a minute: the bar stops, and the window says why and for how long."""
         self.invented(3)
-        window, spent = self.open(), [[time.monotonic() - 56.5, 79.9]]
+        window, spent = self.open(), [[time.monotonic() - 55.5, 79.9]]
         config.write(running.spent_file(), json.dumps({"spent": [spent, spent]}))
-        self.replace(module, "SLOW", 0.5)
+        self.replace(module, "SLOW", 2)  # less than the pause
         window.collect()
-        wait(lambda: "Waiting" in window.updated.get_text())
+        wait(lambda: "limit for a minute" in window.updated.get_text())
         self.assertRegex(
-            window.updated.get_tooltip_text(), "^Waiting [34] s: GitHub’s limit for a minute\nGitHub limits"
+            window.updated.get_tooltip_text(), "^Waiting [345] s: GitHub’s limit for a minute\nGitHub limits"
         )
         window._tell_progress({**window.told, "what": "figures", "total": 3})
         self.assertIn("minute\nReading the figures, 0 of 3 repositories\nGitHub", window.updated.get_tooltip_text())
@@ -172,7 +186,7 @@ class Bar(Collecting):
         texts = [text for _, text in self.follow(window)]
         self.assertIn("Waiting 3 s: GitHub’s limit for a minute", texts)
         self.assertNotIn("Waiting for GitHub…", texts, "it answers")
-        self.assertEqual(texts[-1].split(",")[0], "Reading the past")
+        self.assertRegex(texts[-1], "^Reading the (figures|past), ")  # the window looks ten times a second only
         self.assertEqual(window.updated.get_text(), "Updated just now")
 
 
@@ -184,11 +198,11 @@ class Interrupted(Collecting):
         for started_here in (True, False):
             with self.subTest(started_here=started_here):
                 command = [sys.executable, str(ROOT / "collector.py"), "--once", "--no-notification"]
+                self.hold()
                 if started_here:
                     window.collect()
                 else:
                     other = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                self.fake.held = lambda name: "small-forge/traffic/clones" in name
                 wait(lambda: window.following)
                 self.follow(window, "small-forge/traffic/clones", "2 of 3 repositories")
                 killed_at = self.shown(window)
@@ -204,6 +218,7 @@ class Interrupted(Collecting):
                 self.assertEqual(window.message.get_text(), "The last collection stopped. It was interrupted.")
                 self.picture(window, f"progress-killed-{'here' if started_here else 'elsewhere'}")
         self.fake.delay = 0.1
+        self.hold()
         find_button(window.messages, "Try again").clicked()
         found = self.follow(window)
         self.assertLess(self.check(found)[0], killed_at)
@@ -212,6 +227,7 @@ class Interrupted(Collecting):
     def test_refused_in_the_middle(self):
         self.invented(3)
         window = self.open()
+        self.hold()
         window.collect()
         self.follow(window, "small-forge/traffic/clones", "2 of 3 repositories")
         self.fake.limit_after = 0
@@ -255,6 +271,18 @@ class Elsewhere(Collecting):
         self.assertTrue(preferences.collect.get_sensitive())
         self.assertFalse(window.unrecorded)
         preferences.destroy()
+
+    def test_a_collection_of_another_version(self):
+        """Another copy of the program, or the one that was there before an update, may tell other things."""
+        self.history(2, 30)
+        window = self.open()
+        with running.collection():
+            told = {"started": self.fake.ago(), "share": 0.4, "name": "lantern", "position": 1, "total": 2}
+            config.write(running.progress_file(), json.dumps(told))
+            wait(lambda: window.progress.bar.get_fraction() == 0.4)
+            self.assertEqual(window.updated.get_text(), "Looking at GitHub…")
+        wait(lambda: not window.following)
+        self.assertEqual(len(window.repositories), 2)
 
     def test_forget_waits_for_the_end(self):  # I2
         """What the collection reads of a repository would come back, or have no place any more."""
@@ -304,6 +332,7 @@ class Elsewhere(Collecting):
             (self.follow_the_guild, "octo-guild/bell"),
         ):
             with self.subTest(name):
+                self.hold()
                 window.collect()
                 self.follow(window, "tide-clock/traffic/clones", "Reading the figures")
                 window.show_preferences()
@@ -335,14 +364,14 @@ class Elsewhere(Collecting):
         preferences = window.preferences
         seen = []
 
-        def slowly(*_):
-            time.sleep(0.3)
+        def fail():
             raise ValueError("invented")
 
         for name, start in (
             ("preview", lambda: preferences.import_file("/none")),
             ("export", lambda: preferences._with_history("Writing the file…", lambda s: exchange.export(s, ""), print)),
         ):
+            slowly, end = self.long_work(fail)
             with mock.patch.object(exchange, name, slowly), mock.patch("builtins.print"):
                 start()
                 settle(0.1)
@@ -350,6 +379,7 @@ class Elsewhere(Collecting):
                 self.assertTrue(preferences.progress.pulsing and preferences.progress.bar.get_visible())
                 self.assertFalse(preferences.book.get_sensitive())
                 self.picture(preferences, f"progress-{name}")
+                end()
                 wait(lambda: not preferences.working)
                 self.assertFalse(preferences.progress.pulsing or preferences.progress.bar.get_visible())
                 for dialog in dialogs():
@@ -363,7 +393,8 @@ class Elsewhere(Collecting):
         folder = str(self.folder / "code")
         self.replace(clones, "find", lambda _folders: {f"octo/{invented.NAMES[0]}": [folder]})
         self.replace(clones, "state", lambda *_: clones.State("2 commits behind GitHub", can_pull=True))
-        self.replace(clones, "pull", lambda _folder: time.sleep(0.5))
+        slowly, end = self.long_work()
+        self.replace(clones, "pull", slowly)
         window = self.open()
         panel = window.panel
         window.list.select(window.repositories[0].id)
@@ -374,17 +405,20 @@ class Elsewhere(Collecting):
         self.assertEqual(panel.clone_text.get_text(), "Clone: bringing the new commits…")
         self.assertTrue(panel.spinner.get_visible() and not panel.pull.get_sensitive())
         self.picture(window, "progress-pull")
+        end()
         wait(panel.pull.get_sensitive)
         wait(lambda: "behind" in panel.clone_text.get_text())
         self.assertFalse(panel.spinner.get_visible())
 
     def test_update(self):
         self.history(1, 30)
-        self.replace(update, "check", lambda: time.sleep(0.3) or update.Outcome("Up to date", ""))
+        slowly, end = self.long_work(lambda: update.Outcome("Up to date", ""))
+        self.replace(update, "check", slowly)
         window = self.open()
         window.show_about()
         dialog = dialogs()[0]
         self.assertTrue(dialog.spinner.get_visible())
         self.assertFalse(any(action.get_visible() for action in dialog.actions.values()))
+        end()
         wait(lambda: not dialog.spinner.get_visible())
         dialog.destroy()

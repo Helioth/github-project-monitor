@@ -57,8 +57,9 @@ def wait(condition, limit=20):
 
 
 def settle(seconds=0.15):
+    """Then until nothing is left to do, which takes longer on a busy computer; not for ever, if something moves."""
     end = time.monotonic() + seconds
-    wait(lambda: time.monotonic() > end)
+    wait(lambda: time.monotonic() > (end + 2 if Gtk.events_pending() else end))
 
 
 def resize(window, width, height):
