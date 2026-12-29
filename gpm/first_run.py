@@ -69,7 +69,7 @@ class FirstRun(Gtk.Box):
     def _daily_found(self, state):
         """There may already be one: of the old version, or of another copy of the program, which is left as it is."""
         if isinstance(state, schedule.State) and state.mechanism:
-            text = f"With {state.mechanism}, at {state.time or schedule.DEFAULT_TIME}."
+            text = f"With {state.mechanism}, at {state.time or schedule.usual_time(self.settings)}."
             if state.foreign:
                 folder = words.path(os.path.dirname(state.program))
                 text += f" Another copy of the program already does it, in {folder}."
@@ -97,7 +97,7 @@ class FirstRun(Gtk.Box):
     def _start(self):
         if self.daily.get_active():
             try:
-                schedule.renew(time=schedule.DEFAULT_TIME)
+                schedule.renew(time=schedule.usual_time(self.settings))
             except schedule.Impossible as reason:
                 say(self.get_toplevel(), "The daily collection could not be set up", str(reason))
         self.settings["accounts"].setdefault(self.login, True)  # they are shown before the end of the first collection

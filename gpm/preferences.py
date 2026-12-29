@@ -6,7 +6,7 @@ from pathlib import Path
 from . import clones, exchange, figures, launch, notify, opening, running, schedule, signin, words
 from .appearance import THEMES
 from .choices import AccountChoice, OtherRepository, RepositoryChoice, SignInBox
-from .gtk import Gdk, Gtk, Pango
+from .gtk import Gdk, GLib, Gtk, Pango
 from .listing import LONGEST
 from .opening import open_history
 from .widgets import DropDown, Progress, box, button, changed, clear, in_background, label, say, scrolled
@@ -342,11 +342,16 @@ class Preferences(Gtk.Dialog):
                 say(self, "This folder cannot be used", problem)
             if problem or not folder:
                 self.found.content = None  # this line shows something else than what is used
-                self.show_clones()
+                GLib.idle_add(self._after_click)
                 return
         self.settings["clones"][repository.name] = folder
         self.main.settings_changed("clones")
-        self.show_clones()
+        GLib.idle_add(self._after_click)
+
+    def _after_click(self):
+        """The lines are made again once GTK is done with the list where something was chosen."""
+        if self.main.preferences is self:
+            self.show_clones()
 
     # ------------------------------------------------------------------------ collection
 
@@ -406,7 +411,7 @@ class Preferences(Gtk.Dialog):
     def _schedule_read(self, state):
         self.reading = True
         if isinstance(state, schedule.State):
-            hour, minute = (state.time or schedule.DEFAULT_TIME).split(":")
+            hour, minute = (state.time or schedule.usual_time(self.settings)).split(":")
             self.minute.remove_all()
             for proposed in sorted({*MINUTES, minute}):  # it may have been chosen with a command
                 self.minute.append(proposed, proposed)
@@ -436,6 +441,7 @@ class Preferences(Gtk.Dialog):
         if self.reading:
             return
         active, time = self.daily.get_active(), f"{self.hour.get_active_id()}:{self.minute.get_active_id()}"
+        self.settings["daily_time"] = time  # saved once this is done
         self._change_daily(lambda: schedule.enable(time) if active else schedule.disable())
 
     def _take_daily(self):

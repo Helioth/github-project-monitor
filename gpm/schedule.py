@@ -178,12 +178,21 @@ def _command(given):
     return words
 
 
+def is_time(text):
+    return bool(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", text))
+
+
+def usual_time(settings):
+    """The one that was chosen last, also if the daily collection was switched off since."""
+    return settings["daily_time"] if is_time(settings["daily_time"]) else DEFAULT_TIME
+
+
 def enable(time=DEFAULT_TIME, keep=False):
     """Collects every day at this local time, in the folders of this program.
 
     With ``keep``, the daily collection that is already there keeps those that are written in it.
     """
-    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", time):
+    if not is_time(time):
         raise Impossible(f"“{time}” is not a time such as {DEFAULT_TIME}.")
     found = state()
     command = _command({**environment.moved({}), **found.written} if keep else environment.moved(found.base))

@@ -1517,6 +1517,30 @@ class PreferencesDaily(WithPreferences):
         self.assertIn("The disk is full", self.said())
         wait(lambda: preferences.minute.get_active_id() == "17")  # what it still is
 
+    def test_the_time_is_not_forgotten(self):
+        """When the daily collection is switched off then on again, here or in the message of the window."""
+        self.history(1, 3)
+        self.settings["remind_daily"] = True
+        window, preferences = self.open_preferences()
+        wait(preferences.daily.get_sensitive)
+        preferences.daily.set_active(True)
+        wait(preferences.time.get_sensitive)
+        preferences.hour.set_active_id("11")
+        wait(lambda: "11:00" in preferences.mechanism.get_text())
+        preferences.daily.set_active(False)
+        wait(lambda: not preferences.time.get_sensitive() and not preferences.changes)
+        self.assertEqual((schedule.state().time, preferences.hour.get_active_id()), ("", "11"))
+        preferences.daily.set_active(True)
+        wait(preferences.time.get_sensitive)
+        self.assertEqual(schedule.state().time, "11:00")
+        preferences.daily.set_active(False)
+        wait(window.messages.get_visible)
+        self.assertEqual(config.load()["daily_time"], "11:00")
+        find_button(window.messages, "Collect every day").clicked()
+        self.assertEqual(schedule.state().time, "11:00")
+        window.settings["daily_time"] = "25:99"  # written by hand
+        self.assertEqual(schedule.usual_time(window.settings), schedule.DEFAULT_TIME)
+
     def test_how_a_notification_comes(self):
         self.history(1, 3)
         _window, preferences = self.open_preferences()
@@ -1602,9 +1626,9 @@ class PreferencesClones(WithPreferences):
 
         def line(repository):
             settle(0.05)
+            wait(lambda: preferences.found.get_child_at(0, rows[repository.id]).get_allocated_width() > 1)  # placed
             name, choice, count = (preferences.found.get_child_at(column, rows[repository.id]) for column in range(3))
             self.assertFalse(name.get_layout().is_ellipsized(), name.get_text())
-            self.assertGreater(name.get_allocated_width(), 0)
             return choice, count.get_text()
 
         def shown(repository):
@@ -1638,6 +1662,27 @@ class PreferencesClones(WithPreferences):
         window.actions.former_names[tide.id] = [paper.name]  # what was chosen before it was renamed is kept
         self.assertEqual(window.actions.folders(tide), [])
         window.actions.former_names.clear()
+
+    def test_a_clone_chosen_with_the_mouse(self):
+        """GTK still uses the list that was clicked: it must not be destroyed yet. The tests stop at its complaints."""
+        self.history(1, 10)
+        self.clone("lantern", "paper-lantern")
+        backup = self.clone("backup/lantern", "paper-lantern")
+        window, preferences = self.open_preferences()
+        [paper] = window.repositories
+        wait(lambda: len(window.actions.found(paper)) == 2 and preferences.found.get_child_at(2, 0).get_text())
+
+        def entries():  # nothing here must keep the list itself, which would hide the defect
+            choice = preferences.found.get_child_at(1, 0)
+            choice.popup()
+            settle(0.05)
+            menu = next(menu for menu in Gtk.Menu.get_for_attach_widget(choice) if menu.get_children())
+            return menu.get_children()
+
+        entries()[1].activate()
+        wait(lambda: preferences.found.get_child_at(1, 0).get_active_text() == words.path(backup))
+        settle()
+        self.assertEqual(window.actions.folders(paper)[0], backup)
 
     def test_a_chosen_clone_that_is_not_there(self):  # Q2
         """Another one is not used in its place without a word: it may be an old copy."""

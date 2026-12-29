@@ -618,7 +618,7 @@ class Window(Gtk.ApplicationWindow):
 
     def _enable_daily(self):
         try:
-            schedule.renew(time=schedule.DEFAULT_TIME)
+            schedule.renew(time=schedule.usual_time(self.settings))
         except schedule.Impossible as reason:
             say(self, "The daily collection could not be set up", str(reason))
         in_background(self, schedule.state, self._schedule_read)

@@ -29,6 +29,7 @@ DEFAULTS = {
     "sort": "",  # by this column, or by “name”; after “-”, the largest first. None is the first figure
     "period": "30",
     "remind_daily": True,  # that nothing is collected while the window is closed
+    "daily_time": "",  # the last one that was chosen, for when the daily collection is switched on again
     "refused": [],  # repositories whose traffic was given, then refused, and for which it was said
     "editor": "",  # the first one found
     "terminal": "",
