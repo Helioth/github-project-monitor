@@ -40,7 +40,7 @@ cd github-project-monitor
 | System | State |
 | --- | --- |
 | Linux Mint 22.3 with Cinnamon | tested on a real computer |
-| Debian 12 and 13, Ubuntu 22.04, Fedora, AlmaLinux 9, openSUSE Tumbleweed, Arch Linux, Alpine Linux | tested in containers: the installation, and the real window on a virtual screen |
+| Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04, Fedora, AlmaLinux 9, openSUSE Tumbleweed, Arch Linux, Alpine Linux | tested in containers: the installation, and the real window on a virtual screen |
 | Their relatives, and other distributions | expected to work. `install.sh` knows the packages of the first ones, and tells the others what to install |
 | Windows, macOS | not supported |
 
