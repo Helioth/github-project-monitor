@@ -1332,7 +1332,12 @@ class Concurrency(Collections):
     """F11: one collection at a time, and an interruption damages nothing."""
 
     def start(self):
-        code = "import sys; from gpm.command import main; sys.exit(main(['--once', '--no-notification']))"
+        code = (
+            "import signal, sys; from gpm.command import main;"
+            # Since version 5.3, bash makes everything that run_tests.sh starts in the background deaf to Ctrl+C
+            " signal.signal(signal.SIGINT, signal.default_int_handler);"
+            " sys.exit(main(['--once', '--no-notification']))"
+        )
         return subprocess.Popen(
             [sys.executable, "-c", code], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
         )
