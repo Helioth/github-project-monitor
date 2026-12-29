@@ -24,6 +24,7 @@ class Actions:
         self.window, self.settings = window, settings
         self.clones = {}  # {owner/name in lower case: its folders}
         self.former_names = {}  # {number of a repository: its former names, unless another one has them now}
+        self.asked = set()  # the numbers of those that an editor was asked to clone
 
     def names(self, repository):
         """Its name and the former ones: the address of a clone may have any of them."""
@@ -89,12 +90,16 @@ class Actions:
 
     def _without_clone(self, repository):
         entries = [
-            (f"Clone in {editor.name}", self._try(launch.clone_in_editor, repository.name, editor))
+            (f"Clone in {editor.name}", self._try(self._clone, repository, editor))
             for editor in launch.editors()
             if editor.scheme
         ]
         address = launch.browser_editor(repository.name)
         return [*entries, ("Open in vscode.dev", lambda: open_page(self.window, address))]
+
+    def _clone(self, repository, editor):
+        launch.clone_in_editor(repository.name, editor)
+        self.asked.add(repository.id)
 
     def pages(self, repository):
         """The pages of a repository on GitHub, as (text, action)."""

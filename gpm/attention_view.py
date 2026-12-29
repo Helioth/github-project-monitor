@@ -1,9 +1,8 @@
 """The list of what needs your attention, on top of the window."""
 
-from . import words
 from .gtk import Gtk
 from .notify import line_text, lines
-from .widgets import box, button, changed, clear, label, scrolled
+from .widgets import age, box, button, changed, clear, label, scrolled, tell_ages
 
 ICONS = {
     "review": "document-edit-symbolic",
@@ -12,6 +11,7 @@ ICONS = {
     "waiting": "mail-unread-symbolic",
 }
 SHOWN = 4
+PARTS = "url", "kind", "name", "title", "actor", "at"  # what a line shows; it was notified or not, and this is not said
 
 
 class AttentionList(Gtk.Box):
@@ -39,8 +39,9 @@ class AttentionList(Gtk.Box):
 
     def show_items(self, items, known):
         self.items, self.known = items, known
-        if changed(self.grid, [known, *((tuple(item), words.ago(item["at"])) for item in items)]):
+        if changed(self.grid, [known, *([item[part] for part in PARTS] for item in items)]):
             self._fill()
+        tell_ages(self.grid)
         shown = {item["url"] for item in items}
         self.last = [item for item in self.last if item["url"] not in shown]  # something new happened to the others
         self.undo.set_visible(bool(self.last))
@@ -101,6 +102,6 @@ class AttentionList(Gtk.Box):
             Gtk.Image(icon_name=icon if several else ICONS[first["kind"]], margin_start=20 if inside else 4),
             label(name.split("/")[-1], dim=True, max_width_chars=24, tooltip_text=name),
             opening,
-            label(words.ago(first["at"]), dim=True, tooltip_text=words.moment(first["at"])),
+            age(first["at"]),
             done,
         )

@@ -38,10 +38,10 @@ You decide what is followed, in three ways:
 A local clone is a copy of a repository on your computer, made with `git clone`, by you or by your editor. The figures do not need any. With one, the window can:
 
 - **open it** in your editor, in a terminal or in the file manager, with the button beside the name of the repository and the list next to this button. Preferences › Tools chooses the editor and the terminal;
-- **tell its state**: new commits on GitHub, commits that were not pushed, files that were changed;
+- **tell its state**: new commits on GitHub, commits that were not pushed, files that were changed. It is read again when you come back to the window;
 - **bring the new commits** with **Pull**. This button is only there when nothing can be mixed or lost: no file that Git knows was changed, and no commit is missing on GitHub.
 
-The clones are looked for each time that the window opens, in your home folder, five levels of folders deep. Hidden folders are included, but not the caches nor the trash. A folder is the clone of a repository when the address in its Git configuration says so, even if the repository was renamed since.
+The clones are looked for each time that the window opens, and when you come back to it after having asked your editor for one. This is done in your home folder, five levels of folders deep. Hidden folders are included, but not the caches nor the trash. A folder is the clone of a repository when the address in its Git configuration says so, even if the repository was renamed since.
 
 Preferences › Local clones has one line for each repository that you follow, and each line works in the same way:
 
@@ -72,11 +72,11 @@ What you can rely on:
 
 ### How long it takes
 
-About five seconds, and less than ten with thirty repositories: they are read at the same time, one thread for each of them, sixteen at most. The first collection takes longer, since it also reads the past. A bar under the search shows how far it is, whoever started it, and the figures of a repository are shown as soon as they are read. The bar grows at each answer; it only moves to and fro while the list of your repositories is not known yet. A repository that you add meanwhile is read by another collection, which follows the first one by itself.
+About five seconds, and less than ten with twenty-five repositories: they are read at the same time, one thread for each of them, sixteen at most. The first collection takes longer, since it also reads the past. A bar under the search shows how far it is, whoever started it, and the figures of a repository are shown as soon as they are read. The bar grows at each answer; it only moves to and fro while the list of your repositories is not known yet. A repository that you add meanwhile is read by another collection, which follows the first one by itself.
 
 GitHub limits what it does for an account. In a minute, its answers must not take more than 90 seconds in all; in an hour, it accepts 5,000 requests. A collection uses about three seconds and six requests for each repository. The program stays below these limits by itself:
 
-- It measures how long each answer takes, and counts those that are still to come. Once they have taken 80 seconds in the last minute, it waits, and the window says for how long. This happens with more than about thirty repositories, or if you press ⟳ again and again.
+- It measures how long each answer takes, and counts those that are still to come. Once they have taken 80 seconds in the last minute, it waits, and the window says for how long. This happens with more than about twenty-five repositories, or if you press ⟳ again and again.
 - If GitHub asks to go slower all the same, because of another of your programs for example, nothing more is asked. What was read is kept, the next collection begins with the repositories that were left out, and for thirty days they are read one after the other.
 
 Reading them at the same time changes nothing in the history: a single thread writes in it, one repository after the other, all that was read of it or nothing.

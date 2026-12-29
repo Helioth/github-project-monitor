@@ -14,7 +14,7 @@ import shutil
 import sqlite3
 import unittest
 import zipfile
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest import mock
 
 import cairo
@@ -1145,10 +1145,74 @@ class Lists(Windows):
         self.assertFalse(panel.clone_text.get_layout().is_ellipsized())
         self.picture(window, "main-clone-large")
         panel.pull.clicked()
-        wait(lambda: pulled == [folder])
+        wait(lambda: pulled == [folder] and not panel.pulling)
+        wait(lambda: text in panel.clone_text.get_text())
+        settle()
+        self.replace(window, "is_active", lambda: True)
+        self.replace(clones, "state", lambda *_: clones.State("up to date"))  # after a commit in the editor
+        window.notify("is-active")
+        self.assertIn(text, panel.clone_text.get_text(), "it stays until the new one is known")
+        wait(lambda: panel.clone_text.get_text() == "Clone: up to date")
+        self.assertFalse(panel.pull.get_visible())
+
+    def test_a_clone_that_an_editor_makes(self):
+        """The window asked for it, then finds it when the user comes back. It looks for nothing without a reason."""
+        self.history(1, 30)
+        folder = str(self.folder / "code" / "paper-lantern")
+        looked, there = [], {}
+        self.replace(clones, "find", lambda _folders: looked.append(1) or dict(there))
+        self.replace(clones, "state", lambda *_: clones.State("up to date"))
+        self.replace(launch, "editors", lambda: [launch.EDITORS[0]])
+        self.replace(launch, "clone_in_editor", lambda *_: None)
+        window = self.open()
+        self.replace(window, "is_active", lambda: True)
+        wait(lambda: looked == [1])
+        window.notify("is-active")
+        settle()
+        self.assertEqual((looked, window.panel.clone_text.get_text()), ([1], "No local clone"))
+        self.assertTrue(window.panel.open_button.get_label().startswith("Clone in "))
+        window.panel.open_button.clicked()
+        window.notify("is-active")
+        wait(lambda: looked == [1, 1])  # the editor has not finished
+        there["octo/paper-lantern"] = [folder]
+        window.notify("is-active")
+        wait(lambda: window.panel.clone_text.get_text() == "Clone: up to date")
+        self.assertTrue(window.panel.open_button.get_label().startswith("Open in "))
+        window.notify("is-active")
+        settle()
+        self.assertEqual(looked, [1, 1, 1], "it is there")
 
 
 class State(Windows):
+    def test_a_window_that_stays_open(self):
+        """Each minute, the ages; at midnight for GitHub, the days. The lines stay in place: one may be in use."""
+        self.history(2, 60)
+        window = self.open()
+        lines = [*window.attention.grid.get_children(), *window.panel.activity.get_children()]
+        ages = [one for one in lines if hasattr(one, "moment")]
+        self.assertEqual(len(ages), len(window.attention.items) + 4)
+
+        def later(**length):
+            class Later(datetime):
+                @classmethod
+                def now(cls, zone=None):
+                    return datetime.now(zone) + timedelta(**length)
+
+            return Later
+
+        self.replace(words, "datetime", later(hours=11))
+        window._each_minute()
+        self.assertEqual([one.get_text() for one in ages], [words.ago(one.moment) for one in ages])
+        self.assertEqual(window.updated.get_text(), "Updated 11 h ago")
+        self.assertNotIn("min ago", " ".join(one.get_text() for one in ages))
+        window.reload()
+        again = [*window.attention.grid.get_children(), *window.panel.activity.get_children()]
+        self.assertEqual(again, lines, "nothing new was read")
+        today = window.today
+        self.replace(module, "datetime", later(days=1))
+        window._each_minute()
+        self.assertEqual((window.today, window.panel.today), (today + timedelta(days=1),) * 2)
+
     def test_the_first_collection_was_stopped(self):
         """Before it had read one repository to its end: some figures are there, and it is not complete."""
         self.history(3, 30)
@@ -1691,6 +1755,18 @@ class PreferencesTabs(WithPreferences):
         self.assertEqual(preferences.forgotten.get_active_text(), chosen)
         choice._toggled(next(row for row in choice.model if row[choice.NAME] == "acme/anvil"))
         self.assertEqual(shown(), (before, before, everything))
+
+    def test_what_is_known_follows_what_is_ticked(self):
+        self.history(2, 60)
+        with contextlib.closing(open_history()) as store:
+            store.connection.execute("DELETE FROM traffic WHERE repository = 2 AND day < date('now', '-30 days')")
+            store.connection.commit()
+        window, preferences = self.open_preferences()
+        before = preferences.state.get_text()
+        window._stop_following(window.repositories[1])
+        now = preferences.state.get_text()
+        self.assertNotEqual(now, before)
+        self.assertEqual(now, preferences._collection_state())
 
     def test_what_is_ticked_is_read_at_once(self):
         """And not the next day only. What was already read today is not read again."""

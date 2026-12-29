@@ -36,6 +36,7 @@ from .widgets import (
     open_on_github,
     open_page,
     say,
+    tell_ages,
 )
 
 TITLE = f"{NAME} {VERSION}"
@@ -76,7 +77,7 @@ class Window(Gtk.ApplicationWindow):
         for part in (self.paned, self.panel.split, self.panel, self.attention):
             part.on_change = self._remember_soon
         self.connect("destroy", self._closed)
-        self.connect("notify::is-active", lambda *_: application.appearance.look())
+        self.connect("notify::is-active", lambda *_: (application.appearance.look(), self._came_back()))
         GLib.timeout_add_seconds(60, self._each_minute)
         self.show()
 
@@ -533,8 +534,13 @@ class Window(Gtk.ApplicationWindow):
 
     def _each_minute(self):
         if self.store and self.settings["ready"] and self.get_visible() and not self.following:
-            self._show_updated()
-            self._collect_if_stale()
+            if datetime.now(timezone.utc).date() != self.today:
+                self.reload()  # another day begins on the chart
+            else:
+                self._show_updated()
+                for grid in self.attention.grid, self.panel.activity:
+                    tell_ages(grid)
+                self._collect_if_stale()
         return GLib.SOURCE_CONTINUE
 
     # ------------------------------------------------------------------------ state and messages
@@ -655,6 +661,15 @@ class Window(Gtk.ApplicationWindow):
         in_background(self, schedule.state, self._schedule_read)
 
     # ------------------------------------------------------------------------ clones, preferences, about
+
+    def _came_back(self):
+        """From another program, which may have changed the clone that is shown, or made one that it was asked for."""
+        if not (self.is_active() and self.store and self.repositories):
+            return
+        if any(one.id in self.actions.asked and not self.actions.found(one) for one in self.repositories):
+            self.find_clones()
+        else:
+            self.panel.show_clone()
 
     def find_clones(self):
         """Looks for the local clones in the background."""

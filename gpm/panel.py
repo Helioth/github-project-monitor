@@ -9,6 +9,7 @@ from .queries import CAN_PUSH
 from .widgets import (
     DropDown,
     Split,
+    age,
     box,
     button,
     changed,
@@ -20,6 +21,7 @@ from .widgets import (
     open_on_github,
     say,
     scrolled,
+    tell_ages,
 )
 
 EVENTS = 100  # lines of activity
@@ -331,7 +333,8 @@ class Panel(Gtk.ScrolledWindow):
             nothing = "It is read in the repositories that you maintain only"
         elif not all(repository.heard for repository in repositories):
             nothing = "Not known yet"
-        if not changed(self.activity, [bool(single), nothing, [(tuple(row), words.ago(row["at"])) for row in rows]]):
+        if not changed(self.activity, [bool(single), nothing, *map(tuple, rows)]):
+            tell_ages(self.activity)
             return
         clear(self.activity)
         for number, row in enumerate(rows[:EVENTS]):
@@ -343,7 +346,7 @@ class Panel(Gtk.ScrolledWindow):
             line.set_tooltip_text("\n".join(filter(None, [row["name"], text, row["text"]])))
             line.get_accessible().set_name(text)
             self.activity.attach(line, 0, number, 1, 1)
-            self.activity.attach(label(words.ago(row["at"]), dim=True), 1, number, 1, 1)
+            self.activity.attach(age(row["at"]), 1, number, 1, 1)
         text = "The older ones are on GitHub" if len(rows) > EVENTS else "" if rows else nothing
         if text:
             self.activity.attach(label(text, dim=True), 0, len(rows[:EVENTS]), 2, 1)

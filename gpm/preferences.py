@@ -225,6 +225,7 @@ class Preferences(Gtk.Dialog):
         """Called by the window each time that it has read the history: what one tab changes is seen in the others."""
         self.choice.fill()
         self.show_clones()
+        self.state.set_text(self._collection_state())
         self._show_data()
 
     def _account_found(self, account):

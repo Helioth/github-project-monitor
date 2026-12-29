@@ -3,7 +3,7 @@
 import threading
 from pathlib import Path
 
-from . import launch, scale
+from . import launch, scale, words
 from .gtk import Gdk, GLib, Gtk, Pango
 
 ICON = Path(__file__).resolve().parent.parent / "assets" / "github-project-monitor.svg"
@@ -66,6 +66,20 @@ def label(text="", dim=False, markup=False, **properties):
     else:
         widget.set_text(text)
     return widget
+
+
+def age(moment):
+    """How long ago it was. See tell_ages()."""
+    widget = label(words.ago(moment), dim=True, tooltip_text=words.moment(moment))
+    widget.moment = moment
+    return widget
+
+
+def tell_ages(grid):
+    """They change while the window stays open. The lines stay in their place, for who is about to click on one."""
+    for widget in grid.get_children():
+        if hasattr(widget, "moment"):
+            widget.set_text(words.ago(widget.moment))
 
 
 def button(text="", icon="", clicked=None, help="", flat=False, suggested=False, **properties):
