@@ -867,6 +867,22 @@ class Lists(Windows):
         window._stop_following(other)
         self.assertEqual(window.list.current(), EVERYTHING, "it is not there any more")
 
+    def test_only_one_is_left(self):
+        """GTK then takes its row without telling it: the figures must be those of this repository."""
+        self.history(2, 60)
+        window = self.open()
+        stays, leaves = window.repositories
+        for chosen in (EVERYTHING, leaves.id, stays.id):
+            with self.subTest(chosen=chosen):
+                window.list.select(chosen)
+                self.assertEqual(window.selected, chosen)
+                window._stop_following(leaves)
+                self.assertEqual(len(window.list.sorted), 1)
+                shown = window.list.current(), window.selected, window.panel.name.get_text()
+                self.assertEqual(shown, (stays.id, stays.id, stays.short))
+                window._follow_again()
+                self.assertEqual((len(window.list.sorted), window.list.current()), (3, stays.id))
+
     def test_search_without_result(self):
         self.history(2, 30)
         window = self.open()

@@ -292,6 +292,8 @@ class RepositoryList(Gtk.Overlay):
         lost = self.current() is None or self.current() != self.chosen
         if lost and (self.chosen in visible or self.chosen not in known):
             self.select(self.chosen)
+            if self.current() != self.chosen:  # GTK had taken this row while they changed: it does not tell it again
+                self._changed(None)
         elif lost:
             self.names.get_selection().unselect_all()
         self._follow(self.names, self.numbers)
