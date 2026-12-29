@@ -76,19 +76,22 @@ def added(several):
     """The sum of several running totals, given as (series, day of the creation).
 
     One that is not known on a day counts for its last value, or before all of them for the first one:
-    a repository that begins to be followed is not a gain. Returns (sums, {day: how many are known}).
+    a repository that begins to be followed is not a gain.
+    Returns (sums, {day: how many are known}, {day: what each one counts for, as (value, whether it is known)}).
     """
     every = sorted(set().union(*(series for series, _ in several)))
-    sums, known = dict.fromkeys(every, 0), dict.fromkeys(every, 0)
+    sums, known, columns = dict.fromkeys(every, 0), dict.fromkeys(every, 0), []
     for series, born in several:
-        first = min(series)
+        first, column = min(series), []
         new = first <= born + ONE_DAY
         value = 0 if new else series[first]
         for day in every:
-            value = series.get(day, value)
+            value, read = series.get(day, value), day in series or (new and day < first)
             sums[day] += value
-            known[day] += day in series or (new and day < first)
-    return sums, known
+            known[day] += read
+            column.append((value, read))
+        columns.append(column)
+    return sums, known, dict(zip(every, zip(*columns)))
 
 
 # ---------------------------------------------------------------------------- figures of a period

@@ -955,6 +955,12 @@ class Letters(Windows):
             for one, other in itertools.combinations(drawn, 2):
                 apart = one[3] <= other[1] or other[3] <= one[1] or one[4] <= other[2] or other[4] <= one[2]
                 self.assertTrue(apart, (one, other, what))
+            if chart.pointed is not None and not chart.drawing.empty:
+                texts, box = [one[0] for one in drawn], chart._place_note()[1]
+                start = next(n for n, text in enumerate(texts) if text.startswith(f"{chart.drawing.title}: "))
+                for text, left, top, right, bottom in drawn[start:]:  # all that is said under the pointer
+                    inside = left > box[0] and top > box[1] and right < box[2] and bottom < box[3]
+                    self.assertTrue(inside, (text, left, top, right, bottom, box, what))
 
         for size, font in ((1, 0), (1.25, 1), (1.5, 0), (2, 0), (2, 1)):
             desktop.props.gtk_xft_dpi, desktop.props.gtk_font_name = int(96 * 1024 * size), fonts[font]
@@ -975,11 +981,66 @@ class Letters(Windows):
             chart.show_drawing(drawing, "")
             chart.pointed = len(chart.slots) - 1
             look(chart, (size, font, "releases"))
+            chart.show_drawing(dataclasses.replace(drawing, names=["long-name-" * 10] * 3), "")
+            look(chart, (size, font, "long names"))
+            chart.show_drawing(
+                dataclasses.replace(drawing, names=[], marks=drawing.marks[6:7]), ""
+            )  # only one repository
+            look(chart, (size, font, "long release"))
+            self.assertTrue(chart._note_layouts()[1][1].is_ellipsized(), "cut, rather than left out")
             chart.pointed = None
             chart.show_drawing(dataclasses.replace(drawing, empty="It is not allowed, and this is why. " * 12), "")
             settle()  # it may need more room
             look(chart, (size, font, "sentence"))
             window.destroy()
+
+    def test_what_is_said_under_the_pointer(self):
+        """What the number is, what makes it, and apart from this the releases, which are something else."""
+        self.history(3, 60)
+        window = self.open(1300, 900)
+        chart, today = window.panel.chart, window.panel.today
+        day = today - timedelta(days=3)
+
+        def said(repositories, metric="clones", releases=1, unit="day", limits=()):
+            drawing = figures.drawing(repositories, metric, "30", today, unit)
+            drawing.marks[:] = [(day, f"Version {number}") for number in range(releases)]
+            chart.show_drawing(drawing, "")
+            chart.pointed = next(n for n, (first, last) in enumerate(chart.slots) if first <= day <= last)
+            return chart.note(*limits)
+
+        def one(number, value):
+            series = dict.fromkeys(figures.METRICS, {day: value, today: value})
+            row = {"no_traffic": None, "permission": "ADMIN", "gone": None}
+            return figures.Repository(number, f"octo/r{number}", row, figures.OLDEST, series, dict.fromkeys(series, ()))
+
+        many = [one(number, 10 * number) for number in range(12)]
+        when = words.day(day)
+        published = ["▾ 1 release published this day", "Version 0"]
+        self.assertEqual(said(many[:3]), (["Clones: 30", when, "r2: 20", "r1: 10"], published))
+        self.assertEqual(said(many[1:2]), (["Clones: 10", when], published))
+        self.assertEqual(said(many[:3], releases=0), (["Clones: 30", when, "r2: 20", "r1: 10"], []))
+        self.assertEqual(said(many)[0][2:], [*(f"r{n}: {10 * n}" for n in range(11, 3, -1)), "3 others: 60"])
+        self.assertEqual(said(many[:10])[0][-1], "r1: 10", "a line that says “1 other” would take its place")
+        self.assertEqual(said(many, limits=(0, 0)), (["Clones: 660", when], published[:1]))
+        names = [f"Version {number}" for number in range(6)]
+        self.assertEqual(said(many, releases=6)[1], ["▾ 6 releases published this day", *names[:4], "and 2 more"])
+        self.assertEqual(said(many, releases=5)[1][1:], names[:5])
+        lines, published = said(many[:3], "cloners", unit="month")
+        self.assertEqual((lines[0], lines[2]), ("Cloners/day: 30", "average per day"))
+        self.assertEqual(published[0], "▾ 1 release published in these days")
+        many[2].series = dict.fromkeys(figures.METRICS, {today: 20})
+        self.assertEqual(
+            said(many[:3], "stars", unit="total")[0],
+            ["Stars: 30", when, "2 of 3 repositories known", "r2: 20 (not known this day)", "r1: 10"],
+        )
+        self.assertEqual(said(many[:3])[0][2:], ["2 of 3 repositories known", "r1: 10"])
+        many[1].series = many[2].series
+        self.assertEqual(said(many[1:3])[0], ["Clones: unknown", when])
+        chart.grab_focus()
+        event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+        event.window, event.keyval = window.get_window(), Gdk.KEY_Right
+        chart.event(event)
+        self.assertRegex(chart.get_accessible().get_description(), r"^Clones: not known yet, \d+ \w+ \d{4}$")
 
     def test_what_is_cut_is_told_whole(self):
         """Where there is not enough room for a text, it ends with “…” and a tooltip has all of it."""
@@ -2617,7 +2678,7 @@ class PreferencesClones(WithPreferences):
 class About(Windows):
     def test_states(self):
         self.history(1, 30)
-        new = update.Outcome("Version 9.0.0 is available", "You have 0.9.0.", "- Something new.", "install")
+        new = update.Outcome("Version 9.0.0 is available", "You have 0.9.1.", "- Something new.", "install")
         self.replace(update, "check", lambda: new)
         self.replace(update, "install", lambda: update.Outcome("Update installed", "Restart to use it.", "", "restart"))
         window = self.open()

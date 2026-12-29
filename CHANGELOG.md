@@ -2,13 +2,13 @@
 
 The numbers begin with 0 until the first release, which will be 1.0.0.
 
-## 0.9.0 (2026-12-29)
+## 0.9.1 (2026-12-29)
 
 The program was written again from the beginning.
 
 - **What needs your attention**, on top of the window: reviews, assignments, failed tests, messages without an answer. A notification after the daily collection, only if something is new.
 - **The past that GitHub still knows** is recovered: stars, forks, issues and pull requests since the creation of each repository. From then on, a collection every day keeps the views, the visitors and the clones, which GitHub forgets after 14 days.
-- **All the figures side by side**, by day, week, month or year, compared with the period before, for one repository or for all of them. Releases on the chart, origins of the visitors, popular pages. Unknown is never shown as zero.
+- **All the figures side by side**, by day, week, month or year, compared with the period before, for one repository or for all of them. Under the pointer, what each repository has in the number. Releases on the chart, origins of the visitors, popular pages. Unknown is never shown as zero.
 - **A collection takes a few seconds**: the repositories are read at the same time, sixteen at most. The program counts what GitHub allows in a minute, and waits when it must. A bar shows how far it is, and the figures of each repository are shown as soon as they are there.
 - **First start in three steps**, and preferences: accounts, organisations, private repositories, forks, archived ones, repositories of other people, local clones, time of the daily collection, notifications, columns, theme, editor and terminal. Each tab tells what it is for.
 - **Everything comes back at the next start**: the size and the place of each window, the lines that were dragged between the list, the chart and the recent activity, the repository, the period and the figure that were shown.

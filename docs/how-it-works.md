@@ -121,7 +121,8 @@ And how to read them:
 
 | You see | It means |
 | --- | --- |
-| ▾ on the chart | a release was published on this day: move the pointer over it to read its name |
+| Names and numbers under the pointer, on the chart of all the repositories | what each repository has in the number above them, the largest first. Those that have nothing are not named |
+| ▾ on the chart | a release was published on this day. Its name is under the pointer too, below a line: it may explain the number, but it is not a part of it. Where there is little room, the releases are only counted |
 | A period | the last 7, 30, 90 or 365 days, today included, or everything known |
 | +18% | sum of the last complete days compared with as many days before. Shown only if nine days out of ten are known in both, for each of the repositories that are added; the days before a repository was created count as zero. For small numbers, the difference is shown instead, and from ten times more, the number of times: ×24 |
 | “12 of 30 days” | only this part of the period is known |

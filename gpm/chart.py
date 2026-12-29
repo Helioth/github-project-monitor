@@ -12,6 +12,8 @@ WIDTH, HEIGHT = 300, 100  # smallest size, pixels
 LEFT, RIGHT, TOP, BOTTOM = 48, 12, 18, 24  # smallest margins: the texts may need larger ones
 WIDEST_BAR = 24
 LABEL = 64  # pixels for a date, or more if it is wider
+APART = 9  # pixels between what is said of the number and the releases, with a line in their middle
+ROOMS = (8, 4), (6, 3), (5, 2), (4, 1), (3, 0), (2, 0), (1, 0), (0, 0)  # repositories and releases that are named
 
 
 class Chart(Gtk.DrawingArea):
@@ -300,45 +302,60 @@ class Chart(Gtk.DrawingArea):
 
     # ------------------------------------------------------------------------ value under the pointer
 
-    def note(self, most=4):
-        """What is said of the bar or of the day that is looked at, line by line, with at most so many releases."""
+    def note(self, repositories=8, releases=4):
+        """What is said of the bar or of the day that is looked at, with at most so many repositories and releases.
+
+        Returns (lines, lines of the releases): these are something else than the number, and look like it.
+        """
         first, last = self.slots[self.pointed]
         value = self.drawing.line.get(first) if self.drawing.line else self.drawing.bars[self.pointed].value
-        unknown = "Unknown" if first < self.drawing.last - 2 * ONE_DAY else "Not known yet"
-        lines = [unknown if value is None else words.number(value), words.span(first, last)]
+        unknown = "unknown" if first < self.drawing.last - 2 * ONE_DAY else "not known yet"
+        number = unknown if value is None else words.number(value)
+        lines = [f"{self.drawing.title}: {number}", words.span(first, last)]
         if value is not None and self.drawing.averaged and first != last:
             lines.append("average per day")
         known = self.drawing.known.get(first) if self.drawing.line else self.drawing.bars[self.pointed].known
         if value is not None and known < self.drawing.repositories:
-            lines.append(f"{known} of {self.drawing.repositories} repositories")
+            lines.append(f"{known} of {self.drawing.repositories} repositories known")
         elif value is not None and self.drawing.bars and not self.drawing.bars[self.pointed].complete:
             lines.append("not complete, or not final yet")
+        shown, others = _shared(self.drawing.detail(first), repositories)
+        lines += [f"{name}: {words.number(part)}{' (not known this day)' * (not read)}" for name, part, read in shown]
+        if shown and others:
+            lines.append(f"{len(others)} others: {words.number(sum(part for _, part, _ in others))}")
         names = [name for day in days(first, last) for name in self.releases.get(day, [])]
-        lines += [f"▾ {name}" for name in names[:most]]
-        rest = f"and {len(names) - most} more" if most else words.plural(len(names), "release")
-        return lines + ([f"▾ {rest}"] if len(names) > most else [])
+        if not names:
+            return lines, []
+        shown, others = _shared(names, releases)
+        more = [f"and {len(others)} more"] if shown and others else []
+        when = "this day" if first == last else "in these days"
+        return lines, [f"▾ {words.plural(len(names), 'release')} published {when}", *shown, *more]
 
     def _note_layouts(self):
-        """The same in lines that leave the axes free if possible: wrapped, and with fewer releases if they are many."""
+        """The same in lines that leave the axes free if possible: wrapped, and with fewer names if they are many.
+
+        Returns (those of the number, those of the releases).
+        """
         width, height = self.get_allocated_width() - 18, self.get_allocated_height() - 14
         rooms = ((width - int(self.left), height - self.bottom), (width, height - self.bottom), (width, height))
-        for (widest, highest), most in itertools.product(rooms, range(4, -1, -1)):
-            head, *rest = self.note(most)
-            layouts = [self._text(head, bold=True, size=1), *(self._text(line) for line in rest)]
-            for line, layout in zip(rest, layouts[1:]):
+        for (widest, highest), most in itertools.product(rooms, ROOMS):
+            (head, *lines), releases = self.note(*most)
+            layouts = [self._text(head, bold=True, size=1), *map(self._text, lines)]
+            published = [self._text(line, bold=not n) for n, line in enumerate(releases)]
+            for layout in layouts + published:
                 if layout.get_pixel_size()[0] > widest:
                     layout.set_width(widest * Pango.SCALE)
                     layout.set_wrap(Pango.WrapMode.WORD_CHAR)
-                    if line.startswith("▾"):  # the name of a release may be very long
+                    if layout in published[1:]:  # the name of a release may be very long
                         layout.set_ellipsize(Pango.EllipsizeMode.END)
-            if sum(layout.get_pixel_size()[1] for layout in layouts) <= highest:
+            if _height(layouts, published) <= highest:
                 break
-        return layouts
+        return layouts, published
 
     def _place_note(self):
         layouts = self._note_layouts()
-        sizes = [layout.get_pixel_size() for layout in layouts]
-        width, height = max(size[0] for size in sizes) + 16, sum(size[1] for size in sizes) + 12
+        width = max(layout.get_pixel_size()[0] for layout in itertools.chain(*layouts)) + 16
+        height = _height(*layouts) + 12
         first, last = self.slots[self.pointed]
         middle = (self._x(first) + self._x(last)) / 2
         right, low = self.get_allocated_width() - 1 - width, self.get_allocated_height() - self.bottom - height
@@ -355,9 +372,16 @@ class Chart(Gtk.DrawingArea):
         cairo.set_line_width(1)
         cairo.stroke()
         y += 6
-        for layout in layouts:
-            self._write(cairo, layout, x + 8, y, 0.95)
-            y += layout.get_pixel_size()[1]
+        for part in filter(None, layouts):
+            if part is layouts[1]:
+                cairo.set_source_rgba(*self.ink, 0.35)
+                cairo.move_to(x + 8, y + APART // 2 + 0.5)
+                cairo.line_to(right - 8, y + APART // 2 + 0.5)
+                cairo.stroke()
+                y += APART
+            for layout in part:
+                self._write(cairo, layout, x + 8, y, 0.95)
+                y += layout.get_pixel_size()[1]
 
     def _moved(self, _widget, event):
         if not self.drawing or self.drawing.empty:
@@ -373,10 +397,20 @@ class Chart(Gtk.DrawingArea):
             return False
         start = self.pointed if self.pointed is not None else len(self.slots) - (step > 0)
         self._point(max(0, min(len(self.slots) - 1, start + step)))
-        self.get_accessible().set_description(", ".join(self.note()))
+        self.get_accessible().set_description(", ".join(itertools.chain(*self.note())))
         return True
 
     def _point(self, number):
         if number != self.pointed:
             self.pointed = number
             self.queue_draw()
+
+
+def _height(layouts, published):
+    return sum(layout.get_pixel_size()[1] for layout in layouts + published) + APART * bool(published)
+
+
+def _shared(names, most):
+    """The first ones, and the others. A single other one is named: to count it would take as much room."""
+    most += bool(most) and len(names) == most + 1
+    return names[:most], names[most:]

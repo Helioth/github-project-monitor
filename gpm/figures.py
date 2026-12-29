@@ -365,12 +365,19 @@ class Drawing:
     averaged: bool = False
     known: dict = field(default_factory=dict)  # {day of the line: how many repositories are known}
     repositories: int = 1  # how many of them are added
+    names: list = field(default_factory=list)  # theirs, if several are looked at
+    parts: dict = field(default_factory=dict)  # {first day: what each one counts for, as (value, whether it is known)}
     empty: str = ""  # what to say instead of drawing
 
     @property
     def partial(self):
         """The days of the line where a repository is not known."""
         return {day for day, known in self.known.items() if known < self.repositories}
+
+    def detail(self, day):
+        """What makes the number of a day or of a bar, largest first: (repository, value, whether it is known)."""
+        found = [(name, *part) for name, part in zip(self.names, self.parts.get(day, ())) if part[0]]
+        return sorted(found, key=lambda one: -abs(one[1]))
 
 
 def units_of(key):
@@ -392,28 +399,31 @@ def drawing(repositories, key, period, today, unit=None):
     born = min(r.born for r in known)
     first = max(first, min(born, today - (SHORTEST - 1) * ONE_DAY))
     unit = unit if unit in units_of(key) else automatic_unit(key, first, today)
+    several = len(repositories) > 1
+    titles = words.titles([r.name for r in repositories])
     marks = [
-        (day, name if len(repositories) == 1 else f"{r.short}: {name}")
+        (day, f"{titles[r.name]}: {name}" if several else name)
         for r in repositories for day, name in r.releases if first <= day <= today
     ]  # fmt: skip
     common = {"first": first, "last": today, "marks": sorted(marks), "averaged": metric.kind == AVERAGE}
-    common["repositories"] = len(known)
+    common["repositories"], common["names"] = len(known), [titles[r.name] for r in known if several]
     days = set().union(*(r.series[key] for r in known))
     common["gaps"] = _gaps(days, max(first, born), today)
     if unit == "total":
-        both = history.added([(r.series[key], r.born) for r in known])
-        line, counted = ({day: n for day, n in found.items() if first <= day <= today} for found in both)
-        return Drawing(metric.name, line=line, known=counted, unit="day", **common)
+        three = history.added([(r.series[key], r.born) for r in known])
+        line, counted, parts = ({day: n for day, n in found.items() if first <= day <= today} for found in three)
+        return Drawing(metric.name, line=line, known=counted, parts=parts, unit="day", **common)
     if metric.kind == STOCK:
-        several = [history.gain_buckets(r.series[key], r.born, first, today, unit) for r in known]
+        buckets = [history.gain_buckets(r.series[key], r.born, first, today, unit) for r in known]
         title = f"New {metric.name.lower()}"
     else:
         averaged = metric.kind == AVERAGE
-        several = [
+        buckets = [
             history.flow_buckets(r.series[key], r.provisional[key], r.born, first, today, unit, averaged) for r in known
         ]
         title = metric.name
-    return Drawing(title, bars=history.summed(several), unit=unit, **common)
+    parts = {bars[0].first: [(bar.value, True) for bar in bars] for bars in zip(*buckets)}
+    return Drawing(title, bars=history.summed(buckets), parts=parts, unit=unit, **common)
 
 
 def _gaps(days, first, today):
@@ -440,7 +450,7 @@ def spark(repositories, key, period, today, points=16):
     first = start_of(period, repositories, key, today)
     parts, partial = [(r.series[key], r.born) for r in repositories if r.series[key]], set()
     if parts and METRICS[key].kind == STOCK:
-        total, known = history.added(parts)
+        total, known, _ = history.added(parts)
         partial = {day for day, number in known.items() if number < len(parts)}
         parts = [(total, min(total))]
     size, result = max(1, ((today - first).days + points) // points), []

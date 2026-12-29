@@ -55,16 +55,18 @@ class Stock(unittest.TestCase):
 
     def test_sum_of_repositories_keeps_the_last_value_of_the_missing_one(self):
         first, second = series("2026-01-01", 10, 11, 12), series("2026-01-01", 5, None, 6)
-        sums, known = history.added([(first, d("2025-01-01")), (second, d("2025-01-01"))])
+        sums, known, parts = history.added([(first, d("2025-01-01")), (second, d("2025-01-01"))])
         self.assertEqual((list(sums.values()), list(known.values())), ([15, 16, 18], [2, 1, 2]))
+        self.assertEqual(parts[d("2026-01-02")], ((11, True), (5, False)))  # what the second one counts for
+        self.assertEqual(parts[d("2026-01-03")], ((12, True), (6, True)))
 
     def test_a_repository_that_arrives_late_is_not_a_gain(self):  # G3
         old, late = series("2026-06-01", *[10] * 10), series("2026-06-08", 5000, 5000, 5000)
-        sums, known = history.added([(old, d("2025-01-01")), (late, d("2025-01-01"))])
+        sums, known, _ = history.added([(old, d("2025-01-01")), (late, d("2025-01-01"))])
         self.assertEqual(set(sums.values()), {5010})
         self.assertEqual(list(known.values()), [1] * 7 + [2] * 3)
         new = series("2026-06-08", 3, 4, 4)  # created that day: its three stars are a gain
-        sums, known = history.added([(old, d("2025-01-01")), (new, d("2026-06-08"))])
+        sums, known, _ = history.added([(old, d("2025-01-01")), (new, d("2026-06-08"))])
         self.assertEqual((list(sums.values()), set(known.values())), ([10] * 7 + [13, 14, 14], {2}))
 
     def test_change(self):

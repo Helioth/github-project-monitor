@@ -197,6 +197,49 @@ class Drawings(unittest.TestCase):
         self.assertEqual([bar.complete for bar in views.bars[:3]], [False] * 3)
         self.assertEqual([bar.known for bar in views.bars[-4:]], [2, 2, 2, 0])
 
+    def test_what_makes_the_number(self):
+        """Of several repositories: what each one counts for, so that the parts always make the number."""
+        clones = [repository(n, clones=daily(9, value)) for n, value in ((1, 27), (2, 0), (3, 57), (4, 27))]
+        clones[3].series["clones"].pop(TODAY - timedelta(days=2))
+        yesterday, before = TODAY - timedelta(days=1), TODAY - timedelta(days=2)
+        drawing = self.draw("clones", *clones)
+        self.assertEqual(
+            drawing.detail(yesterday), [("tool-3", 57, True), ("tool-1", 27, True), ("tool-4", 27, True)], "no zeros"
+        )
+        self.assertEqual(drawing.detail(before), [("tool-3", 57, True), ("tool-1", 27, True)])
+        self.assertEqual(drawing.detail(TODAY), [], "nothing is known yet")
+        self.assertEqual(self.draw("clones", clones[0]).detail(yesterday), [], "it would be the number again")
+        for unit in figures.UNITS:
+            for key in ("clones", "cloners"):
+                for one in clones:
+                    one.series["cloners"] = one.series["clones"]
+                drawing = self.draw(key, *clones, unit=unit)
+                for bar in drawing.bars:
+                    self.assertAlmostEqual(sum(n for _, n, _ in drawing.detail(bar.first)), bar.value or 0)
+
+    def test_what_makes_a_total(self):
+        lost = {TODAY - timedelta(days=n): 3 if n else 1 for n in range(20)}  # two were taken back today
+        three = repository(1, stars=lost), repository(2, stars=daily(3, 5, TODAY)), repository(3)
+        drawing = self.draw("stars", *three)
+        self.assertEqual(drawing.detail(TODAY), [("tool-2", 5, True), ("tool-1", 1, True)])
+        self.assertEqual(drawing.detail(TODAY - timedelta(days=9)), [("tool-2", 5, False), ("tool-1", 3, True)])
+        for day, total in drawing.line.items():
+            self.assertEqual(sum(n for _, n, _ in drawing.detail(day)), total)
+        self.assertEqual(self.draw("stars", *three, unit="day").detail(TODAY), [("tool-1", -2, True)])
+        self.assertEqual(self.draw("stars", three[0], three[2]).detail(TODAY), [("tool-1", 1, True)], "whose they are")
+
+    def test_two_repositories_of_the_same_name(self):
+        """What the list calls by their whole names has the same names here."""
+        both = [repository(n, clones=daily(9, n)) for n in (1, 2)]
+        both[0].name, both[1].name = "octo/tool", "other/tool"
+        both[0].releases = [(TODAY, "v1")]
+        drawing = self.draw("clones", *both)
+        self.assertEqual(
+            [name for name, _, _ in drawing.detail(TODAY - timedelta(days=1))], ["other/tool", "octo/tool"]
+        )
+        self.assertEqual(drawing.marks, [(TODAY, "octo/tool: v1")])
+        self.assertEqual(self.draw("clones", both[0]).marks, [(TODAY, "v1")])
+
     def test_the_line_stops_at_the_period(self):  # G9
         issues = {TODAY - timedelta(days=n): 400 if n > 100 else 5 for n in range(300)}
         self.assertEqual(max(self.draw("issues", repository(issues=issues)).line.values()), 5)
